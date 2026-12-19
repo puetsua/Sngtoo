@@ -5770,6 +5770,7 @@ export default function App() {
                   )}
 
                   {/* LoRAs */}
+                  {(!mergedPreviewOnly || selectedLoras.length > 0) && (
                   <div className="rounded-lg border border-white/8 bg-[#0c0d11]/70 p-2.5">
                     <div className="flex items-center justify-between">
                       <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
@@ -5781,7 +5782,7 @@ export default function App() {
                           </span>
                         )}
                       </span>
-                      {selectedLoras.length > 0 && (
+                      {!mergedPreviewOnly && selectedLoras.length > 0 && (
                         <button
                           onClick={() => setSelectedLoras([])}
                           className="text-xs text-zinc-500 hover:text-zinc-300"
@@ -5833,60 +5834,71 @@ export default function App() {
                                 )}
                                 <span className="truncate">{displayName}</span>
                               </span>
-                              <input
-                                type="range"
-                                min={-1.5}
-                                max={2}
-                                step={0.05}
-                                value={l.multiplier}
-                                onChange={(e) =>
-                                  setSelectedLoras((prev) =>
-                                    prev.map((x) =>
-                                      x.path === l.path
-                                        ? { ...x, multiplier: Number(e.target.value) }
-                                        : x
-                                    )
-                                  )
-                                }
-                                className="h-1 min-w-16 flex-1 cursor-pointer"
-                              />
-                              <LoraWeightInput
-                                value={l.multiplier}
-                                onChange={(nextVal) =>
-                                  setSelectedLoras((prev) =>
-                                    prev.map((x) =>
-                                      x.path === l.path
-                                        ? { ...x, multiplier: nextVal }
-                                        : x
-                                    )
-                                  )
-                                }
-                                className="w-12 shrink-0 rounded border border-white/8 bg-[#0c0d11] px-1 py-0.5 text-right font-mono text-2xs text-indigo-300 outline-none focus:border-indigo-400/60"
-                              />
-                              <button
-                                onClick={() => toggleLora(l.path)}
-                                className="shrink-0 text-zinc-500 hover:text-red-400"
-                              >
-                                <X className="h-3 w-3" />
-                              </button>
+                              {mergedPreviewOnly ? (
+                                <span className="shrink-0 font-mono text-2xs text-indigo-300">
+                                  {l.multiplier.toFixed(2)}
+                                </span>
+                              ) : (
+                                <>
+                                  <input
+                                    type="range"
+                                    min={-1.5}
+                                    max={2}
+                                    step={0.05}
+                                    value={l.multiplier}
+                                    onChange={(e) =>
+                                      setSelectedLoras((prev) =>
+                                        prev.map((x) =>
+                                          x.path === l.path
+                                            ? { ...x, multiplier: Number(e.target.value) }
+                                            : x
+                                        )
+                                      )
+                                    }
+                                    className="h-1 min-w-16 flex-1 cursor-pointer"
+                                  />
+                                  <LoraWeightInput
+                                    value={l.multiplier}
+                                    onChange={(nextVal) =>
+                                      setSelectedLoras((prev) =>
+                                        prev.map((x) =>
+                                          x.path === l.path
+                                            ? { ...x, multiplier: nextVal }
+                                            : x
+                                        )
+                                      )
+                                    }
+                                    className="w-12 shrink-0 rounded border border-white/8 bg-[#0c0d11] px-1 py-0.5 text-right font-mono text-2xs text-indigo-300 outline-none focus:border-indigo-400/60"
+                                  />
+                                  <button
+                                    onClick={() => toggleLora(l.path)}
+                                    className="shrink-0 text-zinc-500 hover:text-red-400"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </>
+                              )}
                             </div>
                           );
                         })}
                       </div>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowLoraBrowser(true);
-                        if (loraEntries.length === 0) void loadLoraIndex(false);
-                      }}
-                      className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-indigo-400/40 bg-indigo-500/8 px-2 py-1.5 text-xs text-indigo-200 transition hover:bg-indigo-500/15"
-                    >
-                      <Layers className="h-3.5 w-3.5" />
-                      {t.loraOpenBrowser}
-                    </button>
+                    {!mergedPreviewOnly && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowLoraBrowser(true);
+                          if (loraEntries.length === 0) void loadLoraIndex(false);
+                        }}
+                        className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-indigo-400/40 bg-indigo-500/8 px-2 py-1.5 text-xs text-indigo-200 transition hover:bg-indigo-500/15"
+                      >
+                        <Layers className="h-3.5 w-3.5" />
+                        {t.loraOpenBrowser}
+                      </button>
+                    )}
                   </div>
+                  )}
 
                   {/* Dedicated Img2Img / ControlNet / Reference Controls */}
                   {mode === "img2img" && (
