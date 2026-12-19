@@ -10,15 +10,12 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import {
-  ChevronUp,
   Copy,
-  FoldVertical,
   GripVertical,
   Lock,
   Plus,
   Trash2,
   Unlock,
-  UnfoldVertical,
 } from "lucide-react";
 import type { PromptLayer } from "../types";
 import { toggleLineComments } from "../utils/promptComments";
@@ -60,9 +57,6 @@ function handlePromptWeightShortcut(
 
 export interface PromptLayerLabels {
   add: string;
-  collapseAll: string;
-  expandAll: string;
-  collapse: string;
   newName: string;
   copySuffix: string;
   duplicate: string;
@@ -128,8 +122,9 @@ export function PromptLayersEditor({
     layers.find((l) => !l.collapsed) ??
     layers[0] ??
     null;
-  const anyExpanded = Boolean(selected && !selected.collapsed);
-  const expandedLayer = selected && !selected.collapsed ? selected : null;
+  // Only the active (selected) layer is expanded; there is no manual
+  // per-layer collapse anymore.
+  const expandedLayer = selected;
 
   // Keep the highlighted row in sync with externally restored state
   // (session restore, tab switch, undo/redo, applying image settings).
@@ -220,10 +215,6 @@ export function PromptLayersEditor({
   }, [expandedLayer, fitTextarea, layers]);
 
   const selectRow = (layer: PromptLayer) => {
-    if (selected?.id === layer.id) {
-      updateLayer(layer.id, { collapsed: !layer.collapsed });
-      return;
-    }
     setSelectedId(layer.id);
     onChange(expandOnly(layer.id));
   };
@@ -275,14 +266,6 @@ export function PromptLayersEditor({
         : rest
     );
     if (neighbor) setSelectedId(neighbor.id);
-  };
-
-  const toggleAllCollapsed = () => {
-    if (anyExpanded) {
-      onChange(layers.map((l) => ({ ...l, collapsed: true })));
-    } else if (selected) {
-      onChange(expandOnly(selected.id));
-    }
   };
 
   const canDropOn = (fromId: string, toId: string) => {
@@ -489,20 +472,6 @@ export function PromptLayersEditor({
           {headerActionsExtra}
           <button
             type="button"
-            onClick={toggleAllCollapsed}
-            title={anyExpanded ? labels.collapseAll : labels.expandAll}
-            aria-label={anyExpanded ? labels.collapseAll : labels.expandAll}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-zinc-400 transition hover:bg-white/5 hover:text-zinc-200"
-          >
-            {anyExpanded ? (
-              <FoldVertical className="h-3 w-3" />
-            ) : (
-              <UnfoldVertical className="h-3 w-3" />
-            )}
-            {anyExpanded ? labels.collapseAll : labels.expandAll}
-          </button>
-          <button
-            type="button"
             onClick={addLayer}
             className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-indigo-300 transition hover:bg-white/5 hover:text-indigo-200"
           >
@@ -516,7 +485,7 @@ export function PromptLayersEditor({
         {layers.map((layer) => {
           const isCurrent = selected?.id === layer.id;
           const isSelected = active && isCurrent;
-          const expanded = isCurrent && !layer.collapsed;
+          const expanded = isCurrent;
           const summary = layerSummary(layer);
           return (
             <div
@@ -546,7 +515,7 @@ export function PromptLayersEditor({
                   e.stopPropagation();
                   openLayerMenu(layer, e.clientX, e.clientY);
                 }}
-                className={`flex min-h-[36px] items-center gap-2 px-2 py-1.5 transition ${
+                className={`group flex min-h-[36px] items-center gap-2 px-2 py-1.5 transition ${
                   isSelected ? "bg-indigo-500/10 shadow-[inset_2px_0_0_#818cf8]" : ""
                 }`}
               >
@@ -566,10 +535,10 @@ export function PromptLayersEditor({
                     setDragOverId(null);
                   }}
                   title={dragLabel}
-                  className={`flex h-5 w-4 shrink-0 items-center justify-center ${
+                  className={`flex h-5 w-4 shrink-0 items-center justify-center transition-opacity ${
                     layer.locked
-                      ? "cursor-not-allowed text-zinc-700"
-                      : "cursor-grab text-zinc-600 hover:text-zinc-400 active:cursor-grabbing"
+                      ? "cursor-not-allowed text-zinc-700 opacity-40"
+                      : "cursor-grab text-zinc-600 opacity-0 hover:text-zinc-400 group-hover:opacity-100 group-focus-within:opacity-100 active:cursor-grabbing"
                   }`}
                 >
                   <GripVertical className="h-3.5 w-3.5" />
@@ -598,10 +567,10 @@ export function PromptLayersEditor({
                   <>
                     <div
                       title={labels.namePlaceholder}
-                      className={`flex min-w-0 flex-1 items-center rounded-md border px-1.5 py-0.5 transition ${
+                      className={`flex min-w-0 flex-1 items-center border-b px-0.5 py-0.5 transition ${
                         layer.locked
-                          ? "border-white/6 bg-transparent opacity-60"
-                          : "border-white/10 bg-[#0c0d11] focus-within:border-indigo-400/60"
+                          ? "border-transparent opacity-60"
+                          : "border-transparent hover:border-white/15 focus-within:border-indigo-400/60"
                       }`}
                     >
                       <input
@@ -621,7 +590,7 @@ export function PromptLayersEditor({
                       onClick={() => duplicateLayer(layer)}
                       title={labels.duplicate}
                       aria-label={labels.duplicate}
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition hover:bg-white/6 hover:text-zinc-200"
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 opacity-0 transition hover:bg-white/6 hover:text-zinc-200 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
                     >
                       <Copy className="h-3.5 w-3.5" />
                     </button>
@@ -631,18 +600,13 @@ export function PromptLayersEditor({
                       disabled={layer.locked}
                       title={labels.delete}
                       aria-label={labels.delete}
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition hover:bg-white/6 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-zinc-500"
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition ${
+                        layer.locked
+                          ? "cursor-not-allowed opacity-30 hover:bg-transparent hover:text-zinc-500"
+                          : "opacity-0 hover:bg-white/6 hover:text-red-400 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
+                      }`}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => selectRow(layer)}
-                      title={labels.collapse}
-                      aria-label={labels.collapse}
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition hover:bg-white/6 hover:text-zinc-200"
-                    >
-                      <ChevronUp className="h-3.5 w-3.5" />
                     </button>
                   </>
                 ) : (
@@ -678,10 +642,10 @@ export function PromptLayersEditor({
                   title={layer.locked ? labels.unlock : labels.lock}
                   aria-label={layer.locked ? labels.unlock : labels.lock}
                   aria-pressed={layer.locked}
-                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition hover:bg-white/6 ${
+                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition hover:bg-white/6 focus-visible:opacity-100 ${
                     layer.locked
                       ? "text-amber-400"
-                      : "text-zinc-600 hover:text-zinc-300"
+                      : "text-zinc-600 opacity-0 hover:text-zinc-300 group-hover:opacity-100 group-focus-within:opacity-100"
                   }`}
                 >
                   {layer.locked ? (

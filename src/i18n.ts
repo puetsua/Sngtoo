@@ -99,9 +99,6 @@ export interface TranslationDict {
   promptPlaceholderInpaint: string;
   negativePlaceholder: string;
   promptLayersAdd: string;
-  promptLayersCollapseAll: string;
-  promptLayersExpandAll: string;
-  promptLayersCollapse: string;
   promptLayersNewName: string;
   promptLayersCopySuffix: string;
   promptLayersDuplicate: string;
@@ -515,9 +512,6 @@ const en: TranslationDict = {
   promptPlaceholderInpaint: "Describe what should replace the painted area...",
   negativePlaceholder: "Negative prompt...",
   promptLayersAdd: "Add layer",
-  promptLayersCollapseAll: "Collapse all",
-  promptLayersExpandAll: "Expand all",
-  promptLayersCollapse: "Collapse",
   promptLayersNewName: "New layer",
   promptLayersCopySuffix: "copy",
   promptLayersDuplicate: "Duplicate layer",
@@ -918,9 +912,6 @@ const zhTW: TranslationDict = {
   promptPlaceholderInpaint: "描述要替換塗抹區域的內容...",
   negativePlaceholder: "負面提示詞...",
   promptLayersAdd: "新增圖層",
-  promptLayersCollapseAll: "全部折疊",
-  promptLayersExpandAll: "全部展開",
-  promptLayersCollapse: "收合",
   promptLayersNewName: "新圖層",
   promptLayersCopySuffix: "複本",
   promptLayersDuplicate: "複製圖層",
@@ -1321,9 +1312,6 @@ const ja: TranslationDict = {
   promptPlaceholderInpaint: "マスク領域に描く内容を入力...",
   negativePlaceholder: "ネガティブプロンプト...",
   promptLayersAdd: "レイヤー追加",
-  promptLayersCollapseAll: "すべて折りたたむ",
-  promptLayersExpandAll: "すべて展開",
-  promptLayersCollapse: "折りたたむ",
   promptLayersNewName: "新しいレイヤー",
   promptLayersCopySuffix: "コピー",
   promptLayersDuplicate: "レイヤーを複製",
