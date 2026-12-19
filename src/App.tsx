@@ -5541,7 +5541,7 @@ export default function App() {
                                     )
                                   )
                                 }
-                                className="h-1 w-16 shrink-0 cursor-pointer"
+                                className="h-1 min-w-16 flex-1 cursor-pointer"
                               />
                               <LoraWeightInput
                                 value={l.multiplier}
