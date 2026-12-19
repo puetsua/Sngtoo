@@ -145,7 +145,7 @@ pub async fn save_config(
         config.recent_files = guard.recent_files.clone();
         config.sidebar_width = guard.sidebar_width;
         config.filmstrip_collapsed = guard.filmstrip_collapsed;
-        config.show_merged_preview = guard.show_merged_preview;
+        config.merged_preview_only = guard.merged_preview_only;
         config.lora_browser_left_open = guard.lora_browser_left_open;
         config.lora_browser_right_open = guard.lora_browser_right_open;
         config.preview_mode = guard.preview_mode.clone();
@@ -1260,7 +1260,7 @@ pub struct UiPrefsPatch {
     pub recent_files: Option<Vec<String>>,
     pub sidebar_width: Option<u32>,
     pub filmstrip_collapsed: Option<bool>,
-    pub show_merged_preview: Option<bool>,
+    pub merged_preview_only: Option<bool>,
     pub lora_browser_left_open: Option<bool>,
     pub lora_browser_right_open: Option<bool>,
     pub preview_mode: Option<String>,
@@ -1281,8 +1281,8 @@ pub async fn update_ui_prefs(
     if let Some(v) = patch.filmstrip_collapsed {
         cfg.filmstrip_collapsed = v;
     }
-    if let Some(v) = patch.show_merged_preview {
-        cfg.show_merged_preview = v;
+    if let Some(v) = patch.merged_preview_only {
+        cfg.merged_preview_only = v;
     }
     if let Some(v) = patch.lora_browser_left_open {
         cfg.lora_browser_left_open = v;
