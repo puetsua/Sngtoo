@@ -417,7 +417,7 @@ export interface TranslationDict {
   installingUpdate: string;
   updateCheckFailed: string;
   updateLater: string;
-  releaseNotes: string;
+  viewReleaseNotes: string;
 }
 
 const en: TranslationDict = {
@@ -814,7 +814,7 @@ const en: TranslationDict = {
   installingUpdate: "Installing & restarting...",
   updateCheckFailed: "Update check failed",
   updateLater: "Later",
-  releaseNotes: "Release Notes",
+  viewReleaseNotes: "View release notes",
 };
 
 const zhTW: TranslationDict = {
@@ -1211,7 +1211,7 @@ const zhTW: TranslationDict = {
   installingUpdate: "正在安裝並重新啟動...",
   updateCheckFailed: "檢查更新失敗",
   updateLater: "稍後再說",
-  releaseNotes: "更新內容",
+  viewReleaseNotes: "查看更新內容",
 };
 
 const ja: TranslationDict = {
@@ -1608,7 +1608,7 @@ const ja: TranslationDict = {
   installingUpdate: "インストールして再起動中...",
   updateCheckFailed: "更新の確認に失敗しました",
   updateLater: "後で",
-  releaseNotes: "リリースノート",
+  viewReleaseNotes: "リリースノートを見る",
 };
 
 const DICTS: Record<LanguageCode, TranslationDict> = {

@@ -16,6 +16,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  ExternalLink,
   FileText,
   FolderOpen,
   Grid2x2,
@@ -8277,16 +8278,18 @@ export default function App() {
                 </span>
               </div>
 
-              {updateInfo.body && (
-                <div className="space-y-1">
-                  <div className="text-sm font-medium text-zinc-400">
-                    {t.releaseNotes}
-                  </div>
-                  <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg border border-white/8 bg-[#0e0f12] p-3 text-sm text-zinc-300">
-                    {updateInfo.body}
-                  </div>
-                </div>
-              )}
+              <button
+                type="button"
+                onClick={() =>
+                  void api.openExternalUrl(
+                    `https://github.com/puetsua/Sngtoo/releases/tag/${updateInfo.version.replace(/^v/i, "")}`,
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-sm text-indigo-300 transition hover:bg-white/5 hover:text-indigo-200"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                {t.viewReleaseNotes}
+              </button>
 
               {(updateStatus === "downloading" ||
                 updateStatus === "installing") && (
