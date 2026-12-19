@@ -1048,9 +1048,6 @@ export default function App() {
   const layerLabels = useMemo(
     () => ({
       add: t.promptLayersAdd,
-      collapseAll: t.promptLayersCollapseAll,
-      expandAll: t.promptLayersExpandAll,
-      collapse: t.promptLayersCollapse,
       newName: t.promptLayersNewName,
       copySuffix: t.promptLayersCopySuffix,
       duplicate: t.promptLayersDuplicate,

@@ -57,9 +57,6 @@ function handlePromptWeightShortcut(
 
 export interface PromptLayerLabels {
   add: string;
-  collapseAll: string;
-  expandAll: string;
-  collapse: string;
   newName: string;
   copySuffix: string;
   duplicate: string;
@@ -603,7 +600,11 @@ export function PromptLayersEditor({
                       disabled={layer.locked}
                       title={labels.delete}
                       aria-label={labels.delete}
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 opacity-0 transition hover:bg-white/6 hover:text-red-400 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-zinc-500"
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition ${
+                        layer.locked
+                          ? "cursor-not-allowed opacity-30 hover:bg-transparent hover:text-zinc-500"
+                          : "opacity-0 hover:bg-white/6 hover:text-red-400 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
+                      }`}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
