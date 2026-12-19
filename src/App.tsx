@@ -7736,6 +7736,49 @@ export default function App() {
                       </div>
                     ))}
 
+                  {mode === "refine" &&
+                    detailerCrops &&
+                    detailerCrops.crops.length > 0 && (
+                      <div className="absolute top-3 left-3 z-10 flex max-w-[70%] flex-wrap gap-2">
+                        {detailerCrops.crops.map((c, i) => {
+                          const thumbSize = 112;
+                          const scale = thumbSize / c.size;
+                          return (
+                            <div
+                              key={i}
+                              className={`relative h-[112px] w-[112px] overflow-hidden rounded-md border-2 shadow-lg ${
+                                c.kind === "face"
+                                  ? "border-emerald-400"
+                                  : "border-amber-400"
+                              }`}
+                            >
+                              <img
+                                src={convertFileSrc(activeItem.filePath)}
+                                alt=""
+                                draggable={false}
+                                className="absolute max-w-none"
+                                style={{
+                                  width: detailerCrops.width * scale,
+                                  height: detailerCrops.height * scale,
+                                  left: -c.x * scale,
+                                  top: -c.y * scale,
+                                }}
+                              />
+                              <span
+                                className={`absolute bottom-0 left-0 px-1 py-px text-[9px] font-bold text-white ${
+                                  c.kind === "face"
+                                    ? "bg-emerald-600"
+                                    : "bg-amber-600"
+                                }`}
+                              >
+                                {c.kind}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
                   {browsingDuringBusy && (
                     <button
                       type="button"
