@@ -124,7 +124,8 @@ pub fn tool_definitions() -> Value {
                             "type": "object",
                             "properties": {
                                 "path": { "type": "string" },
-                                "multiplier": { "type": "number" }
+                                "multiplier": { "type": "number" },
+                                "enabled": { "type": "boolean", "description": "Whether this LoRA is applied (default true); disabled entries are kept in the list but not sent to the engine." }
                             },
                             "required": ["path"]
                         }
