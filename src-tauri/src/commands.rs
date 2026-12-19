@@ -527,7 +527,7 @@ pub async fn submit_generation(
         let used_lora_paths: Vec<String> = req
             .loras
             .iter()
-            .filter(|l| l.multiplier.abs() > 0.001)
+            .filter(|l| l.enabled && l.multiplier.abs() > 0.001)
             .map(|l| l.path.clone())
             .collect();
         if !used_lora_paths.is_empty() {

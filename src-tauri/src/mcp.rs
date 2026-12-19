@@ -404,6 +404,10 @@ async fn handle_tool_call(
                         loras.push(LoraSelection {
                             path: p.to_string(),
                             multiplier: mult,
+                            enabled: l
+                                .get("enabled")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(true),
                         });
                     }
                 }
