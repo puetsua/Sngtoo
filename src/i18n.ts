@@ -204,7 +204,6 @@ export interface TranslationDict {
   keepResolution: string;
   detailDenoise: string;
   previewCrops: string;
-  hideCrops: string;
   runRefinePass: string;
   refining: string;
 
@@ -613,7 +612,6 @@ const en: TranslationDict = {
   keepResolution: "Keep resolution",
   detailDenoise: "Detail Denoise",
   previewCrops: "Preview crops",
-  hideCrops: "Hide crops",
   runRefinePass: "Run Refine Pass",
   refining: "Refining...",
 
@@ -1012,7 +1010,6 @@ const zhTW: TranslationDict = {
   keepResolution: "不放大",
   detailDenoise: "精修降噪強度",
   previewCrops: "預覽裁切範圍",
-  hideCrops: "隱藏裁切範圍",
   runRefinePass: "開始精修",
   refining: "精修處理中...",
 
@@ -1411,7 +1408,6 @@ const ja: TranslationDict = {
   keepResolution: "元の解像度を維持",
   detailDenoise: "修復ノイズ除去強度",
   previewCrops: "トリミング範囲をプレビュー",
-  hideCrops: "トリミング範囲を隠す",
   runRefinePass: "仕上げを実行",
   refining: "処理中...",
 

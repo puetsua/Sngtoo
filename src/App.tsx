@@ -2431,7 +2431,14 @@ export default function App() {
   useEffect(() => {
     detailerCropsReqRef.current += 1;
     setDetailerCrops(null);
-  }, [activeItem?.filePath, refineFace, refineHand]);
+  }, [
+    mode,
+    activeItem?.filePath,
+    refineFace,
+    refineHand,
+    faceFix.enabled,
+    handFix.enabled,
+  ]);
 
   useEffect(() => {
     const el = previewStageRef.current;
@@ -2446,16 +2453,21 @@ export default function App() {
     return () => ro.disconnect();
   }, [mode, activeItem?.filePath]);
 
-  const handleToggleDetailerCrops = async () => {
-    if (detailerCrops) {
-      setDetailerCrops(null);
-      return;
-    }
-    if (!activeItem || cropsBusy || !(refineFace || refineHand)) return;
+  // No hide toggle: clicking re-runs detection; the preview clears itself
+  // when the image or the face/hand selection changes.
+  const handleDetectDetailerCrops = async () => {
+    if (!activeItem || cropsBusy) return;
+    const opts =
+      mode === "refine"
+        ? buildRefineDetailerOpts()
+        : {
+            faceFix: faceFix.enabled ? faceFix : null,
+            handFix: handFix.enabled ? handFix : null,
+          };
+    if (!opts.faceFix && !opts.handFix) return;
     const reqId = ++detailerCropsReqRef.current;
     setCropsBusy(true);
     try {
-      const opts = buildRefineDetailerOpts();
       const res = await api.detectDetailerCrops({
         filePath: activeItem.filePath,
         faceFix: opts.faceFix,
@@ -7194,6 +7206,24 @@ export default function App() {
                       </div>
                     )}
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={handleDetectDetailerCrops}
+                    disabled={
+                      !activeItem ||
+                      cropsBusy ||
+                      isBusy ||
+                      !(faceFix.enabled || handFix.enabled)
+                    }
+                    className={`w-full rounded-lg border px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                      detailerCrops
+                        ? "border-indigo-500 bg-indigo-500 text-white"
+                        : "border-indigo-400/40 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25"
+                    }`}
+                  >
+                    {t.previewCrops}
+                  </button>
                 </div>
               )}
 
@@ -7280,22 +7310,24 @@ export default function App() {
                     </div>
                   )}
 
-                  {(refineFace || refineHand) && (
-                    <button
-                      type="button"
-                      onClick={handleToggleDetailerCrops}
-                      disabled={
-                        !activeItem || cropsBusy || refineBusy || isBusy
-                      }
-                      className={`w-full rounded-lg border px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
-                        detailerCrops
-                          ? "border-indigo-500 bg-indigo-500 text-white"
-                          : "border-indigo-400/40 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25"
-                      }`}
-                    >
-                      {detailerCrops ? t.hideCrops : t.previewCrops}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={handleDetectDetailerCrops}
+                    disabled={
+                      !activeItem ||
+                      cropsBusy ||
+                      refineBusy ||
+                      isBusy ||
+                      !(refineFace || refineHand)
+                    }
+                    className={`w-full rounded-lg border px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                      detailerCrops
+                        ? "border-indigo-500 bg-indigo-500 text-white"
+                        : "border-indigo-400/40 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25"
+                    }`}
+                  >
+                    {t.previewCrops}
+                  </button>
                 </div>
               )}
             </div>
@@ -7725,7 +7757,7 @@ export default function App() {
                     className="h-full w-full cursor-zoom-in object-contain drop-shadow-2xl"
                   />
 
-                  {mode === "refine" &&
+                  {(mode === "refine" || mode === "create") &&
                     cropOverlayBoxes?.map((b, i) => (
                       <div
                         key={i}
@@ -7751,7 +7783,7 @@ export default function App() {
                       </div>
                     ))}
 
-                  {mode === "refine" &&
+                  {(mode === "refine" || mode === "create") &&
                     detailerCrops &&
                     detailerCrops.crops.length > 0 && (
                       <div className="absolute top-3 left-3 z-10 flex max-w-[70%] flex-wrap gap-2">
