@@ -867,22 +867,6 @@ pub async fn refine_image(
         .map(|im| (im.width(), im.height()))
         .unwrap_or((cur_img.width(), cur_img.height()));
 
-    let mut tag_parts = Vec::new();
-    if faces_fixed > 0 {
-        tag_parts.push("face");
-    }
-    if hands_fixed > 0 {
-        tag_parts.push("hand");
-    }
-    if upscaled_with.is_some() {
-        tag_parts.push("up");
-    }
-    let suffix = if tag_parts.is_empty() {
-        "refined".to_string()
-    } else {
-        tag_parts.join("_")
-    };
-
     let existing_meta = crate::png_meta::read_meta_for_image(&src_path);
 
     if req.skip_if_unchanged && faces_fixed == 0 && hands_fixed == 0 && upscaled_with.is_none() {
@@ -1003,13 +987,12 @@ pub async fn refine_image(
     // pass with intermediate drops), write the refined image back onto the
     // source path instead of consuming the next filename sequence number
     // for a second file that then deletes the first.
+    let canon_out = std::fs::canonicalize(&cfg.output_dir).ok();
+    let canon_src = std::fs::canonicalize(&src_path).ok();
     let replace_in_place = req.delete_source
         && matches!(
-            (
-                std::fs::canonicalize(&cfg.output_dir),
-                std::fs::canonicalize(&src_path),
-            ),
-            (Ok(out), Ok(src)) if src.starts_with(&out)
+            (&canon_out, &canon_src),
+            (Some(out), Some(src)) if src.starts_with(out)
         );
     let item = if replace_in_place {
         let meta_json = serde_json::to_string(&meta).map_err(|e| e.to_string())?;
@@ -1017,22 +1000,32 @@ pub async fn refine_image(
         let bytes: &[u8] = embedded.as_deref().unwrap_or(&final_bytes);
         let mut tmp_path = src_path.clone();
         tmp_path.set_extension("png.tmp");
-        std::fs::write(&tmp_path, bytes)
-            .map_err(|e| format!("Failed to write refined image: {e}"))?;
-        std::fs::copy(&tmp_path, &src_path)
-            .map_err(|e| format!("Failed to replace source image: {e}"))?;
-        let _ = std::fs::remove_file(&tmp_path);
+        // Rename within the same directory: the source stays intact until
+        // the replace succeeds, and the tmp sibling is cleaned up on error.
+        if let Err(e) = std::fs::write(&tmp_path, bytes).and_then(|()| std::fs::rename(&tmp_path, &src_path)) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("Failed to write refined image over source: {e}"));
+        }
         if embedded.is_none() {
             let _ = std::fs::write(
                 src_path.with_extension("json"),
                 serde_json::to_string_pretty(&meta).unwrap_or_default(),
             );
         }
-        let rel_id = src_path
-            .strip_prefix(&cfg.output_dir)
-            .unwrap_or(&src_path)
-            .to_string_lossy()
-            .replace('\\', "/");
+        // Derive the gallery id from the canonical paths so it matches
+        // list_gallery's relative id even for non-normalized output dirs.
+        let rel_id = match (&canon_out, &canon_src) {
+            (Some(out), Some(src)) => src
+                .strip_prefix(out)
+                .unwrap_or(src.as_path())
+                .to_string_lossy()
+                .replace('\\', "/"),
+            _ => src_path
+                .strip_prefix(&cfg.output_dir)
+                .unwrap_or(&src_path)
+                .to_string_lossy()
+                .replace('\\', "/"),
+        };
         GalleryItem {
             id: rel_id,
             file_path: src_path.to_string_lossy().to_string(),
@@ -1045,12 +1038,14 @@ pub async fn refine_image(
             meta: Some(meta),
         }
     } else {
+        // Pass "0" (the no-suffix sentinel): refined outputs keep the plain
+        // templated name without a descriptive suffix like `_face_hand`.
         save_png_and_meta(
             &cfg.output_dir,
             &cfg.filename_template,
             &final_bytes,
             Some(meta),
-            &suffix,
+            "0",
         )?
     };
 

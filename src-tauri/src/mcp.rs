@@ -956,7 +956,7 @@ async fn handle_tool_call(
                 &cfg.filename_template,
                 &final_bytes,
                 Some(meta),
-                "refined",
+                "0",
             )?;
             activity_guard.disarm();
             ctx.emit_activity(json!({
