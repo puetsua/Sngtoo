@@ -6,10 +6,13 @@
 //   - vite dev server serving the frontend on :1420 (`npm run dev`)
 //   - debug app binary at src-tauri/target/debug/sngtoo.exe
 //     (or set SNGTOO_E2E_APP to another build)
-//   - at least one PNG under outputs/ (used as the detection fixture)
+//   - at least one PNG under outputs/ (used as the detection fixture); the
+//     newest PNG must contain a detectable face or hand, since the UI flow
+//     selects the newest gallery item
+//   - app UI language zh-TW (selectors match zh-TW labels)
 //   - no other Sngtoo instance running (single-instance plugin)
 // Usage: node scripts/e2e-crop-preview.mjs [fixturePng] [screenshotOut]
-import { spawn } from "node:child_process";
+import { execSync, spawn } from "node:child_process";
 import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -87,8 +90,15 @@ try {
   };
   const send = (command, args = {}) => {
     const id = `e2e-${++seq}`;
-    return new Promise((resolve) => {
-      pending.set(id, resolve);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`bridge send timed out: ${command}`));
+      }, 15000);
+      pending.set(id, (msg) => {
+        clearTimeout(timer);
+        resolve(msg);
+      });
       ws.send(JSON.stringify({ id, command, args }));
     });
   };
@@ -212,7 +222,11 @@ try {
   try {
     ws?.close();
   } catch {}
-  app.kill();
+  try {
+    execSync(`taskkill /PID ${app.pid} /T /F`, { stdio: "ignore" });
+  } catch {
+    app.kill();
+  }
 }
 
 console.log(failures === 0 ? "E2E RESULT: PASS" : `E2E RESULT: FAIL (${failures})`);

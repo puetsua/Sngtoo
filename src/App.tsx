@@ -2432,6 +2432,7 @@ export default function App() {
     detailerCropsReqRef.current += 1;
     setDetailerCrops(null);
   }, [
+    mode,
     activeItem?.filePath,
     refineFace,
     refineHand,
