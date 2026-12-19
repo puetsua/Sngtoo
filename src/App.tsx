@@ -831,6 +831,36 @@ export default function App() {
   const detailerCropsReqRef = useRef(0);
   const previewStageRef = useRef<HTMLDivElement | null>(null);
   const [previewStageSize, setPreviewStageSize] = useState({ w: 0, h: 0 });
+  const autoCropDetectForRef = useRef<string | null>(null);
+
+  // Shared detection run (manual button + post-generation auto preview).
+  // The request counter drops responses that land after the image or
+  // face/hand selection changed (see the clear effect near the handler).
+  const runDetectCrops = useCallback(
+    async (
+      filePath: string,
+      faceFix: DetailerOptions | null,
+      handFix: DetailerOptions | null,
+    ) => {
+      if (!faceFix && !handFix) return;
+      const reqId = ++detailerCropsReqRef.current;
+      setCropsBusy(true);
+      try {
+        const res = await api.detectDetailerCrops({
+          filePath,
+          faceFix,
+          handFix,
+        });
+        if (detailerCropsReqRef.current !== reqId) return;
+        setDetailerCrops(res);
+      } catch (e) {
+        if (detailerCropsReqRef.current === reqId) pushError(String(e));
+      } finally {
+        setCropsBusy(false);
+      }
+    },
+    [],
+  );
 
   // Active Job state
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
@@ -1902,6 +1932,7 @@ export default function App() {
               return [...finalItems.filter((x) => !ids.has(x.id)), ...prev];
             });
             if (!keepBrowsing) setActiveItem(finalItems[0]);
+            let displayItem = finalItems[0];
 
             // Optional post-generation Face / Hand Fix pass
             if (willRefine && det) {
@@ -1956,10 +1987,30 @@ export default function App() {
                   ]);
                   if (refinedList.length > 0 && !browseWhileBusyRef.current) {
                     setActiveItem(refinedList[0]);
+                    displayItem = refinedList[0];
                   }
                 }
                 setPostProcessStage(null);
               }
+            }
+
+            // Txt2img crop preview: when the submitted face/hand fix ran,
+            // auto-detect on the displayed result so its crop boxes and
+            // top-left thumbnails show without opening Refine mode.
+            if (
+              !keepBrowsing &&
+              willRefine &&
+              det &&
+              modeRef.current === "create" &&
+              (det.faceFix.enabled || det.handFix.enabled) &&
+              autoCropDetectForRef.current !== displayItem.filePath
+            ) {
+              autoCropDetectForRef.current = displayItem.filePath;
+              void runDetectCrops(
+                displayItem.filePath,
+                det.faceFix.enabled ? det.faceFix : null,
+                det.handFix.enabled ? det.handFix : null,
+              );
             }
           } else {
             const g = await api.listGallery();
@@ -2465,21 +2516,8 @@ export default function App() {
             handFix: handFix.enabled ? handFix : null,
           };
     if (!opts.faceFix && !opts.handFix) return;
-    const reqId = ++detailerCropsReqRef.current;
-    setCropsBusy(true);
-    try {
-      const res = await api.detectDetailerCrops({
-        filePath: activeItem.filePath,
-        faceFix: opts.faceFix,
-        handFix: opts.handFix,
-      });
-      if (detailerCropsReqRef.current !== reqId) return;
-      setDetailerCrops(res);
-    } catch (e) {
-      pushError(String(e));
-    } finally {
-      setCropsBusy(false);
-    }
+    autoCropDetectForRef.current = activeItem.filePath;
+    await runDetectCrops(activeItem.filePath, opts.faceFix, opts.handFix);
   };
 
   const handleRunRefine = async () => {
