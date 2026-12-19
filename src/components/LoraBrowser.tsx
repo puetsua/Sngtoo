@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -348,6 +348,29 @@ export function LoraBrowser({
     "recent"
   );
   const [view, setView] = useState<"grid" | "list">("grid");
+  // Selection is staged locally and only committed on Done, so Cancel
+  // (and Escape/backdrop close) can discard changes.
+  const [stagedPaths, setStagedPaths] = useState<Set<string>>(
+    () => new Set(selectedLoras.map((l) => l.path))
+  );
+  const toggleStaged = useCallback((path: string) => {
+    setStagedPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  }, []);
+  const commitAndClose = useCallback(() => {
+    const original = new Map(selectedLoras.map((l) => [l.path, l]));
+    for (const path of stagedPaths) {
+      if (!original.has(path)) onToggle(path);
+    }
+    for (const path of original.keys()) {
+      if (!stagedPaths.has(path)) onToggle(path);
+    }
+    onClose();
+  }, [selectedLoras, stagedPaths, onToggle, onClose]);
   const [detailPath, setDetailPath] = useState<string | null>(null);
   const [leftOpen, setLeftOpen] = useState(leftOpenDefault);
   const [rightOpen, setRightOpen] = useState(rightOpenDefault);
@@ -373,10 +396,13 @@ export function LoraBrowser({
   }, [onClose]);
 
   const selectedMap = useMemo(() => {
+    const original = new Map(selectedLoras.map((l) => [l.path, l]));
     const map = new Map<string, LoraSelection>();
-    for (const l of selectedLoras) map.set(l.path, l);
+    for (const path of stagedPaths) {
+      map.set(path, original.get(path) ?? { path, multiplier: 1 });
+    }
     return map;
-  }, [selectedLoras]);
+  }, [selectedLoras, stagedPaths]);
 
   const entryByPath = useMemo(() => {
     const map = new Map<string, LoraIndexEntry>();
@@ -476,7 +502,7 @@ export function LoraBrowser({
 
   const handleCardClick = (entry: LoraIndexEntry) => {
     setDetailPath(entry.path);
-    if (!entry.missing) onToggle(entry.path);
+    if (!entry.missing) toggleStaged(entry.path);
   };
 
   return (
@@ -903,7 +929,7 @@ export function LoraBrowser({
                   {!activeEntry.missing && (
                     <button
                       type="button"
-                      onClick={() => onToggle(activeEntry.path)}
+                      onClick={() => toggleStaged(activeEntry.path)}
                       className={`w-full rounded-md px-3 py-1.5 text-xs font-semibold transition ${
                         activeSelection
                           ? "border border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10"
@@ -934,7 +960,7 @@ export function LoraBrowser({
           </button>
           <button
             type="button"
-            onClick={onClose}
+            onClick={commitAndClose}
             className="rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-400"
           >
             {t.loraDone}

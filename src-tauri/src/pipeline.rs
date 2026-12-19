@@ -1788,7 +1788,8 @@ mod generation_job_tests {
 #[cfg(test)]
 mod tests {
     use super::{
-        canonical_model_name, save_png_and_meta, select_flux2_llm, strip_prompt_comments,
+        canonical_model_name, save_png_and_meta, select_flux2_llm, strip_layer_comments,
+        strip_prompt_comments, PromptLayer,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -2005,5 +2006,32 @@ white shirt, /* red dress, */ purple hair,
             strip_prompt_comments("1girl // /* x\nsolo"),
             "1girl\nsolo"
         );
+    }
+
+    #[test]
+    fn strip_layer_comments_removes_comments_from_layer_contents() {
+        let mut layers = vec![
+            PromptLayer {
+                id: "a".into(),
+                name: "L1".into(),
+                content: "// secret note\n1girl".into(),
+                enabled: true,
+                locked: false,
+                collapsed: true,
+                textarea_height: None,
+            },
+            PromptLayer {
+                id: "b".into(),
+                name: "L2".into(),
+                content: "solo /* note */".into(),
+                enabled: true,
+                locked: false,
+                collapsed: true,
+                textarea_height: None,
+            },
+        ];
+        strip_layer_comments(&mut layers);
+        assert_eq!(layers[0].content, "1girl");
+        assert_eq!(layers[1].content, "solo");
     }
 }

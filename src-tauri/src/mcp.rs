@@ -15,7 +15,7 @@ use crate::pipeline::{
 };
 use base64::Engine as _;
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -1177,7 +1177,26 @@ async fn handle_http(
         Method::DELETE => Ok(empty_response(StatusCode::OK, cors)),
         Method::GET => Ok(empty_response(StatusCode::METHOD_NOT_ALLOWED, cors)),
         Method::POST => {
-            let body_bytes = req.into_body().collect().await?.to_bytes();
+            // Cap request bodies so a runaway local client cannot exhaust
+            // memory by streaming an unbounded payload.
+            const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+            let body_bytes = match Limited::new(req.into_body(), MAX_BODY_BYTES)
+                .collect()
+                .await
+            {
+                Ok(collected) => collected.to_bytes(),
+                Err(_) => {
+                    return Ok(json_response(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "id": null,
+                            "error": { "code": -32000, "message": "Request body too large" }
+                        }),
+                        cors,
+                    ));
+                }
+            };
             let parsed: Value = match serde_json::from_slice(&body_bytes) {
                 Ok(v) => v,
                 Err(e) => {

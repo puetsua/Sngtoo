@@ -1072,6 +1072,43 @@ export default function App() {
     [t]
   );
 
+  // The initial layers are created before the saved language loads, so
+  // rename still-default (any-locale) layer names when the language changes.
+  const prevLangRef = useRef(lang);
+  useEffect(() => {
+    if (prevLangRef.current === lang) return;
+    prevLangRef.current = lang;
+    const posDefaults = new Set(["提示詞", "Prompt", "プロンプト"]);
+    const negDefaults = new Set([
+      "負向提示詞",
+      "Negative prompt",
+      "ネガティブプロンプト",
+    ]);
+    const rename = (
+      ls: PromptLayer[],
+      defs: Set<string>,
+      name: string,
+    ): PromptLayer[] =>
+      ls.some((l) => defs.has(l.name))
+        ? ls.map((l) => (defs.has(l.name) ? { ...l, name } : l))
+        : ls;
+    const nextPos = rename(
+      positiveLayers,
+      posDefaults,
+      t.promptLayersPositiveDefault,
+    );
+    const nextNeg = rename(
+      negativeLayers,
+      negDefaults,
+      t.promptLayersNegativeDefault,
+    );
+    if (nextPos === positiveLayers && nextNeg === negativeLayers) return;
+    const activeDirty = tabs.find((m) => m.id === activeTabId)?.dirty;
+    if (!activeDirty) bootBaselinePendingRef.current = true;
+    setPositiveLayers(nextPos);
+    setNegativeLayers(nextNeg);
+  }, [lang, t, positiveLayers, negativeLayers, tabs, activeTabId]);
+
   // Apply the saved UI text size (re-applied when Settings closes so a
   // cancelled live preview is reverted).
   useEffect(() => {
@@ -2974,12 +3011,14 @@ export default function App() {
         const nextPositiveLayers = normalizePromptLayers(
           d.promptLayers,
           rawPromptText,
-          t.promptLayersPositiveDefault
+          t.promptLayersPositiveDefault,
+          (n) => `${t.promptLayersNewName} ${n}`
         );
         const nextNegativeLayers = normalizePromptLayers(
           d.negativePromptLayers,
           rawNegativeText,
-          t.promptLayersNegativeDefault
+          t.promptLayersNegativeDefault,
+          (n) => `${t.promptLayersNewName} ${n}`
         );
         const nextLayerJoiner = normalizeJoiner(d.promptLayerJoiner);
 
@@ -4078,7 +4117,8 @@ export default function App() {
                 normalizePromptLayers(
                   item.meta.promptLayers,
                   item.meta.prompt,
-                  t.promptLayersPositiveDefault
+                  t.promptLayersPositiveDefault,
+                  (n) => `${t.promptLayersNewName} ${n}`
                 )
               );
             }
@@ -7536,7 +7576,8 @@ export default function App() {
                           setPositiveLayers(
                             layersFromPromptText(
                               mcpActivity.prompt ?? "",
-                              t.promptLayersPositiveDefault
+                              t.promptLayersPositiveDefault,
+                              (n) => `${t.promptLayersNewName} ${n}`
                             )
                           );
                         }}
@@ -7944,12 +7985,21 @@ export default function App() {
           }}
           onSave={async (nextCfg, restart) => {
             try {
+              const outputChanged = config?.outputDir !== nextCfg.outputDir;
+              const modelDirsChanged =
+                JSON.stringify(config?.modelDirs ?? []) !==
+                JSON.stringify(nextCfg.modelDirs ?? []);
               const st = await api.saveConfig(nextCfg, restart);
               setConfig(nextCfg);
               setVaeTiling(Boolean(nextCfg.vaeTiling));
               setServerStatus(st);
               if (restart && st.state === "ready") {
                 await loadCatalogAndGallery();
+              } else if (outputChanged) {
+                await loadCatalogAndGallery();
+              }
+              if (modelDirsChanged) {
+                void loadLoraIndex(true);
               }
             } catch (e) {
               try {
