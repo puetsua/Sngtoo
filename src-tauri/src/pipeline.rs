@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::Duration;
+
+const MCP_JOB_POLL_INTERVAL: Duration = Duration::from_millis(350);
+const MCP_JOB_CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1151,6 +1155,123 @@ pub struct ProgressUpdate {
     pub preview_b64: Option<String>,
 }
 
+async fn wait_for_generation_job(
+    client: &reqwest::Client,
+    base_url: &str,
+    job_id: &str,
+    default_total_steps: u32,
+    timeout: Duration,
+    poll_interval: Duration,
+    on_progress: impl Fn(ProgressUpdate),
+) -> Result<Value, String> {
+    let url = format!("{base_url}/sdcpp/v1/jobs/{job_id}");
+    let poll_job = async {
+        loop {
+            tokio::time::sleep(poll_interval).await;
+            let response = client
+                .get(&url)
+                .send()
+                .await
+                .map_err(|e| format!("Job polling failed: {e}"))?;
+            let http_status = response.status();
+            if !http_status.is_success() {
+                let body = response.text().await.unwrap_or_default();
+                let parsed = serde_json::from_str::<Value>(&body).ok();
+                let message = parsed
+                    .as_ref()
+                    .and_then(job_error)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        let trimmed = body.trim();
+                        if trimmed.is_empty() {
+                            "Job unavailable".to_string()
+                        } else {
+                            trimmed.to_string()
+                        }
+                    });
+                return Err(format!(
+                    "Job polling failed (HTTP {http_status}): {message}"
+                ));
+            }
+            let poll = response
+                .json::<Value>()
+                .await
+                .map_err(|e| format!("Invalid job response: {e}"))?;
+            let status = poll.get("status").and_then(Value::as_str).unwrap_or("");
+            match status {
+                "completed" => return Ok(poll),
+                "failed" => {
+                    return Err(job_error(&poll).unwrap_or("Generation failed").to_string())
+                }
+                "cancelled" => return Err("Job cancelled".to_string()),
+                "" => {
+                    return Err(job_error(&poll)
+                        .unwrap_or("Job polling returned no status")
+                        .to_string())
+                }
+                "queued" | "loading" | "generating" | "running" => {}
+                other => return Err(format!("Unexpected job status: {other}")),
+            }
+            let stage = poll
+                .get("progress")
+                .and_then(|progress| progress.get("stage"))
+                .and_then(|value| value.as_str())
+                .unwrap_or(status)
+                .to_string();
+            let step = poll
+                .get("progress")
+                .and_then(|progress| progress.get("completed").or_else(|| progress.get("step")))
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0) as u32;
+            let total = poll
+                .get("progress")
+                .and_then(|progress| progress.get("total").or_else(|| progress.get("steps")))
+                .and_then(|value| value.as_u64())
+                .unwrap_or(default_total_steps as u64) as u32;
+            let preview_b64 = poll.get("preview").and_then(|preview| {
+                preview.as_str().map(String::from).or_else(|| {
+                    preview
+                        .get("b64_json")
+                        .and_then(|value| value.as_str())
+                        .map(String::from)
+                })
+            });
+            on_progress(ProgressUpdate {
+                stage,
+                step,
+                total_steps: total,
+                preview_b64,
+            });
+        }
+    };
+
+    // One deadline includes the sleeps, the HTTP requests and reading their bodies.
+    match tokio::time::timeout(timeout, poll_job).await {
+        Ok(result) => result,
+        Err(_) => {
+            let message = format!(
+                "Generation timed out after {}s (job {job_id} may have stalled or the engine restarted)",
+                timeout.as_secs()
+            );
+            let cancel = client
+                .post(format!("{url}/cancel"))
+                .timeout(MCP_JOB_CANCEL_TIMEOUT)
+                .send()
+                .await
+                .and_then(reqwest::Response::error_for_status);
+            match cancel {
+                Ok(_) => Err(message),
+                Err(e) => Err(format!("{message}; cancellation failed: {e}")),
+            }
+        }
+    }
+}
+
+fn job_error(payload: &Value) -> Option<&str> {
+    let error = payload.get("error")?;
+    error.as_str().or_else(|| error.get("message")?.as_str())
+}
+
 /// Complete end-to-end synchronous generation + optional Face/Hand detailer (used by embedded MCP server).
 pub async fn run_full_generation_sync<F>(
     cfg: &AppConfig,
@@ -1209,92 +1330,16 @@ where
         .saturating_add(if req.hires.as_ref().is_some_and(|h| h.enabled) { 300 } else { 0 })
         .saturating_add(if req.face_fix.as_ref().is_some_and(|f| f.enabled) { 300 } else { 0 })
         .saturating_add(if req.hand_fix.as_ref().is_some_and(|f| f.enabled) { 300 } else { 0 });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
-    let final_job = loop {
-        if std::time::Instant::now() >= deadline {
-            let _ = client
-                .post(format!("{base_url}/sdcpp/v1/jobs/{job_id}/cancel"))
-                .timeout(std::time::Duration::from_secs(10))
-                .send()
-                .await;
-            return Err(format!(
-                "Generation timed out after {timeout_secs}s (job {job_id} may have stalled or the engine restarted)"
-            ));
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
-        let poll_resp = client
-            .get(format!("{base_url}/sdcpp/v1/jobs/{job_id}"))
-            .timeout(std::time::Duration::from_secs(30))
-            .send()
-            .await
-            .map_err(|e| format!("Failed to poll generation job: {e}"))?;
-        let poll_status = poll_resp.status();
-        if poll_status == reqwest::StatusCode::NOT_FOUND {
-            return Err(
-                "Generation job disappeared (engine restarted or job expired)".to_string(),
-            );
-        }
-        if !poll_status.is_success() {
-            let body = poll_resp.text().await.unwrap_or_default();
-            return Err(format!(
-                "Failed to poll generation job (HTTP {poll_status}): {body}"
-            ));
-        }
-        let poll: Value = poll_resp
-            .json()
-            .await
-            .map_err(|e| format!("Invalid generation job response: {e}"))?;
-
-        let st = poll.get("status").and_then(|v| v.as_str()).unwrap_or("");
-        if st.is_empty() {
-            return Err(
-                "Generation job response is missing status (job may have disappeared)".to_string(),
-            );
-        }
-        let stage = poll
-            .get("progress")
-            .and_then(|p| p.get("stage"))
-            .and_then(|v| v.as_str())
-            .unwrap_or(st)
-            .to_string();
-        let step = poll
-            .get("progress")
-            .and_then(|p| p.get("completed").or_else(|| p.get("step")))
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0) as u32;
-        let total = poll
-            .get("progress")
-            .and_then(|p| p.get("total").or_else(|| p.get("steps")))
-            .and_then(|v| v.as_u64())
-            .unwrap_or(req.steps as u64) as u32;
-        let preview_b64 = poll.get("preview").and_then(|p| {
-            p.as_str()
-                .map(String::from)
-                .or_else(|| p.get("b64_json").and_then(|b| b.as_str()).map(String::from))
-        });
-
-        match st {
-            "completed" => break poll,
-            "failed" => {
-                let msg = poll
-                    .get("error")
-                    .and_then(|e| e.get("message"))
-                    .and_then(|m| m.as_str())
-                    .unwrap_or("Generation failed");
-                return Err(msg.to_string());
-            }
-            "cancelled" => return Err("Job cancelled".to_string()),
-            _ => {
-                on_progress(ProgressUpdate {
-                    stage,
-                    step,
-                    total_steps: total,
-                    preview_b64,
-                });
-                continue;
-            }
-        }
-    };
+    let final_job = wait_for_generation_job(
+        client,
+        base_url,
+        job_id,
+        req.steps,
+        Duration::from_secs(timeout_secs),
+        MCP_JOB_POLL_INTERVAL,
+        &on_progress,
+    )
+    .await?;
 
     let images = final_job
         .get("result")
@@ -1419,6 +1464,197 @@ where
     }
 
     Ok(saved)
+}
+
+#[cfg(test)]
+mod generation_job_tests {
+    use super::wait_for_generation_job;
+    use http_body_util::Full;
+    use hyper::body::Incoming;
+    use hyper::server::conn::http1;
+    use hyper::service::service_fn;
+    use hyper::{Request, Response, StatusCode};
+    use hyper_util::rt::TokioIo;
+    use serde_json::json;
+    use std::convert::Infallible;
+    use std::sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+    use tokio::net::TcpListener;
+
+    async fn start_server<F>(handler: F) -> (String, tokio::task::JoinHandle<()>)
+    where
+        F: Fn(Request<Incoming>) -> Response<Full<bytes::Bytes>> + Send + Sync + 'static,
+    {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .expect("bind mock server");
+        let address = listener.local_addr().expect("mock server address");
+        let handler = Arc::new(handler);
+        let task = tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let handler = Arc::clone(&handler);
+                tokio::spawn(async move {
+                    let service = service_fn(move |request| {
+                        let handler = Arc::clone(&handler);
+                        async move { Ok::<_, Infallible>(handler(request)) }
+                    });
+                    let _ = http1::Builder::new()
+                        .serve_connection(TokioIo::new(stream), service)
+                        .await;
+                });
+            }
+        });
+        (format!("http://{address}"), task)
+    }
+
+    #[tokio::test]
+    async fn terminal_errors_do_not_prevent_the_next_job_from_completing() {
+        let polls = AtomicUsize::new(0);
+        let (base_url, server) = start_server(move |_| {
+            let body = match polls.fetch_add(1, Ordering::SeqCst) {
+                0 => json!({}),
+                1 => json!({"status":"unknown"}),
+                2 => json!({"status":"failed", "error":{"message":"engine stopped"}}),
+                3 => json!({"status":"cancelled"}),
+                4 => json!({"status":"queued"}),
+                5 => json!({"status":"generating", "progress":{"step":2, "steps":5},
+                            "preview":{"b64_json":"preview"}}),
+                _ => json!({"status":"completed", "result":{"images":["done"]}}),
+            };
+            Response::new(Full::new(bytes::Bytes::from(body.to_string())))
+        })
+        .await;
+        let client = reqwest::Client::new();
+        let progress = std::sync::Mutex::new(Vec::new());
+        let wait = |id| {
+            wait_for_generation_job(
+                &client,
+                &base_url,
+                id,
+                4,
+                Duration::from_secs(3),
+                Duration::ZERO,
+                |update| progress.lock().unwrap().push(update),
+            )
+        };
+        assert!(wait("a").await.unwrap_err().contains("no status"));
+        assert!(wait("b").await.unwrap_err().contains("unknown"));
+        assert_eq!(wait("c").await.unwrap_err(), "engine stopped");
+        assert_eq!(wait("d").await.unwrap_err(), "Job cancelled");
+        assert_eq!(wait("e").await.unwrap()["result"]["images"][0], "done");
+        server.abort();
+        let updates = progress.into_inner().unwrap();
+        assert_eq!(updates.len(), 2);
+        assert_eq!(updates[0].stage, "queued");
+        assert_eq!(updates[0].total_steps, 4);
+        assert_eq!((updates[1].step, updates[1].total_steps), (2, 5));
+        assert_eq!(updates[1].preview_b64.as_deref(), Some("preview"));
+    }
+
+    #[tokio::test]
+    async fn generation_stops_when_the_job_disappears() {
+        let (base_url, server) = start_server(|request| {
+            if request.method() == hyper::Method::POST {
+                assert_eq!(request.uri().path(), "/sdcpp/v1/img_gen");
+                return Response::new(Full::new(bytes::Bytes::from(r#"{"id":"job-2"}"#)));
+            }
+            assert_eq!(request.uri().path(), "/sdcpp/v1/jobs/job-2");
+            Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .body(Full::new(bytes::Bytes::from(
+                    json!({"error": "job not found"}).to_string(),
+                )))
+                .expect("mock response")
+        })
+        .await;
+        let request = serde_json::from_value(json!({
+            "prompt": "clouds", "negativePrompt": "", "recipe": "sdxl", "modelLabel": "demo",
+            "modelSlots": {}, "width": 512, "height": 512, "steps": 4, "cfgScale": 7.0,
+            "samplingMethod": "euler", "scheduler": "default", "clipSkip": 1, "seed": 1,
+            "batchCount": 1, "loras": [], "strength": 0.7, "preview": "none"
+        }))
+        .unwrap();
+        let result = tokio::time::timeout(
+            Duration::from_secs(3),
+            super::run_full_generation_sync(
+                &super::AppConfig::default_config(),
+                &base_url,
+                &reqwest::Client::new(),
+                request,
+                |_| {},
+            ),
+        )
+        .await
+        .expect("still polling a missing job");
+        server.abort();
+        let error = result.unwrap_err();
+        assert!(error.contains("HTTP 404") && error.contains("job not found"));
+    }
+
+    #[tokio::test]
+    async fn poll_failure_preserves_plain_text_body() {
+        let (base_url, server) = start_server(|_| {
+            Response::builder()
+                .status(StatusCode::BAD_GATEWAY)
+                .body(Full::new(bytes::Bytes::from("engine exploded")))
+                .expect("mock response")
+        })
+        .await;
+        let error = wait_for_generation_job(
+            &reqwest::Client::new(),
+            &base_url,
+            "job-4",
+            4,
+            Duration::from_secs(3),
+            Duration::ZERO,
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+        server.abort();
+        assert!(error.contains("HTTP 502") && error.contains("engine exploded"));
+    }
+
+    #[tokio::test]
+    async fn timeout_requests_job_cancellation() {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancelled_for_server = Arc::clone(&cancelled);
+        let (base_url, server) = start_server(move |request| {
+            if request.uri().path() == "/sdcpp/v1/jobs/job-3/cancel" {
+                assert_eq!(request.method(), hyper::Method::POST);
+                assert!(!cancelled_for_server.swap(true, Ordering::SeqCst));
+                Response::builder()
+                    .status(StatusCode::SERVICE_UNAVAILABLE)
+                    .body(Full::new(bytes::Bytes::new()))
+                    .unwrap()
+            } else {
+                Response::new(Full::new(bytes::Bytes::from(
+                    json!({"status": "running"}).to_string(),
+                )))
+            }
+        })
+        .await;
+        let result = wait_for_generation_job(
+            &reqwest::Client::new(),
+            &base_url,
+            "job-3",
+            4,
+            Duration::from_millis(100),
+            Duration::from_millis(5),
+            |_| {},
+        )
+        .await;
+        let error = result.unwrap_err();
+        assert!(error.contains("timed out") && error.contains("cancellation failed"));
+        assert!(cancelled.load(Ordering::SeqCst));
+        server.abort();
+    }
 }
 
 #[cfg(test)]
