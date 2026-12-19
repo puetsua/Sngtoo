@@ -1092,6 +1092,20 @@ export default function App() {
       ls.some((l) => defs.has(l.name))
         ? ls.map((l) => (defs.has(l.name) ? { ...l, name } : l))
         : ls;
+    // Also rename defaults in closed tabs' stored drafts.
+    for (const entry of closedTabsRef.current) {
+      if (!entry.draft) continue;
+      entry.draft.positiveLayers = rename(
+        entry.draft.positiveLayers,
+        posDefaults,
+        t.promptLayersPositiveDefault,
+      );
+      entry.draft.negativeLayers = rename(
+        entry.draft.negativeLayers,
+        negDefaults,
+        t.promptLayersNegativeDefault,
+      );
+    }
     // Also rename defaults in inactive tabs' stored snapshots.
     for (const tab of tabsRef.current) {
       if (tab.id === activeTabIdRef.current || !tab.history) continue;
