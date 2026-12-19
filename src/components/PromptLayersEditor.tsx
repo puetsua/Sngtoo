@@ -548,6 +548,14 @@ export function PromptLayersEditor({
                     const header = e.currentTarget.parentElement;
                     if (header) {
                       const ghost = header.cloneNode(true) as HTMLElement;
+                      const srcInput = header.querySelector("input");
+                      const ghostInput = ghost.querySelector("input");
+                      if (srcInput && ghostInput) {
+                        ghostInput.value = srcInput.value;
+                      }
+                      ghost
+                        .querySelectorAll("*")
+                        .forEach((el) => el.classList.remove("opacity-0"));
                       ghost.style.cssText = `position:fixed;top:-9999px;left:0;width:${header.offsetWidth}px;transform:rotate(-1.2deg);border-radius:8px;background:#1b1e29;box-shadow:0 14px 34px rgba(0,0,0,.55);opacity:.95;pointer-events:none;`;
                       document.body.appendChild(ghost);
                       e.dataTransfer.setDragImage(ghost, 24, 16);
