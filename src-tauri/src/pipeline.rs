@@ -844,9 +844,9 @@ pub fn save_png_and_meta(
     }
 
     let rel_id = if dir_parts.is_empty() {
-        stem.clone()
+        format!("{stem}.png")
     } else {
-        format!("{}/{stem}", dir_parts.join("/"))
+        format!("{}/{stem}.png", dir_parts.join("/"))
     };
 
     Ok(GalleryItem {

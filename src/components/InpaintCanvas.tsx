@@ -236,7 +236,7 @@ export function InpaintCanvas({
       }
       setHasStrokes(painted);
 
-      const hasMask = expanded || painted;
+      const hasMask = expanded || painted || inv;
       if (!hasMask) {
         onExportChangeRef.current({
           imageDataUrl: imageSrc,

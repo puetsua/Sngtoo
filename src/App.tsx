@@ -261,7 +261,10 @@ interface ClosedTabEntry {
   createTab: CreateTab;
   dirty: boolean;
   draft?: EditorSnapshot;
+  attachments?: PersistedAttachments;
 }
+
+type PersistedAttachments = Omit<TabAttachments, "inpaintStrokesCanvas">;
 
 interface PersistedSessionTab {
   path: string | null;
@@ -270,6 +273,7 @@ interface PersistedSessionTab {
   createTab?: CreateTab;
   dirty?: boolean;
   draft?: EditorSnapshot;
+  attachments?: PersistedAttachments;
 }
 
 interface PersistedSession {
@@ -316,6 +320,82 @@ function cloneAttachments(att: TabAttachments): TabAttachments {
     inpaintPadding: { ...att.inpaintPadding },
     inpaintExportDims: att.inpaintExportDims
       ? { ...att.inpaintExportDims }
+      : null,
+  };
+}
+
+// Session files should stay a reasonable size: drop oversized data URLs.
+const MAX_PERSISTED_ATTACHMENT_CHARS = 16_000_000;
+
+function capPersistedAttachment(v: string | null): string | null {
+  return v && v.length <= MAX_PERSISTED_ATTACHMENT_CHARS ? v : null;
+}
+
+function toPersistedAttachments(att: TabAttachments): PersistedAttachments {
+  return {
+    draftSourceMode: att.draftSourceMode,
+    uploadedDraftUrl: capPersistedAttachment(att.uploadedDraftUrl),
+    draftCanvasDataUrl: capPersistedAttachment(att.draftCanvasDataUrl),
+    sketchDataUrl: capPersistedAttachment(att.sketchDataUrl),
+    controlUseSeparate: att.controlUseSeparate,
+    separateControlUrl: capPersistedAttachment(att.separateControlUrl),
+    processedControlUrl: capPersistedAttachment(att.processedControlUrl),
+    refImages: att.refImages
+      .filter((v) => v.length <= MAX_PERSISTED_ATTACHMENT_CHARS)
+      .slice(0, 8),
+    inpaintBaseSrc: capPersistedAttachment(att.inpaintBaseSrc),
+    inpaintBaseDataUrl: capPersistedAttachment(att.inpaintBaseDataUrl),
+    inpaintMaskDataUrl: capPersistedAttachment(att.inpaintMaskDataUrl),
+    inpaintPadding: { ...att.inpaintPadding },
+    inpaintHasExpansion: att.inpaintHasExpansion,
+    inpaintExportDims: att.inpaintExportDims
+      ? { ...att.inpaintExportDims }
+      : null,
+  };
+}
+
+function fromPersistedAttachments(
+  p: PersistedAttachments | undefined | null,
+): TabAttachments {
+  const base = createDefaultAttachments();
+  if (!p || typeof p !== "object") return base;
+  const str = (v: unknown): string | null =>
+    typeof v === "string" && v.length <= MAX_PERSISTED_ATTACHMENT_CHARS
+      ? v
+      : null;
+  const num = (v: unknown): number =>
+    typeof v === "number" && Number.isFinite(v) ? v : 0;
+  return {
+    ...base,
+    draftSourceMode:
+      p.draftSourceMode === "sketch" || p.draftSourceMode === "openpose"
+        ? p.draftSourceMode
+        : "image",
+    uploadedDraftUrl: str(p.uploadedDraftUrl),
+    draftCanvasDataUrl: str(p.draftCanvasDataUrl),
+    sketchDataUrl: str(p.sketchDataUrl),
+    controlUseSeparate: Boolean(p.controlUseSeparate),
+    separateControlUrl: str(p.separateControlUrl),
+    processedControlUrl: str(p.processedControlUrl),
+    refImages: Array.isArray(p.refImages)
+      ? p.refImages.filter(
+          (v): v is string =>
+            typeof v === "string" &&
+            v.length <= MAX_PERSISTED_ATTACHMENT_CHARS,
+        ).slice(0, 8)
+      : [],
+    inpaintBaseSrc: str(p.inpaintBaseSrc),
+    inpaintBaseDataUrl: str(p.inpaintBaseDataUrl),
+    inpaintMaskDataUrl: str(p.inpaintMaskDataUrl),
+    inpaintPadding: {
+      top: num(p.inpaintPadding?.top),
+      bottom: num(p.inpaintPadding?.bottom),
+      left: num(p.inpaintPadding?.left),
+      right: num(p.inpaintPadding?.right),
+    },
+    inpaintHasExpansion: Boolean(p.inpaintHasExpansion),
+    inpaintExportDims: p.inpaintExportDims
+      ? { w: num(p.inpaintExportDims.w), h: num(p.inpaintExportDims.h) }
       : null,
   };
 }
@@ -372,6 +452,9 @@ function parsePersistedSession(parsed: unknown): PersistedSession | null {
       const draft = isPlainObject(item.draft)
         ? (item.draft as unknown as EditorSnapshot)
         : undefined;
+      const attachments = isPlainObject(item.attachments)
+        ? (item.attachments as unknown as PersistedAttachments)
+        : undefined;
       if (!path && !draft) continue;
       tabs.push({
         path,
@@ -380,6 +463,7 @@ function parsePersistedSession(parsed: unknown): PersistedSession | null {
         createTab: isCreateTab(item.createTab) ? item.createTab : "prompt",
         dirty: Boolean(item.dirty),
         draft,
+        attachments,
       });
     }
     if (tabs.length === 0) return null;
@@ -790,6 +874,7 @@ export default function App() {
     activeJobId || submitting || postProcessStage || refineBusy || mcpRunning
   );
   const browseWhileBusyRef = useRef(false);
+  const mcpWasActiveRef = useRef(false);
   useEffect(() => {
     browseWhileBusyRef.current = browseWhileBusy;
   }, [browseWhileBusy]);
@@ -863,6 +948,8 @@ export default function App() {
   const [closeConfirmTabId, setCloseConfirmTabId] = useState<string | null>(
     null
   );
+  const [closeWindowConfirm, setCloseWindowConfirm] = useState(false);
+  const closeWindowConfirmedRef = useRef(false);
   const [savingDoc, setSavingDoc] = useState(false);
   const savingDocRef = useRef(false);
   const pendingSessionRef = useRef<PersistedSession | null>(null);
@@ -1571,8 +1658,12 @@ export default function App() {
           totalSteps: p.totalSteps ?? prev?.totalSteps ?? 0,
           previewB64: p.previewB64 ?? prev?.previewB64 ?? null,
         }));
-        setMode("create");
+        // Only jump to Create when a run starts; progress ticks arrive
+        // every ~350ms and must not override the user's navigation.
+        if (!mcpWasActiveRef.current) setMode("create");
+        mcpWasActiveRef.current = true;
       } else {
+        mcpWasActiveRef.current = false;
         setMcpActivity(null);
         if (p.savedItems && p.savedItems.length > 0) {
           const freshItems = p.savedItems;
@@ -3216,6 +3307,9 @@ export default function App() {
           (!tab.path || dirty) && draftSnapshot
             ? cloneSnapshot(draftSnapshot)
             : undefined,
+        attachments: toPersistedAttachments(
+          isActive ? attachmentsRef.current : tab.attachments,
+        ),
       };
       closedTabsRef.current = [...closedTabsRef.current, closed].slice(
         -MAX_CLOSED_TABS
@@ -3300,6 +3394,7 @@ export default function App() {
           currentKey: history.presentKey,
           mode: entry.mode,
           createTab: entry.createTab,
+          attachments: fromPersistedAttachments(entry.attachments),
         });
         appendAndActivateTab(tab);
       } else if (entry.path) {
@@ -3315,6 +3410,7 @@ export default function App() {
           currentKey: history.presentKey,
           mode: docMode,
           createTab: entry.createTab,
+          attachments: fromPersistedAttachments(entry.attachments),
         });
         appendAndActivateTab(tab);
         if (modelMissingName) {
@@ -3394,6 +3490,7 @@ export default function App() {
               currentKey: history.presentKey,
               mode: entryMode,
               createTab: entryCreateTab,
+              attachments: fromPersistedAttachments(entry.attachments),
             })
           );
         } else if (entry.path) {
@@ -3417,6 +3514,7 @@ export default function App() {
                 currentKey: history.presentKey,
                 mode: entryMode,
                 createTab: entryCreateTab,
+                attachments: fromPersistedAttachments(entry.attachments),
               })
             );
           } catch {
@@ -3558,6 +3656,9 @@ export default function App() {
         createTab: isActive ? createTabRef.current : tab.createTab,
         dirty,
         ...(needsDraft && snapshot ? { draft: cloneSnapshot(snapshot) } : {}),
+        attachments: toPersistedAttachments(
+          isActive ? attachmentsRef.current : tab.attachments,
+        ),
       };
     });
     return {
@@ -3589,6 +3690,20 @@ export default function App() {
     persistSession,
   ]);
 
+  const getUnsavedTabIds = useCallback((): string[] => {
+    const activeId = activeTabIdRef.current;
+    return tabsRef.current
+      .filter((tab) => {
+        if (tab.savedKey === null) return false;
+        const key =
+          tab.id === activeId
+            ? latestSnapshotKeyRef.current
+            : (tab.currentKey ?? tab.history?.presentKey ?? null);
+        return key !== null && key !== tab.savedKey;
+      })
+      .map((tab) => tab.id);
+  }, []);
+
   useEffect(() => {
     const win = getCurrentWindow();
     let unlisten: (() => void) | null = null;
@@ -3598,6 +3713,13 @@ export default function App() {
       .onCloseRequested(async (event) => {
         event.preventDefault();
         if (closing) return;
+        if (
+          !closeWindowConfirmedRef.current &&
+          getUnsavedTabIds().length > 0
+        ) {
+          setCloseWindowConfirm(true);
+          return;
+        }
         closing = true;
         try {
           if (sessionRestoreDoneRef.current && !sessionPersistBlockedRef.current) {
@@ -3617,7 +3739,7 @@ export default function App() {
       disposed = true;
       unlisten?.();
     };
-  }, [buildPersistedSession]);
+  }, [buildPersistedSession, getUnsavedTabIds]);
 
   // Open .sngtoo files passed via OS launch argument or a second instance
   useEffect(() => {
@@ -3813,6 +3935,10 @@ export default function App() {
         e.preventDefault();
         handleRedo();
       } else if (e.key === "Escape") {
+        if (closeWindowConfirm) {
+          if (!savingDocRef.current) setCloseWindowConfirm(false);
+          return;
+        }
         if (closeConfirmTabId) {
           if (!savingDocRef.current) setCloseConfirmTabId(null);
           return;
@@ -3874,6 +4000,7 @@ export default function App() {
     showSettings,
     showUpdateModal,
     closeConfirmTabId,
+    closeWindowConfirm,
     showComponents,
     showMcp,
     showPromptHelp,
@@ -4513,7 +4640,11 @@ export default function App() {
   return (
     <div
       className="flex h-screen flex-col bg-[#0c0d11] text-[#e6e8ec]"
-      onContextMenu={(e) => e.preventDefault()}
+      onContextMenu={(e) => {
+        const t = e.target as HTMLElement;
+        if (t.closest("input, textarea, select, [contenteditable]")) return;
+        e.preventDefault();
+      }}
     >
       {/* Distilled Custom Title Bar */}
       <header
@@ -7701,6 +7832,70 @@ export default function App() {
           </div>
         );
       })()}
+
+      {closeWindowConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs"
+          onClick={() => {
+            if (!savingDoc) setCloseWindowConfirm(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={t.closeWindowTitle}
+            onClick={(e) => e.stopPropagation()}
+            className="w-[380px] rounded-xl border border-white/12 bg-[#161922] p-4 shadow-2xl"
+          >
+            <div className="text-sm font-semibold text-zinc-100">
+              {t.closeWindowTitle}
+            </div>
+            <div className="mt-2 text-xs leading-relaxed text-zinc-400">
+              {t.closeWindowMessage}
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={savingDoc}
+                onClick={() => setCloseWindowConfirm(false)}
+                className="rounded-md px-3 py-1.5 text-xs text-zinc-300 transition hover:bg-white/8 hover:text-white disabled:opacity-50"
+              >
+                {t.closeConfirmCancel}
+              </button>
+              <button
+                type="button"
+                disabled={savingDoc}
+                onClick={() => {
+                  setCloseWindowConfirm(false);
+                  closeWindowConfirmedRef.current = true;
+                  void getCurrentWindow().destroy();
+                }}
+                className="rounded-md px-3 py-1.5 text-xs text-red-300 transition hover:bg-red-500/20 hover:text-red-200 disabled:opacity-50"
+              >
+                {t.closeConfirmDiscard}
+              </button>
+              <button
+                type="button"
+                disabled={savingDoc}
+                onClick={() => {
+                  void (async () => {
+                    for (const id of getUnsavedTabIds()) {
+                      const ok = await saveDocumentTab(id, false);
+                      if (!ok) return;
+                    }
+                    setCloseWindowConfirm(false);
+                    closeWindowConfirmedRef.current = true;
+                    await getCurrentWindow().destroy();
+                  })();
+                }}
+                className="rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-400 disabled:opacity-50"
+              >
+                {savingDoc ? t.saving : t.closeWindowSaveAll}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showSettings && config && (
         <SettingsModal

@@ -850,7 +850,6 @@ pub async fn refine_image(
         let rel = src_path
             .strip_prefix(&out_root)
             .unwrap_or(&src_path)
-            .with_extension("")
             .to_string_lossy()
             .replace('\\', "/");
         let file_name = src_path
@@ -1032,7 +1031,6 @@ fn collect_gallery_recursive(
         let rel = path
             .strip_prefix(root)
             .unwrap_or(&path)
-            .with_extension("")
             .to_string_lossy()
             .replace('\\', "/");
 
