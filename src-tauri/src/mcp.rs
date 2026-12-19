@@ -471,6 +471,7 @@ async fn handle_tool_call(
                     crop_size: 768,
                     max_detections: 3,
                     prompt_override: String::new(),
+                    model: None,
                 });
 
             let hand_fix = args
@@ -486,6 +487,7 @@ async fn handle_tool_call(
                     crop_size: 768,
                     max_detections: 4,
                     prompt_override: String::new(),
+                    model: None,
                 });
 
             let model_name_for_ui = chosen.name.clone();
@@ -827,8 +829,9 @@ async fn handle_tool_call(
                         crop_size: 768,
                         max_detections: 3,
                         prompt_override: String::new(),
+                    model: None,
                     };
-                    let (next, cnt) = run_detailer_pass(cur_img, "face", &cfg, &opts, &dctx).await?;
+                    let (next, cnt) = run_detailer_pass(cur_img, "face", &cfg, &opts, &dctx, None).await?;
                     cur_img = next;
                     faces_fixed = cnt;
                     used_face_opts = Some(opts);
@@ -843,8 +846,9 @@ async fn handle_tool_call(
                         crop_size: 768,
                         max_detections: 4,
                         prompt_override: String::new(),
+                    model: None,
                     };
-                    let (next, cnt) = run_detailer_pass(cur_img, "hand", &cfg, &opts, &dctx).await?;
+                    let (next, cnt) = run_detailer_pass(cur_img, "hand", &cfg, &opts, &dctx, None).await?;
                     cur_img = next;
                     hands_fixed = cnt;
                     used_hand_opts = Some(opts);

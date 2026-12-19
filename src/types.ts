@@ -264,6 +264,25 @@ export interface DetailerOptions {
   cropSize: number;
   maxDetections: number;
   promptOverride: string;
+  /** Selected model file in engine/detectors (e.g. face_seg_y11n.onnx). */
+  model?: string | null;
+  /** Prompt layers referenced as this part's dedicated prompt. */
+  promptLayerIds?: string[];
+}
+
+export interface DetailerModelInfo {
+  id: string;
+  kind: "face" | "hand";
+  name: string;
+  file: string;
+  seg: boolean;
+  installed: boolean;
+  url: string;
+}
+
+export interface DetailerModelsResponse {
+  dir: string;
+  models: DetailerModelInfo[];
 }
 
 export interface GenerationMeta {
@@ -365,6 +384,26 @@ export interface DetailerCrop {
   x: number;
   y: number;
   size: number;
+  boxX: number;
+  boxY: number;
+  boxW: number;
+  boxH: number;
+  maskPng?: string | null;
+}
+
+export interface DetailerCropProgress {
+  active: boolean;
+  kind: "face" | "hand";
+  x: number;
+  y: number;
+  size: number;
+  boxX: number;
+  boxY: number;
+  boxW: number;
+  boxH: number;
+  width: number;
+  height: number;
+  maskPng?: string | null;
 }
 
 export interface DetectDetailerCropsRequest {
@@ -418,6 +457,7 @@ export interface PollJobResponse {
       steps?: number;
       percent?: number;
       stage?: string;
+      pass?: number | null;
       detail?: string;
     };
     preview?: {

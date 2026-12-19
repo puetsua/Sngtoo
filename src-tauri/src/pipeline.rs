@@ -1583,7 +1583,7 @@ where
                     total_steps: 0,
                     preview_b64: None,
                 });
-                match run_detailer_pass(cur_img.clone(), "face", cfg, ff, &ctx).await {
+                match run_detailer_pass(cur_img.clone(), "face", cfg, ff, &ctx, None).await {
                     Ok((next_img, cnt)) => {
                         cur_img = next_img;
                         faces_fixed = cnt;
@@ -1600,7 +1600,7 @@ where
                     total_steps: 0,
                     preview_b64: None,
                 });
-                match run_detailer_pass(cur_img.clone(), "hand", cfg, hf, &ctx).await {
+                match run_detailer_pass(cur_img.clone(), "hand", cfg, hf, &ctx, None).await {
                     Ok((next_img, cnt)) => {
                         cur_img = next_img;
                         hands_fixed = cnt;

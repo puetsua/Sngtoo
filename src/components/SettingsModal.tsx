@@ -22,7 +22,7 @@ import {
   type TranslationDict,
 } from "../i18n";
 import { api } from "../api";
-import type { AppConfig } from "../types";
+import type { AppConfig, DetailerModelsResponse } from "../types";
 import {
   applyUiScale,
   normalizeUiScale,
@@ -53,6 +53,8 @@ interface Props {
     dir: string;
   };
   onRefreshPreprocessors?: () => void | Promise<void>;
+  detailerModels?: DetailerModelsResponse | null;
+  onRefreshDetailerModels?: () => void | Promise<void>;
   appVersion: string;
   updateStatus: UpdateStatus;
   updateInfo: UpdateSummary | null;
@@ -167,6 +169,8 @@ export function SettingsModal({
   initialTab = "general",
   preprocessorsReady,
   onRefreshPreprocessors,
+  detailerModels,
+  onRefreshDetailerModels,
   appVersion,
   updateStatus,
   updateInfo,
@@ -180,16 +184,22 @@ export function SettingsModal({
   const [tab, setTab] = useState<SettingsTab>(initialTab);
 
   useEffect(() => {
-    if (tab === "paths") void onRefreshPreprocessors?.();
-  }, [tab, onRefreshPreprocessors]);
+    if (tab === "paths") {
+      void onRefreshPreprocessors?.();
+      void onRefreshDetailerModels?.();
+    }
+  }, [tab, onRefreshPreprocessors, onRefreshDetailerModels]);
 
   useEffect(() => {
     const onFocus = () => {
-      if (tab === "paths") void onRefreshPreprocessors?.();
+      if (tab === "paths") {
+        void onRefreshPreprocessors?.();
+        void onRefreshDetailerModels?.();
+      }
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [tab, onRefreshPreprocessors]);
+  }, [tab, onRefreshPreprocessors, onRefreshDetailerModels]);
   const [draft, setDraft] = useState<AppConfig>({
     ...config,
     modelDirs: [...config.modelDirs],
@@ -668,6 +678,59 @@ export function SettingsModal({
                     <button
                       type="button"
                       onClick={() => void api.openPreprocessorsFolder()}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/10 bg-white/5 px-2 py-1 text-xs text-zinc-300 transition hover:bg-white/10"
+                    >
+                      <FolderOpen className="h-3 w-3" />
+                      {t.prepOpenFolder}
+                    </button>
+                  </div>
+                </section>
+
+                <section className="rounded-xl border border-white/8 bg-[#0e1015]">
+                  <div className="border-b border-white/6 px-4 py-3 text-sm font-semibold text-zinc-100">
+                    {t.settingsDetailerModels}
+                  </div>
+                  <div className="divide-y divide-white/6">
+                    {(detailerModels?.models ?? []).map((m) => (
+                      <div
+                        key={m.id}
+                        className="flex items-center gap-3 px-4 py-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm text-zinc-200">{m.name}</div>
+                          <div className="mt-0.5 truncate text-xs text-zinc-500">
+                            {m.kind === "face" ? t.faceFix : t.handFix} ·{" "}
+                            <span className="font-mono">{m.file}</span>
+                          </div>
+                        </div>
+                        {m.installed ? (
+                          <span className="shrink-0 text-xs text-emerald-300">
+                            {t.prepInstalled}
+                          </span>
+                        ) : m.url ? (
+                          <button
+                            type="button"
+                            onClick={() => void api.openExternalUrl(m.url)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-200 transition hover:bg-amber-500/20"
+                          >
+                            <Download className="h-3 w-3" />
+                            {t.prepDownload}
+                          </button>
+                        ) : (
+                          <span className="shrink-0 text-right text-2xs text-zinc-500">
+                            {t.detailerManualDownload}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2 border-t border-white/6 bg-[#0c0d11] px-4 py-2.5">
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs text-zinc-400">
+                      {detailerModels?.dir || `${draft.engineDir}\\detectors`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void api.openDetectorsFolder()}
                       className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/10 bg-white/5 px-2 py-1 text-xs text-zinc-300 transition hover:bg-white/10"
                     >
                       <FolderOpen className="h-3 w-3" />

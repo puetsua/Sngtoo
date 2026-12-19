@@ -5,8 +5,8 @@ use crate::project::{
     write_sngtoo_document, SngtooFilePayload,
 };
 use crate::detailer::{
-    detect_detailer_crops, run_detailer_pass, upscale_with_sd_cli, DetailerContext, DetailerCrop,
-    DetailerOptions,
+    detailer_model_catalog, detect_detailer_crops, run_detailer_pass, upscale_with_sd_cli,
+    DetailerContext, DetailerCrop, DetailerCropProgress, DetailerModelInfo, DetailerOptions,
 };
 use crate::engine::{
     ensure_engine_circular_mode, normalize_circular_mode, start_engine, stop_engine, EngineState,
@@ -26,7 +26,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Mutex;
 
 pub struct AppState {
@@ -56,6 +56,13 @@ pub struct CatalogResponse {
 pub struct DetectorsReady {
     pub face: bool,
     pub hand: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetailerModelsResponse {
+    pub dir: String,
+    pub models: Vec<DetailerModelInfo>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -313,9 +320,10 @@ pub async fn get_catalog(state: State<'_, AppState>) -> Result<CatalogResponse, 
 
     let cfg = state.config.lock().await.clone();
     let det_dir = cfg.detectors_dir();
+    let models = detailer_model_catalog(&det_dir);
     let detectors_ready = DetectorsReady {
-        face: det_dir.join("face_yolov8n.onnx").exists(),
-        hand: det_dir.join("hand_yolov8n.onnx").exists(),
+        face: models.iter().any(|m| m.kind == "face" && m.installed),
+        hand: models.iter().any(|m| m.kind == "hand" && m.installed),
     };
     let preprocessors_ready = crate::preprocessors::status(&cfg);
 
@@ -812,6 +820,7 @@ pub async fn detect_detailer_crops_cmd(
 
 #[tauri::command]
 pub async fn refine_image(
+    app: AppHandle,
     state: State<'_, AppState>,
     mut req: RefineRequest,
 ) -> Result<RefineResponse, String> {
@@ -854,10 +863,14 @@ pub async fn refine_image(
 
     let mut faces_fixed = 0usize;
     let mut hands_fixed = 0usize;
+    let on_progress = |p: DetailerCropProgress| {
+        let _ = app.emit("detailer-progress", p);
+    };
 
     if let Some(ref ff) = req.face_fix {
         if ff.enabled {
-            let (next, cnt) = run_detailer_pass(cur_img, "face", &cfg, ff, &ctx).await?;
+            let (next, cnt) =
+                run_detailer_pass(cur_img, "face", &cfg, ff, &ctx, Some(&on_progress)).await?;
             cur_img = next;
             faces_fixed = cnt;
         }
@@ -865,7 +878,8 @@ pub async fn refine_image(
 
     if let Some(ref hf) = req.hand_fix {
         if hf.enabled {
-            let (next, cnt) = run_detailer_pass(cur_img, "hand", &cfg, hf, &ctx).await?;
+            let (next, cnt) =
+                run_detailer_pass(cur_img, "hand", &cfg, hf, &ctx, Some(&on_progress)).await?;
             cur_img = next;
             hands_fixed = cnt;
         }
@@ -1263,6 +1277,57 @@ pub async fn get_preprocessors_status(
 ) -> Result<crate::preprocessors::PreprocessorsStatus, String> {
     let cfg = state.config.lock().await.clone();
     Ok(crate::preprocessors::status(&cfg))
+}
+
+#[tauri::command]
+pub async fn get_detailer_models(
+    state: State<'_, AppState>,
+) -> Result<DetailerModelsResponse, String> {
+    let cfg = state.config.lock().await.clone();
+    let dir = cfg.detectors_dir();
+    let models = detailer_model_catalog(&dir);
+    Ok(DetailerModelsResponse {
+        dir: dir.to_string_lossy().to_string(),
+        models,
+    })
+}
+
+async fn open_folder(dir: std::path::PathBuf) -> Result<(), String> {
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer")
+            .arg(&dir)
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_detectors_folder(state: State<'_, AppState>) -> Result<(), String> {
+    let dir = state.config.lock().await.detectors_dir();
+    open_folder(dir).await
 }
 
 #[tauri::command]

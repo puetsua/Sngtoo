@@ -54,8 +54,10 @@ import {
   mergePromptLayers,
   normalizeJoiner,
   normalizePromptLayers,
+  resolveDetailerPrompt,
 } from "./utils/promptLayers";
 import { PromptLayersEditor } from "./components/PromptLayersEditor";
+import { DetailerPromptInput } from "./components/DetailerPromptInput";
 import {
   ContextMenu,
   type ContextMenuItem,
@@ -82,7 +84,12 @@ import {
   type UpdateStatus,
   type UpdateSummary,
 } from "./components/SettingsModal";
-import { getDict, normalizeLang, type LanguageCode } from "./i18n";
+import {
+  getDict,
+  normalizeLang,
+  type LanguageCode,
+  type TranslationDict,
+} from "./i18n";
 import {
   preprocessControlImage,
   type ControlPreprocessor,
@@ -95,6 +102,8 @@ import {
   type CircularMode,
   type ComponentSlotId,
   type DetailerOptions,
+  type DetailerCropProgress,
+  type DetailerModelsResponse,
   type DetectDetailerCropsResponse,
   type GalleryItem,
   type GenerateRequest,
@@ -131,6 +140,64 @@ function formatStatusStage(raw: string): string {
       return word.charAt(0).toUpperCase() + word.slice(1);
     })
     .join(" ");
+}
+
+type PostProcessStage = "faces" | "hands" | "faces_hands";
+
+function formatPostProcessStage(stage: PostProcessStage, t: TranslationDict): string {
+  if (stage === "faces_hands") return t.refiningFacesHands;
+  if (stage === "faces") return t.refiningFaces;
+  return t.refiningHands;
+}
+
+// Localize sd-server progress stages; sample passes are 1-based, so pass >= 2
+// is the Hires Fix sampling pass.
+function formatJobStage(raw: string, pass: number, t: TranslationDict): string {
+  const key = raw.replace(/_/g, " ").trim().toLowerCase();
+  switch (key) {
+    case "submitting":
+      return t.stageSubmitting;
+    case "preparing":
+      return t.stagePreparing;
+    case "sampling":
+      return pass >= 2 ? t.hiresFix : t.stageSampling;
+    case "vae decode":
+    case "tiling":
+      return t.stageVaeDecode;
+    case "vae encode":
+      return t.stageVaeEncode;
+    case "encoding":
+      return t.stageEncoding;
+    case "loading":
+      return t.stageLoading;
+    case "queued":
+    case "waiting":
+      return t.stageQueued;
+    case "cancelling":
+      return t.stageCancelling;
+    default:
+      return formatStatusStage(raw);
+  }
+}
+
+function formatMcpStage(raw: string, t: TranslationDict): string {
+  const key = raw.replace(/_/g, " ").trim().toLowerCase();
+  switch (key) {
+    case "queued":
+      return t.stageQueued;
+    case "starting":
+      return t.stagePreparing;
+    case "sampling":
+      return t.stageSampling;
+    case "refining faces":
+      return t.refiningFaces;
+    case "refining hands":
+      return t.refiningHands;
+    case "refining":
+      return t.refining;
+    default:
+      return formatStatusStage(raw);
+  }
 }
 
 type WorkspaceMode = "create" | "img2img" | "inpaint" | "refine" | "gallery";
@@ -621,6 +688,7 @@ const DEFAULT_HAND_FIX: DetailerOptions = {
 export default function App() {
   const [mode, setMode] = useState<WorkspaceMode>("create");
   const [createTab, setCreateTab] = useState<CreateTab>("prompt");
+  const [refineTab, setRefineTab] = useState<"refine" | "prompt">("refine");
 
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [configLoadDone, setConfigLoadDone] = useState(false);
@@ -642,6 +710,14 @@ export default function App() {
     depth: boolean;
     dir: string;
   } | null>(null);
+  const [detailerModels, setDetailerModels] =
+    useState<DetailerModelsResponse | null>(null);
+  const installedFaceModels = (detailerModels?.models ?? []).filter(
+    (m) => m.kind === "face" && m.installed
+  );
+  const installedHandModels = (detailerModels?.models ?? []).filter(
+    (m) => m.kind === "hand" && m.installed
+  );
   const effectivePreprocessors =
     preprocessorStatus ?? catalog?.preprocessorsReady;
   const [loadedModelStatus, setLoadedModelStatus] = useState<ModelStatus | null>(null);
@@ -831,11 +907,25 @@ export default function App() {
   const detailerCropsReqRef = useRef(0);
   const previewStageRef = useRef<HTMLDivElement | null>(null);
   const [previewStageSize, setPreviewStageSize] = useState({ w: 0, h: 0 });
-  const autoCropDetectForRef = useRef<string | null>(null);
+  // Crop currently being refined (from the detailer-progress event); the
+  // top-left thumbnail shows only this one while it is processing.
+  const [activeCrop, setActiveCrop] = useState<{
+    kind: "face" | "hand";
+    x: number;
+    y: number;
+    size: number;
+    boxX: number;
+    boxY: number;
+    boxW: number;
+    boxH: number;
+    width: number;
+    height: number;
+    maskPng: string | null;
+  } | null>(null);
 
-  // Shared detection run (manual button + post-generation auto preview).
-  // The request counter drops responses that land after the image or
-  // face/hand selection changed (see the clear effect near the handler).
+  // Refine-mode "preview crops" detection run. The request counter drops
+  // responses that land after the image or face/hand selection changed
+  // (see the clear effect near the handler).
   const runDetectCrops = useCallback(
     async (
       filePath: string,
@@ -855,39 +945,20 @@ export default function App() {
         setDetailerCrops(res);
       } catch (e) {
         if (detailerCropsReqRef.current === reqId) pushError(String(e));
-        if (autoCropDetectForRef.current === filePath) {
-          autoCropDetectForRef.current = null;
-        }
       } finally {
-        setCropsBusy(false);
+        if (detailerCropsReqRef.current === reqId) setCropsBusy(false);
       }
     },
     [],
   );
 
-  // Post-generation auto-detect must start after the setActiveItem commit:
-  // starting it in the same tick as setActiveItem lets the clear effect
-  // (filePath changed) bump the request counter and discard the response.
-  const scheduleAutoDetect = useCallback(
-    (
-      filePath: string,
-      faceFix: DetailerOptions | null,
-      handFix: DetailerOptions | null,
-    ) => {
-      if (autoCropDetectForRef.current === filePath) return;
-      autoCropDetectForRef.current = filePath;
-      window.setTimeout(() => {
-        void runDetectCrops(filePath, faceFix, handFix);
-      }, 50);
-    },
-    [runDetectCrops],
-  );
-
   // Active Job state
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [postProcessStage, setPostProcessStage] = useState<string | null>(null);
+  const [postProcessStage, setPostProcessStage] =
+    useState<PostProcessStage | null>(null);
   const [jobStage, setJobStage] = useState<string>("");
+  const [jobStagePass, setJobStagePass] = useState<number>(0);
   const [jobProgress, setJobProgress] = useState<{
     step: number;
     steps: number;
@@ -979,6 +1050,43 @@ export default function App() {
       // ignore status refresh errors
     }
   }, []);
+  const refreshDetailerModels = useCallback(async () => {
+    try {
+      const res = await api.getDetailerModels();
+      setDetailerModels(res);
+      setCatalog((prev) =>
+        prev
+          ? {
+              ...prev,
+              detectorsReady: {
+                face: res.models.some((m) => m.kind === "face" && m.installed),
+                hand: res.models.some((m) => m.kind === "hand" && m.installed),
+              },
+            }
+          : prev
+      );
+    } catch {
+      // ignore status refresh errors
+    }
+  }, []);
+  // Keep each kind on an installed model; prefer the first installed one
+  // (segmentation models are listed first).
+  useEffect(() => {
+    if (installedFaceModels.length === 0) return;
+    setFaceFix((p) =>
+      p.model && installedFaceModels.some((m) => m.id === p.model)
+        ? p
+        : { ...p, model: installedFaceModels[0].id }
+    );
+  }, [detailerModels]);
+  useEffect(() => {
+    if (installedHandModels.length === 0) return;
+    setHandFix((p) =>
+      p.model && installedHandModels.some((m) => m.id === p.model)
+        ? p
+        : { ...p, model: installedHandModels[0].id }
+    );
+  }, [detailerModels]);
   const [showMcp, setShowMcp] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [promptViewerItem, setPromptViewerItem] = useState<GalleryItem | null>(
@@ -1699,6 +1807,7 @@ export default function App() {
         if (alive) setConfigLoadDone(true);
       });
     void refreshPreprocessorStatus();
+    void refreshDetailerModels();
     api
       .listGallery()
       .then((g) => {
@@ -1765,6 +1874,41 @@ export default function App() {
     getActiveTab,
     enqueuePendingLaunchFiles,
   ]);
+
+  // Per-crop detailer progress: track which crop is being refined right now.
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    listen<DetailerCropProgress>("detailer-progress", (event) => {
+      const p = event.payload;
+      if (!p.active || !p.size) {
+        setActiveCrop(null);
+        return;
+      }
+      setActiveCrop({
+        kind: p.kind,
+        x: p.x,
+        y: p.y,
+        size: p.size,
+        boxX: p.boxX,
+        boxY: p.boxY,
+        boxW: p.boxW,
+        boxH: p.boxH,
+        width: p.width,
+        height: p.height,
+        maskPng: p.maskPng ?? null,
+      });
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  // Never leave a stale "processing" thumbnail behind once a run ends.
+  useEffect(() => {
+    if (!isBusy) setActiveCrop(null);
+  }, [isBusy]);
 
   // Listen for live AI Agent MCP activity
   useEffect(() => {
@@ -1876,6 +2020,9 @@ export default function App() {
     let fetchedLoadedOnce = false;
     let sawPreview = false;
     let pollErrors = 0;
+    // Ignore transient generic stages (sd-server flashes "preparing" between
+    // hires sampling steps) so the footer label doesn't flicker.
+    let shownStage = "";
     const timer = setInterval(async () => {
       if (inFlight) return;
       inFlight = true;
@@ -1892,15 +2039,34 @@ export default function App() {
         }
 
         if (raw.progress) {
-          const step = raw.progress.completed ?? raw.progress.step ?? 0;
-          const total = raw.progress.total ?? raw.progress.steps ?? 0;
-          const pct =
-            raw.progress.percent ??
-            (total > 0 ? Math.round((step / total) * 100) : 0);
-          setJobProgress({ step, steps: total, percent: pct });
-          setJobStage(raw.progress.stage ?? raw.stage ?? st);
+          const rawStage = String(raw.progress.stage ?? raw.stage ?? st);
+          const norm = rawStage.trim().toLowerCase();
+          const transient =
+            norm === "preparing" || norm === "waiting" || norm === "queued";
+          // Keep the last step/stage while sd-server flashes a transient
+          // stage, so neither the label nor the progress bar flickers.
+          if (!transient || !shownStage) {
+            const step = raw.progress.completed ?? raw.progress.step ?? 0;
+            const total = raw.progress.total ?? raw.progress.steps ?? 0;
+            const pct =
+              raw.progress.percent ??
+              (total > 0 ? Math.round((step / total) * 100) : 0);
+            setJobProgress({ step, steps: total, percent: pct });
+            shownStage = rawStage;
+            setJobStage(rawStage);
+          }
+          setJobStagePass(
+            typeof raw.progress.pass === "number" ? raw.progress.pass : 0
+          );
         } else {
-          setJobStage(raw.stage ?? st);
+          const rawStage = String(raw.stage ?? st);
+          const norm = rawStage.trim().toLowerCase();
+          const transient =
+            norm === "preparing" || norm === "waiting" || norm === "queued";
+          if (!transient || !shownStage) {
+            shownStage = rawStage;
+            setJobStage(rawStage);
+          }
         }
 
         if (raw.preview) {
@@ -1928,19 +2094,19 @@ export default function App() {
               (det.faceFix.enabled || det.handFix.enabled)
           );
           if (willRefine && det) {
-            const labels = [
-              det.faceFix.enabled ? "faces" : "",
-              det.handFix.enabled ? "hands" : "",
-            ]
-              .filter(Boolean)
-              .join(" & ");
+            const stageKey: PostProcessStage = det.faceFix.enabled
+              ? det.handFix.enabled
+                ? "faces_hands"
+                : "faces"
+              : "hands";
             // Set postProcessStage BEFORE clearing activeJobId so the queue
             // drainer never sees a transient idle gap during detailer pass.
-            setPostProcessStage(`Refining ${labels}...`);
+            setPostProcessStage(stageKey);
           }
           setActiveJobId(null);
           setJobProgress(null);
           setJobStage("");
+          setJobStagePass(0);
           setPreviewB64(null);
 
           // If the user chose to keep viewing another image while the job ran,
@@ -1953,23 +2119,6 @@ export default function App() {
               return [...finalItems.filter((x) => !ids.has(x.id)), ...prev];
             });
             if (!keepBrowsing) setActiveItem(finalItems[0]);
-            let displayItem = finalItems[0];
-
-            // Detect before the detailer pass so crop boxes/thumbnails are
-            // already visible while the generated image is being refined.
-            if (
-              !keepBrowsing &&
-              willRefine &&
-              det &&
-              modeRef.current === "create" &&
-              (det.faceFix.enabled || det.handFix.enabled)
-            ) {
-              scheduleAutoDetect(
-                finalItems[0].filePath,
-                det.faceFix.enabled ? det.faceFix : null,
-                det.handFix.enabled ? det.handFix : null,
-              );
-            }
 
             // Optional post-generation Face / Hand Fix pass
             if (willRefine && det) {
@@ -2024,28 +2173,10 @@ export default function App() {
                   ]);
                   if (refinedList.length > 0 && !browseWhileBusyRef.current) {
                     setActiveItem(refinedList[0]);
-                    displayItem = refinedList[0];
                   }
                 }
                 setPostProcessStage(null);
               }
-            }
-
-            // Txt2img crop preview: when the submitted face/hand fix ran,
-            // auto-detect on the displayed result so its crop boxes and
-            // top-left thumbnails show without opening Refine mode.
-            if (
-              !keepBrowsing &&
-              willRefine &&
-              det &&
-              modeRef.current === "create" &&
-              (det.faceFix.enabled || det.handFix.enabled)
-            ) {
-              scheduleAutoDetect(
-                displayItem.filePath,
-                det.faceFix.enabled ? det.faceFix : null,
-                det.handFix.enabled ? det.handFix : null,
-              );
             }
           } else {
             const g = await api.listGallery();
@@ -2363,11 +2494,31 @@ export default function App() {
 
     const cleanFaceFix: DetailerOptions | null =
       !isInpaint && faceFix.enabled && catalog?.detectorsReady?.face
-        ? { ...faceFix, promptOverride: stripPromptComments(faceFix.promptOverride) }
+        ? {
+            ...faceFix,
+            promptOverride: stripPromptComments(
+              resolveDetailerPrompt(
+                faceFix.promptOverride,
+                faceFix.promptLayerIds,
+                positiveLayers,
+                layerJoiner
+              )
+            ),
+          }
         : null;
     const cleanHandFix: DetailerOptions | null =
       !isInpaint && handFix.enabled && catalog?.detectorsReady?.hand
-        ? { ...handFix, promptOverride: stripPromptComments(handFix.promptOverride) }
+        ? {
+            ...handFix,
+            promptOverride: stripPromptComments(
+              resolveDetailerPrompt(
+                handFix.promptOverride,
+                handFix.promptLayerIds,
+                positiveLayers,
+                layerJoiner
+              )
+            ),
+          }
         : null;
 
     let effectivePreview = previewMode;
@@ -2499,6 +2650,13 @@ export default function App() {
             ...(m ? (m.faceFix ?? DEFAULT_FACE_FIX) : faceFix),
             enabled: true,
             denoisingStrength: faceFix.denoisingStrength,
+            model: faceFix.model ?? null,
+            promptOverride: resolveDetailerPrompt(
+              faceFix.promptOverride,
+              faceFix.promptLayerIds,
+              positiveLayers,
+              layerJoiner
+            ),
           }
         : null,
       handFix: refineHand
@@ -2506,17 +2664,33 @@ export default function App() {
             ...(m ? (m.handFix ?? DEFAULT_HAND_FIX) : handFix),
             enabled: true,
             denoisingStrength: handFix.denoisingStrength,
+            model: handFix.model ?? null,
+            promptOverride: resolveDetailerPrompt(
+              handFix.promptOverride,
+              handFix.promptLayerIds,
+              positiveLayers,
+              layerJoiner
+            ),
           }
         : null,
     };
   };
 
+  // Live preview vs. browsing an older image while a job is running
+  const livePreviewSrc =
+    (mcpRunning ? mcpActivity?.previewB64 : null) || previewB64;
+  const browsingDuringBusy = isBusy && browseWhileBusy;
+  const showLivePreview = Boolean(livePreviewSrc) && !browsingDuringBusy;
+
   // Crop preview belongs to one image + one checkbox set; drop it otherwise.
   // Bumping the request counter also invalidates any in-flight detection,
-  // so a late response can't land on the newly selected image.
+  // so a late response can't land on the newly selected image. A live
+  // generating preview also hides it so the previous image's boxes never
+  // overlay the frame being sampled.
   useEffect(() => {
     detailerCropsReqRef.current += 1;
     setDetailerCrops(null);
+    setCropsBusy(false);
   }, [
     mode,
     activeItem?.filePath,
@@ -2524,6 +2698,7 @@ export default function App() {
     refineHand,
     faceFix.enabled,
     handFix.enabled,
+    showLivePreview,
   ]);
 
   useEffect(() => {
@@ -2551,7 +2726,6 @@ export default function App() {
             handFix: handFix.enabled ? handFix : null,
           };
     if (!opts.faceFix && !opts.handFix) return;
-    autoCropDetectForRef.current = activeItem.filePath;
     await runDetectCrops(activeItem.filePath, opts.faceFix, opts.handFix);
   };
 
@@ -2579,10 +2753,15 @@ export default function App() {
         recipe: m?.recipe ?? currentModel.recipeId,
         modelLabel: m?.modelLabel ?? currentModel.label,
         modelSlots: m?.modelSlots ?? effectiveSlots,
-        prompt: m
-          ? m.prompt || "masterpiece, best quality, detailed"
-          : finalPrompt || "masterpiece, best quality, detailed",
-        negativePrompt: m ? m.negativePrompt ?? "" : finalNegativePrompt,
+        prompt:
+          finalPrompt.trim() ||
+          (m ? m.prompt : "") ||
+          "masterpiece, best quality, detailed",
+        negativePrompt: finalNegativePrompt.trim()
+          ? finalNegativePrompt
+          : m
+          ? m.negativePrompt ?? ""
+          : finalNegativePrompt,
         cfgScale: m?.cfgScale ?? cfgScale,
         samplingMethod: m?.samplingMethod ?? samplingMethod,
         scheduler: m?.scheduler ?? scheduler,
@@ -2616,7 +2795,7 @@ export default function App() {
     if (!activeJobId) return;
     try {
       await api.cancelJob(activeJobId);
-      setJobStage("cancelling...");
+      setJobStage("cancelling");
     } catch {
       // ignore
     }
@@ -4819,12 +4998,6 @@ export default function App() {
     return map;
   }, [loraEntries]);
 
-  // Live preview vs. browsing an older image while a job is running
-  const livePreviewSrc =
-    (mcpRunning ? mcpActivity?.previewB64 : null) || previewB64;
-  const browsingDuringBusy = isBusy && browseWhileBusy;
-  const showLivePreview = Boolean(livePreviewSrc) && !browsingDuringBusy;
-
   const copyImageToClipboard = useCallback(
     async (src: string) => {
       try {
@@ -4967,9 +5140,34 @@ export default function App() {
   // Displayed-image rect inside the object-contain stage, for aligning
   // the detailer crop overlay with the rendered image content.
   const cropOverlayBoxes =
-    detailerCrops && previewStageSize.w > 0 && previewStageSize.h > 0
+    previewStageSize.w > 0 &&
+    previewStageSize.h > 0 &&
+    (detailerCrops || activeCrop)
       ? (() => {
-          const aspect = detailerCrops.width / detailerCrops.height;
+          const geoW = detailerCrops?.width ?? activeCrop!.width;
+          const geoH = detailerCrops?.height ?? activeCrop!.height;
+          const list: { kind: "face" | "hand"; x: number; y: number; size: number }[] =
+            detailerCrops ? [...detailerCrops.crops] : [];
+          // Draw the crop currently being refined even before the full
+          // detection response lands (or if preview was never detected).
+          if (
+            activeCrop &&
+            !list.some(
+              (c) =>
+                c.kind === activeCrop.kind &&
+                c.x === activeCrop.x &&
+                c.y === activeCrop.y &&
+                c.size === activeCrop.size,
+            )
+          ) {
+            list.push({
+              kind: activeCrop.kind,
+              x: activeCrop.x,
+              y: activeCrop.y,
+              size: activeCrop.size,
+            });
+          }
+          const aspect = geoW / geoH;
           const dispW = Math.min(
             previewStageSize.w,
             previewStageSize.h * aspect,
@@ -4977,27 +5175,39 @@ export default function App() {
           const dispH = dispW / aspect;
           const offX = (previewStageSize.w - dispW) / 2;
           const offY = (previewStageSize.h - dispH) / 2;
-          return detailerCrops.crops.map((c) => ({
+          return list.map((c) => ({
             kind: c.kind,
-            left: offX + (c.x / detailerCrops.width) * dispW,
-            top: offY + (c.y / detailerCrops.height) * dispH,
-            width: (c.size / detailerCrops.width) * dispW,
-            height: (c.size / detailerCrops.height) * dispH,
+            left: offX + (c.x / geoW) * dispW,
+            top: offY + (c.y / geoH) * dispH,
+            width: (c.size / geoW) * dispW,
+            height: (c.size / geoH) * dispH,
           }));
         })()
       : null;
 
+  // Busy status shown on the preview stage (same pill style as the crop
+  // detection chip).
+  const previewBusyStatus = (() => {
+    if (!isBusy) return null;
+    const isMcp = mcpRunning;
+    const step = isMcp ? mcpActivity?.step ?? 0 : jobProgress?.step ?? 0;
+    const total = isMcp ? mcpActivity?.totalSteps ?? 0 : jobProgress?.steps ?? 0;
+    const pct = total > 0 ? Math.round((step / total) * 100) : 0;
+    const showBar = total > 0 && (isMcp || !postProcessStage);
+    const label = isMcp
+      ? `AI · ${formatMcpStage(mcpActivity?.stage || "generating", t)}`
+      : postProcessStage
+      ? formatPostProcessStage(postProcessStage, t)
+      : refineBusy
+      ? t.refining
+      : formatJobStage(jobStage, jobStagePass, t) || t.working;
+    return { isMcp, step, total, pct, showBar, label };
+  })();
+
   // Crop overlay shared by the saved-image and live-preview stages:
-  // dashed boxes in create/refine, detecting chip while busy, and the
-  // top-left enlarged thumbnails only for generated (create-mode) images.
+  // dashed boxes in create/refine.
   const renderCropOverlay = () => (
     <>
-      {cropsBusy && (mode === "create" || mode === "refine") && (
-        <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#12141a]/92 px-2.5 py-1.5 text-xs font-medium text-indigo-200 shadow-lg backdrop-blur-sm">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          {t.detectingCrops}
-        </div>
-      )}
       {(mode === "refine" || mode === "create") &&
         cropOverlayBoxes?.map((b, i) => (
           <div
@@ -5023,47 +5233,177 @@ export default function App() {
             </span>
           </div>
         ))}
-      {mode === "create" &&
-        detailerCrops &&
-        detailerCrops.crops.length > 0 && (
-          <div className="absolute top-3 left-3 z-10 flex max-w-[70%] flex-wrap gap-2">
-            {detailerCrops.crops.map((c, i) => {
-              const thumbSize = 112;
-              const scale = thumbSize / c.size;
-              return (
-                <div
-                  key={i}
-                  className={`relative h-[112px] w-[112px] overflow-hidden rounded-md border-2 shadow-lg ${
-                    c.kind === "face"
-                      ? "border-emerald-400"
-                      : "border-amber-400"
+    </>
+  );
+
+  // Top-left stack on the preview stage: generation status pill, crop
+  // detection pill, and the crop being refined.
+  const renderPreviewHud = () => (
+    <div className="pointer-events-none absolute top-8 left-8 z-20 flex flex-col items-start gap-2">
+      {previewBusyStatus && (
+        <div
+          data-preview-status
+          className={`flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#12141a]/92 px-2.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-sm ${
+            previewBusyStatus.isMcp ? "text-violet-200" : "text-indigo-200"
+          }`}
+        >
+          {previewBusyStatus.isMcp ? (
+            <Bot className="h-3.5 w-3.5 animate-pulse text-violet-300" />
+          ) : (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          )}
+          <span>{previewBusyStatus.label}</span>
+          {previewBusyStatus.showBar && (
+            <>
+              <span className="ml-1 h-1.5 w-24 overflow-hidden rounded-full bg-white/10">
+                <span
+                  className={`block h-full rounded-full transition-all duration-200 ${
+                    previewBusyStatus.isMcp ? "bg-violet-400" : "bg-indigo-400"
+                  }`}
+                  style={{
+                    width: `${Math.min(100, Math.max(4, previewBusyStatus.pct))}%`,
+                  }}
+                />
+              </span>
+              <span className="font-mono text-zinc-300 tabular-nums">
+                {previewBusyStatus.step}/{previewBusyStatus.total} (
+                {previewBusyStatus.pct}%)
+              </span>
+            </>
+          )}
+        </div>
+      )}
+      {cropsBusy && (mode === "create" || mode === "refine") && (
+        <div className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#12141a]/92 px-2.5 py-1.5 text-xs font-medium text-indigo-200 shadow-lg backdrop-blur-sm">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          {t.detectingCrops}
+        </div>
+      )}
+      {(mode === "create" || mode === "refine") &&
+        activeCrop &&
+        !browsingDuringBusy &&
+        (() => {
+          const c = activeCrop;
+          const srcPath = activeItem?.filePath ?? detailerCrops?.filePath ?? null;
+          if (!srcPath) return null;
+          const thumbSize = 168;
+          const scale = thumbSize / c.size;
+          const isFace = c.kind === "face";
+          // Darken everything around the detector's face/hand box; only the
+          // detected region itself stays clear (soft falloff into black).
+          const bx = (c.boxX - c.x) * scale;
+          const by = (c.boxY - c.y) * scale;
+          const br = (c.boxX + c.boxW - c.x) * scale;
+          const bb = (c.boxY + c.boxH - c.y) * scale;
+          const clearDark = "rgba(0,0,0,0.96)";
+          const imgSrc = convertFileSrc(srcPath);
+          const imgStyle = {
+            width: c.width * scale,
+            height: c.height * scale,
+            left: -c.x * scale,
+            top: -c.y * scale,
+          };
+          const maskUrl = c.maskPng
+            ? `url(data:image/png;base64,${c.maskPng})`
+            : null;
+          return (
+            <div data-active-crop={c.kind}>
+              <div
+                data-crop-thumb
+                className={`relative h-[168px] w-[168px] overflow-hidden rounded-md border-2 bg-black shadow-lg ${
+                  isFace ? "border-emerald-400" : "border-amber-400"
+                }`}
+              >
+                {maskUrl ? (
+                  <>
+                    {/* Shape mask from a segmentation model: surroundings
+                        darkened, the detected face/hand contour stays clear. */}
+                    <img
+                      src={imgSrc}
+                      alt=""
+                      draggable={false}
+                      className="absolute max-w-none"
+                      style={{ ...imgStyle, filter: "brightness(0.10)" }}
+                    />
+                    <div
+                      data-crop-mask={c.kind}
+                      aria-hidden
+                      className="pointer-events-none absolute inset-0"
+                      style={{
+                        WebkitMaskImage: maskUrl,
+                        maskImage: maskUrl,
+                        WebkitMaskSize: "100% 100%",
+                        maskSize: "100% 100%",
+                      }}
+                    >
+                      <img
+                        src={imgSrc}
+                        alt=""
+                        draggable={false}
+                        className="absolute max-w-none"
+                        style={imgStyle}
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <img
+                      src={imgSrc}
+                      alt=""
+                      draggable={false}
+                      className="absolute max-w-none"
+                      style={imgStyle}
+                    />
+                    {/* Bbox detector fallback: surroundings fall off to black
+                        around the detection box. */}
+                    <div
+                      aria-hidden
+                      data-crop-mask={c.kind}
+                      className="pointer-events-none absolute inset-0"
+                    >
+                      <div
+                        className="absolute top-0 right-0 left-0"
+                        style={{
+                          height: Math.max(0, by),
+                          background: `linear-gradient(to bottom, ${clearDark}, rgba(0,0,0,0))`,
+                        }}
+                      />
+                      <div
+                        className="absolute right-0 bottom-0 left-0"
+                        style={{
+                          height: Math.max(0, thumbSize - bb),
+                          background: `linear-gradient(to top, ${clearDark}, rgba(0,0,0,0))`,
+                        }}
+                      />
+                      <div
+                        className="absolute top-0 bottom-0 left-0"
+                        style={{
+                          width: Math.max(0, bx),
+                          background: `linear-gradient(to right, ${clearDark}, rgba(0,0,0,0))`,
+                        }}
+                      />
+                      <div
+                        className="absolute top-0 right-0 bottom-0"
+                        style={{
+                          width: Math.max(0, thumbSize - br),
+                          background: `linear-gradient(to left, ${clearDark}, rgba(0,0,0,0))`,
+                        }}
+                      />
+                    </div>
+                  </>
+                )}
+                <span
+                  className={`absolute bottom-0 left-0 px-1 py-px text-[10px] font-bold text-white ${
+                    isFace ? "bg-emerald-600" : "bg-amber-600"
                   }`}
                 >
-                  <img
-                    src={convertFileSrc(detailerCrops.filePath)}
-                    alt=""
-                    draggable={false}
-                    className="absolute max-w-none"
-                    style={{
-                      width: detailerCrops.width * scale,
-                      height: detailerCrops.height * scale,
-                      left: -c.x * scale,
-                      top: -c.y * scale,
-                    }}
-                  />
-                  <span
-                    className={`absolute bottom-0 left-0 px-1 py-px text-[9px] font-bold text-white ${
-                      c.kind === "face" ? "bg-emerald-600" : "bg-amber-600"
-                    }`}
-                  >
-                    {c.kind}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        )}
-    </>
+                  {c.kind}
+                </span>
+              </div>
+            </div>
+          );
+        })()}
+    </div>
   );
 
   const itemMetaBar: MetaBarInfo | null = activeItem?.meta
@@ -5883,6 +6223,33 @@ export default function App() {
               </div>
             )}
 
+            {/* Sub-tabs for Refine mode */}
+            {mode === "refine" && (
+              <div className="grid grid-cols-2 gap-1 border-b border-white/8 p-2">
+                {(
+                  [
+                    { id: "refine", label: t.modeRefine },
+                    { id: "prompt", label: t.tabPrompt },
+                  ] as const
+                ).map((tab) => {
+                  const active = refineTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      onClick={() => setRefineTab(tab.id)}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition ${
+                        active
+                          ? "bg-white/10 text-white shadow-xs"
+                          : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Panel Content */}
             <div
               ref={sidebarScrollRef}
@@ -5891,7 +6258,8 @@ export default function App() {
               {/* CREATE / IMG2IMG -> PROMPT & DRAFT TAB (also shown in INPAINT) */}
               {(((mode === "create" || mode === "img2img") &&
                 createTab === "prompt") ||
-                mode === "inpaint") && (
+                mode === "inpaint" ||
+                (mode === "refine" && refineTab === "prompt")) && (
                 <>
                   <div className="space-y-3.5">
                     {mergedPreviewOnly ? (
@@ -7191,22 +7559,41 @@ export default function App() {
                       <span className="flex items-center gap-2 text-xs font-medium text-zinc-100">
                         <ScanFace className="h-3.5 w-3.5 text-emerald-400" />
                         {t.faceFix}
-                        {catalog?.detectorsReady?.face && (
-                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-2xs text-emerald-300">
-                            YOLOv8
-                          </span>
-                        )}
                       </span>
                       <input
                         type="checkbox"
                         checked={faceFix.enabled}
-                        disabled={!catalog?.detectorsReady?.face}
+                        disabled={installedFaceModels.length === 0}
                         onChange={(e) =>
                           setFaceFix({ ...faceFix, enabled: e.target.checked })
                         }
                         className="h-3.5 w-3.5 accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
                       />
                     </label>
+                    {installedFaceModels.length > 0 ? (
+                      <select
+                        value={
+                          faceFix.model &&
+                          installedFaceModels.some((m) => m.id === faceFix.model)
+                            ? faceFix.model
+                            : installedFaceModels[0].id
+                        }
+                        onChange={(e) =>
+                          setFaceFix((p) => ({ ...p, model: e.target.value }))
+                        }
+                        className="mt-2 w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-200 outline-none focus:border-indigo-400/60"
+                      >
+                        {installedFaceModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <div className="mt-2 text-2xs text-amber-300/90">
+                        {t.detailerNoModels}
+                      </div>
+                    )}
                     {faceFix.enabled && (
                       <div className="mt-3 space-y-2.5 border-t border-white/8 pt-2.5">
                         <div className="grid grid-cols-2 gap-2.5">
@@ -7254,16 +7641,24 @@ export default function App() {
                             />
                           </div>
                         </div>
-                        <input
+                        <DetailerPromptInput
+                          layers={positiveLayers}
+                          layerIds={faceFix.promptLayerIds ?? []}
+                          onChangeLayerIds={(ids) =>
+                            setFaceFix((p) => ({ ...p, promptLayerIds: ids }))
+                          }
                           value={faceFix.promptOverride}
-                          onChange={(e) =>
-                            setFaceFix({
-                              ...faceFix,
-                              promptOverride: e.target.value,
-                            })
+                          onChangeValue={(v) =>
+                            setFaceFix((p) => ({ ...p, promptOverride: v }))
                           }
                           placeholder={t.optionalFacePrompt}
-                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-sm text-zinc-200 placeholder-zinc-600 outline-none"
+                          labels={{
+                            addLayer: t.detailerAddLayer,
+                            pickLayers: t.detailerPickLayers,
+                            customText: t.detailerCustomText,
+                            removeLayer: t.detailerRemoveLayer,
+                          }}
+                          tone="face"
                         />
                       </div>
                     )}
@@ -7281,22 +7676,41 @@ export default function App() {
                       <span className="flex items-center gap-2 text-xs font-medium text-zinc-100">
                         <Hand className="h-3.5 w-3.5 text-amber-400" />
                         {t.handFix}
-                        {catalog?.detectorsReady?.hand && (
-                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-2xs text-amber-300">
-                            YOLOv8
-                          </span>
-                        )}
                       </span>
                       <input
                         type="checkbox"
                         checked={handFix.enabled}
-                        disabled={!catalog?.detectorsReady?.hand}
+                        disabled={installedHandModels.length === 0}
                         onChange={(e) =>
                           setHandFix({ ...handFix, enabled: e.target.checked })
                         }
                         className="h-3.5 w-3.5 accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
                       />
                     </label>
+                    {installedHandModels.length > 0 ? (
+                      <select
+                        value={
+                          handFix.model &&
+                          installedHandModels.some((m) => m.id === handFix.model)
+                            ? handFix.model
+                            : installedHandModels[0].id
+                        }
+                        onChange={(e) =>
+                          setHandFix((p) => ({ ...p, model: e.target.value }))
+                        }
+                        className="mt-2 w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-200 outline-none focus:border-indigo-400/60"
+                      >
+                        {installedHandModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <div className="mt-2 text-2xs text-amber-300/90">
+                        {t.detailerNoModels}
+                      </div>
+                    )}
                     {handFix.enabled && (
                       <div className="mt-3 space-y-2.5 border-t border-white/8 pt-2.5">
                         <div className="grid grid-cols-2 gap-2.5">
@@ -7344,46 +7758,34 @@ export default function App() {
                             />
                           </div>
                         </div>
-                        <input
+                        <DetailerPromptInput
+                          layers={positiveLayers}
+                          layerIds={handFix.promptLayerIds ?? []}
+                          onChangeLayerIds={(ids) =>
+                            setHandFix((p) => ({ ...p, promptLayerIds: ids }))
+                          }
                           value={handFix.promptOverride}
-                          onChange={(e) =>
-                            setHandFix({
-                              ...handFix,
-                              promptOverride: e.target.value,
-                            })
+                          onChangeValue={(v) =>
+                            setHandFix((p) => ({ ...p, promptOverride: v }))
                           }
                           placeholder={t.optionalHandPrompt}
-                          className="w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-sm text-zinc-200 placeholder-zinc-600 outline-none"
+                          labels={{
+                            addLayer: t.detailerAddLayer,
+                            pickLayers: t.detailerPickLayers,
+                            customText: t.detailerCustomText,
+                            removeLayer: t.detailerRemoveLayer,
+                          }}
+                          tone="hand"
                         />
                       </div>
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleDetectDetailerCrops}
-                    disabled={
-                      !activeItem ||
-                      cropsBusy ||
-                      isBusy ||
-                      !(faceFix.enabled || handFix.enabled)
-                    }
-                    className={`flex w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
-                      detailerCrops
-                        ? "border-indigo-400/40 bg-indigo-500/15 text-indigo-200"
-                        : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white"
-                    }`}
-                  >
-                    {cropsBusy && (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    )}
-                    {t.previewCrops}
-                  </button>
                 </div>
               )}
 
               {/* REFINE WORKBENCH SIDEBAR */}
-              {mode === "refine" && (
+              {mode === "refine" && refineTab === "refine" && (
                 <div className="space-y-3">
                   <div>
                     <div className="text-xs font-semibold text-white">
@@ -7394,31 +7796,129 @@ export default function App() {
                     </p>
                   </div>
 
-                  <label className="flex cursor-pointer items-center justify-between rounded-lg border border-white/8 bg-[#0c0d11] px-3 py-2.5">
-                    <span className="flex items-center gap-2 text-xs text-zinc-200">
-                      <ScanFace className="h-4 w-4 text-emerald-400" />
-                      {t.fixFacesYolo}
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={refineFace}
-                      onChange={(e) => setRefineFace(e.target.checked)}
-                      className="accent-indigo-500"
-                    />
-                  </label>
+                  <div className="rounded-lg border border-white/8 bg-[#0c0d11] px-3 py-2.5">
+                    <label className="flex cursor-pointer items-center justify-between">
+                      <span className="flex items-center gap-2 text-xs text-zinc-200">
+                        <ScanFace className="h-4 w-4 text-emerald-400" />
+                        {t.fixFacesYolo}
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={refineFace}
+                        disabled={installedFaceModels.length === 0}
+                        onChange={(e) => setRefineFace(e.target.checked)}
+                        className="accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+                      />
+                    </label>
+                    {refineFace &&
+                      (installedFaceModels.length > 0 ? (
+                        <select
+                          value={
+                            faceFix.model &&
+                            installedFaceModels.some((m) => m.id === faceFix.model)
+                              ? faceFix.model
+                              : installedFaceModels[0].id
+                          }
+                          onChange={(e) =>
+                            setFaceFix((p) => ({ ...p, model: e.target.value }))
+                          }
+                          className="mt-2 w-full rounded-md border border-white/10 bg-[#141720] px-2 py-1 text-xs text-zinc-100"
+                        >
+                          {installedFaceModels.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <div className="mt-2 text-2xs text-amber-300/90">
+                          {t.detailerNoModels}
+                        </div>
+                      ))}
+                    {refineFace && (
+                      <DetailerPromptInput
+                        layers={positiveLayers}
+                        layerIds={faceFix.promptLayerIds ?? []}
+                        onChangeLayerIds={(ids) =>
+                          setFaceFix((p) => ({ ...p, promptLayerIds: ids }))
+                        }
+                        value={faceFix.promptOverride}
+                        onChangeValue={(v) =>
+                          setFaceFix((p) => ({ ...p, promptOverride: v }))
+                        }
+                        placeholder={t.optionalFacePrompt}
+                        labels={{
+                          addLayer: t.detailerAddLayer,
+                          pickLayers: t.detailerPickLayers,
+                          customText: t.detailerCustomText,
+                          removeLayer: t.detailerRemoveLayer,
+                        }}
+                        tone="face"
+                      />
+                    )}
+                  </div>
 
-                  <label className="flex cursor-pointer items-center justify-between rounded-lg border border-white/8 bg-[#0c0d11] px-3 py-2.5">
-                    <span className="flex items-center gap-2 text-xs text-zinc-200">
-                      <Hand className="h-4 w-4 text-amber-400" />
-                      {t.fixHandsYolo}
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={refineHand}
-                      onChange={(e) => setRefineHand(e.target.checked)}
-                      className="accent-indigo-500"
-                    />
-                  </label>
+                  <div className="rounded-lg border border-white/8 bg-[#0c0d11] px-3 py-2.5">
+                    <label className="flex cursor-pointer items-center justify-between">
+                      <span className="flex items-center gap-2 text-xs text-zinc-200">
+                        <Hand className="h-4 w-4 text-amber-400" />
+                        {t.fixHandsYolo}
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={refineHand}
+                        disabled={installedHandModels.length === 0}
+                        onChange={(e) => setRefineHand(e.target.checked)}
+                        className="accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+                      />
+                    </label>
+                    {refineHand &&
+                      (installedHandModels.length > 0 ? (
+                        <select
+                          value={
+                            handFix.model &&
+                            installedHandModels.some((m) => m.id === handFix.model)
+                              ? handFix.model
+                              : installedHandModels[0].id
+                          }
+                          onChange={(e) =>
+                            setHandFix((p) => ({ ...p, model: e.target.value }))
+                          }
+                          className="mt-2 w-full rounded-md border border-white/10 bg-[#141720] px-2 py-1 text-xs text-zinc-100"
+                        >
+                          {installedHandModels.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <div className="mt-2 text-2xs text-amber-300/90">
+                          {t.detailerNoModels}
+                        </div>
+                      ))}
+                    {refineHand && (
+                      <DetailerPromptInput
+                        layers={positiveLayers}
+                        layerIds={handFix.promptLayerIds ?? []}
+                        onChangeLayerIds={(ids) =>
+                          setHandFix((p) => ({ ...p, promptLayerIds: ids }))
+                        }
+                        value={handFix.promptOverride}
+                        onChangeValue={(v) =>
+                          setHandFix((p) => ({ ...p, promptOverride: v }))
+                        }
+                        placeholder={t.optionalHandPrompt}
+                        labels={{
+                          addLayer: t.detailerAddLayer,
+                          pickLayers: t.detailerPickLayers,
+                          customText: t.detailerCustomText,
+                          removeLayer: t.detailerRemoveLayer,
+                        }}
+                        tone="hand"
+                      />
+                    )}
+                  </div>
 
                   <div className="rounded-lg border border-white/8 bg-[#0c0d11] p-3">
                     <label className="mb-1.5 block text-xs font-medium text-zinc-300">
@@ -7664,8 +8164,9 @@ export default function App() {
                     disabled={Boolean(postProcessStage) || mcpRunning}
                     className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-red-500/90 px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-red-500 disabled:opacity-50"
                     title={
-                      postProcessStage ||
-                      `${t.cancel} (${jobStage || t.working})`
+                      postProcessStage
+                        ? formatPostProcessStage(postProcessStage, t)
+                        : `${t.cancel} (${formatJobStage(jobStage, jobStagePass, t) || t.working})`
                     }
                   >
                     {postProcessStage ? (
@@ -7959,6 +8460,7 @@ export default function App() {
                   </div>
                 </div>
               )}
+              {renderPreviewHud()}
             </div>
           )}
 
@@ -8261,58 +8763,6 @@ export default function App() {
 
         {/* Right: All runtime & generation statuses */}
         <div className="flex min-w-0 items-center justify-end gap-2.5">
-          {/* Active generation / refine / MCP progress */}
-          {isBusy && (() => {
-            const step = mcpRunning
-              ? mcpActivity?.step ?? 0
-              : jobProgress?.step ?? 0;
-            const total = mcpRunning
-              ? mcpActivity?.totalSteps ?? 0
-              : jobProgress?.steps ?? 0;
-            const pct = total > 0 ? Math.round((step / total) * 100) : 0;
-            const showBar = total > 0 && (mcpRunning || !postProcessStage);
-            const rawLabel = mcpRunning
-              ? `AI · ${mcpActivity?.stage || "generating"}`
-              : postProcessStage
-              ? postProcessStage
-              : refineBusy
-              ? t.refining
-              : jobStage || t.working;
-            return (
-              <div className="flex min-w-0 items-center gap-2">
-                {mcpRunning ? (
-                  <Bot className="h-3.5 w-3.5 shrink-0 animate-pulse text-violet-300" />
-                ) : (
-                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-400" />
-                )}
-                <span
-                  className={`truncate font-medium ${
-                    mcpRunning ? "text-violet-200" : "text-zinc-200"
-                  }`}
-                >
-                  {formatStatusStage(rawLabel)}
-                </span>
-                {showBar && (
-                  <>
-                    <div className="h-1.5 w-28 shrink-0 overflow-hidden rounded-full bg-white/10">
-                      <div
-                        className={`h-full transition-all duration-200 ${
-                          mcpRunning ? "bg-violet-400" : "bg-indigo-400"
-                        }`}
-                        style={{
-                          width: `${Math.min(100, Math.max(4, pct))}%`,
-                        }}
-                      />
-                    </div>
-                    <span className="shrink-0 font-mono text-zinc-400 tabular-nums">
-                      {step}/{total} ({pct}%)
-                    </span>
-                  </>
-                )}
-              </div>
-            );
-          })()}
-
           {/* Update download progress */}
           {!isBusy &&
             (updateStatus === "downloading" || updateStatus === "installing") && (
@@ -8338,8 +8788,7 @@ export default function App() {
             </>
           )}
 
-          {(isBusy ||
-            showFooterQueue ||
+          {(showFooterQueue ||
             updateStatus === "downloading" ||
             updateStatus === "installing") && (
             <span className="h-3 w-px shrink-0 bg-white/10" />
@@ -8565,6 +9014,8 @@ export default function App() {
           initialTab={settingsInitialTab}
           preprocessorsReady={effectivePreprocessors}
           onRefreshPreprocessors={refreshPreprocessorStatus}
+          detailerModels={detailerModels}
+          onRefreshDetailerModels={refreshDetailerModels}
           appVersion={appVersion}
           updateStatus={updateStatus}
           updateInfo={updateInfo}
@@ -8575,6 +9026,7 @@ export default function App() {
           onClose={() => {
             setShowSettings(false);
             void refreshPreprocessorStatus();
+            void refreshDetailerModels();
           }}
           onSave={async (nextCfg, restart) => {
             try {
