@@ -109,6 +109,7 @@ export function PromptLayersEditor({
   });
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const [dragInsertAfter, setDragInsertAfter] = useState(false);
   const innerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   // Layer id whose collapsed summary button had focus when expansion
@@ -302,15 +303,19 @@ export function PromptLayersEditor({
 
   const handleDrop = (target: PromptLayer) => {
     const fromId = draggingId;
+    const after = dragInsertAfter;
     setDraggingId(null);
     setDragOverId(null);
+    setDragInsertAfter(false);
     if (!fromId || !canDropOn(fromId, target.id)) return;
     const fromIdx = layers.findIndex((l) => l.id === fromId);
     const toIdx = layers.findIndex((l) => l.id === target.id);
     if (fromIdx < 0 || toIdx < 0) return;
+    let insertIdx = toIdx + (after ? 1 : 0);
     const next = [...layers];
     const [moved] = next.splice(fromIdx, 1);
-    next.splice(toIdx, 0, moved);
+    if (fromIdx < insertIdx) insertIdx -= 1;
+    next.splice(insertIdx, 0, moved);
     onChange(next);
   };
 
@@ -492,6 +497,10 @@ export function PromptLayersEditor({
                 if (draggingId && canDropOn(draggingId, layer.id)) {
                   e.preventDefault();
                   setDragOverId(layer.id);
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setDragInsertAfter(
+                    e.clientY > rect.top + rect.height / 2,
+                  );
                 }
               }}
               onDragLeave={() => {
@@ -501,12 +510,25 @@ export function PromptLayersEditor({
                 e.preventDefault();
                 handleDrop(layer);
               }}
-              className={`${
+              className={`relative ${
                 layers.length > 1 ? "border-b border-white/6 last:border-b-0" : ""
-              } ${dragOverId === layer.id && draggingId !== layer.id ? "ring-1 ring-indigo-400/50 ring-inset" : ""} ${
-                draggingId === layer.id ? "opacity-50" : ""
+              } ${
+                draggingId === layer.id
+                  ? "opacity-50 outline outline-1 outline-dashed outline-indigo-400/50 outline-offset-[-1px]"
+                  : ""
               }`}
             >
+              {dragOverId === layer.id &&
+                draggingId !== null &&
+                draggingId !== layer.id && (
+                  <div
+                    className={`pointer-events-none absolute right-1.5 left-1.5 z-10 h-0.5 rounded bg-indigo-400 ${
+                      dragInsertAfter ? "-bottom-px" : "-top-px"
+                    }`}
+                  >
+                    <span className="absolute top-1/2 -left-1 h-2 w-2 -translate-y-1/2 rounded-full bg-indigo-400" />
+                  </div>
+                )}
               <div
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -523,10 +545,19 @@ export function PromptLayersEditor({
                     setDraggingId(layer.id);
                     e.dataTransfer.effectAllowed = "move";
                     e.dataTransfer.setData("text/plain", layer.id);
+                    const header = e.currentTarget.parentElement;
+                    if (header) {
+                      const ghost = header.cloneNode(true) as HTMLElement;
+                      ghost.style.cssText = `position:fixed;top:-9999px;left:0;width:${header.offsetWidth}px;transform:rotate(-1.2deg);border-radius:8px;background:#1b1e29;box-shadow:0 14px 34px rgba(0,0,0,.55);opacity:.95;pointer-events:none;`;
+                      document.body.appendChild(ghost);
+                      e.dataTransfer.setDragImage(ghost, 24, 16);
+                      requestAnimationFrame(() => ghost.remove());
+                    }
                   }}
                   onDragEnd={() => {
                     setDraggingId(null);
                     setDragOverId(null);
+                    setDragInsertAfter(false);
                   }}
                   title={dragLabel}
                   className="flex h-5 w-4 shrink-0 cursor-grab items-center justify-center text-zinc-600 opacity-0 transition-opacity hover:text-zinc-400 group-hover:opacity-100 group-focus-within:opacity-100 active:cursor-grabbing"
