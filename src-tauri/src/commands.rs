@@ -10,9 +10,10 @@ use crate::engine::{
     ServerStatus,
 };
 use crate::pipeline::{
-    build_img_gen_payload, build_lora_json, resolve_seed, save_png_and_meta,
-    strip_layer_comments, strip_prompt_comments, strip_request_layer_comments, GalleryItem,
-    GenerateRequest, GenerationMeta, LoraSelection,
+    build_img_gen_payload, build_lora_json, resolve_seed, sanitize_generate_request,
+    save_png_and_meta, strip_layer_comments, strip_prompt_comments,
+    strip_request_layer_comments, GalleryItem, GenerateRequest, GenerationMeta,
+    LoraSelection,
 };
 use base64::Engine as _;
 use chrono::Local;
@@ -479,7 +480,7 @@ pub async fn submit_generation(
     req.prompt = strip_prompt_comments(&req.prompt);
     req.negative_prompt = strip_prompt_comments(&req.negative_prompt);
     strip_request_layer_comments(&mut req);
-    req.batch_count = req.batch_count.clamp(1, 8);
+    sanitize_generate_request(&mut req);
     if let Some(ref mut ff) = req.face_fix {
         ff.prompt_override = strip_prompt_comments(&ff.prompt_override);
     }
@@ -498,6 +499,7 @@ pub async fn submit_generation(
     let resp = state
         .client
         .post(format!("{base}/sdcpp/v1/img_gen"))
+        .timeout(std::time::Duration::from_secs(120))
         .json(&body)
         .send()
         .await
@@ -583,6 +585,12 @@ pub async fn submit_generation(
             .lock()
             .await
             .insert(job_id.to_string(), meta);
+    } else {
+        return Err(
+            "sd-server accepted the generation request but returned no job id; \
+             the job cannot be tracked. Restart the engine and try again."
+                .into(),
+        );
     }
 
     Ok(payload)
@@ -601,8 +609,22 @@ pub async fn poll_job(
         .await
         .map_err(|e| e.to_string())?;
 
+    let http_status = resp.status();
+    if !http_status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!(
+            "Engine job poll failed (HTTP {http_status}): {body}"
+        ));
+    }
     let raw: Value = resp.json().await.map_err(|e| e.to_string())?;
     let status = raw.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    if !matches!(
+        status,
+        "queued" | "loading" | "generating" | "running" | "completed" | "failed"
+            | "cancelled"
+    ) {
+        return Err(format!("Unknown engine job status: {status:?}"));
+    }
 
     let mut saved_items = Vec::new();
     let mut save_errors: Vec<String> = Vec::new();
@@ -647,6 +669,9 @@ pub async fn poll_job(
             .and_then(|r| r.get("images"))
             .and_then(|i| i.as_array())
         {
+            if images.is_empty() {
+                save_errors.push("Generation completed with no images".to_string());
+            }
             for (idx, img) in images.iter().enumerate() {
                 if let Some(b64) = img.get("b64_json").and_then(|v| v.as_str()) {
                     let bytes = match base64::engine::general_purpose::STANDARD.decode(b64) {
@@ -662,7 +687,7 @@ pub async fn poll_job(
                             .map(|im| (im.width(), im.height()));
                         let item_meta = meta.as_ref().map(|m| {
                             let mut cloned = m.clone();
-                            cloned.seed = m.seed + idx as i64;
+                            cloned.seed = m.seed.wrapping_add(idx as i64);
                             if let Some((w, h)) = actual_dims {
                                 cloned.width = w;
                                 cloned.height = h;
@@ -686,14 +711,21 @@ pub async fn poll_job(
                     save_errors.push(format!("Image {idx}: missing image data"));
                 }
             }
+        } else {
+            save_errors.push("Generation completed with no images".to_string());
         }
 
         {
-            let mut saved = state.saved_jobs.lock().await;
-            saved.insert(
-                job_id.clone(),
-                (saved_items.clone(), save_errors.clone()),
-            );
+            // Don't cache total failures (the UI treats `completed` as
+            // terminal, so there is no retry poll to serve them to).
+            let total_failure = saved_items.is_empty() && !save_errors.is_empty();
+            if !total_failure {
+                let mut saved = state.saved_jobs.lock().await;
+                saved.insert(
+                    job_id.clone(),
+                    (saved_items.clone(), save_errors.clone()),
+                );
+            }
             state.saving_jobs.lock().await.remove(&job_id);
         }
     } else if status == "failed" || status == "cancelled" {
@@ -716,6 +748,11 @@ pub async fn cancel_job(state: State<'_, AppState>, job_id: String) -> Result<Va
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    let http_status = resp.status();
+    if !http_status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Cancel job failed (HTTP {http_status}): {body}"));
+    }
     resp.json().await.map_err(|e| e.to_string())
 }
 

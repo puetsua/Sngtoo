@@ -206,15 +206,32 @@ pub fn resolve_seed(seed: i64) -> i64 {
 pub fn build_lora_json(loras: &[LoraSelection]) -> Value {
     let mut arr = Vec::new();
     for l in loras {
-        if !l.path.trim().is_empty() && l.multiplier.abs() > 0.001 {
+        if !l.path.trim().is_empty()
+            && l.multiplier.is_finite()
+            && l.multiplier.abs() > 0.001
+        {
             arr.push(json!({
                 "path": l.path,
-                "multiplier": l.multiplier,
+                "multiplier": l.multiplier.clamp(-3.0, 3.0),
                 "is_high_noise": false
             }));
         }
     }
     Value::Array(arr)
+}
+
+/// Clamps generation parameters to sane ranges before they reach the
+/// engine, regardless of what the frontend (or an MCP client) sent.
+pub fn sanitize_generate_request(req: &mut GenerateRequest) {
+    req.width = req.width.clamp(64, 4096);
+    req.height = req.height.clamp(64, 4096);
+    req.steps = req.steps.clamp(1, 150);
+    if req.cfg_scale.is_finite() {
+        req.cfg_scale = req.cfg_scale.clamp(0.0, 30.0);
+    } else {
+        req.cfg_scale = 7.0;
+    }
+    req.batch_count = req.batch_count.clamp(1, 8);
 }
 
 /// Strips user comments from a prompt so they are never sent to the engine or
@@ -411,14 +428,14 @@ pub fn build_img_gen_payload(req: &GenerateRequest, actual_seed: i64) -> Value {
     }
 
     if let Some(hires) = &req.hires {
-        if hires.enabled {
+        if hires.enabled && !hires.upscaler.trim().is_empty() {
             body["hires"] = json!({
                 "enabled": true,
                 "upscaler": hires.upscaler,
                 "scale": hires.scale.clamp(1.1, 4.0),
                 "target_width": 0,
                 "target_height": 0,
-                "steps": hires.steps,
+                "steps": hires.steps.clamp(1, 100),
                 "denoising_strength": hires.denoising_strength.clamp(0.1, 0.95),
                 "upscale_tile_size": hires.upscale_tile_size.clamp(64, 512),
             });
@@ -436,7 +453,24 @@ fn sanitize_segment(raw: &str) -> String {
             _ => c,
         })
         .collect();
-    cleaned.trim().trim_matches('.').to_string()
+    let trimmed = cleaned.trim().trim_matches('.').to_string();
+    // Windows reserved device names cannot be used as path segments.
+    let stem = trimmed
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_uppercase();
+    const RESERVED: [&str; 22] = [
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6",
+        "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6",
+        "LPT7", "LPT8", "LPT9",
+    ];
+    let named = if RESERVED.contains(&stem.as_str()) {
+        format!("_{trimmed}")
+    } else {
+        trimmed
+    };
+    named.chars().take(200).collect()
 }
 
 /// Sanitize a template segment without munging the `{seq:Nd}` token
@@ -1416,19 +1450,22 @@ pub async fn run_full_generation_sync<F>(
     client: &reqwest::Client,
     mut req: GenerateRequest,
     on_progress: F,
-) -> Result<Vec<GalleryItem>, String>
+) -> Result<(Vec<GalleryItem>, Vec<String>), String>
 where
     F: Fn(ProgressUpdate) + Send + Sync,
 {
     req.prompt = strip_prompt_comments(&req.prompt);
     req.negative_prompt = strip_prompt_comments(&req.negative_prompt);
     strip_request_layer_comments(&mut req);
-    req.batch_count = req.batch_count.clamp(1, 8);
+    sanitize_generate_request(&mut req);
     if let Some(ref mut ff) = req.face_fix {
         ff.prompt_override = strip_prompt_comments(&ff.prompt_override);
     }
     if let Some(ref mut hf) = req.hand_fix {
         hf.prompt_override = strip_prompt_comments(&hf.prompt_override);
+    }
+    if req.prompt.is_empty() {
+        return Err("Prompt is empty after removing comments.".into());
     }
     let actual_seed = resolve_seed(req.seed);
     let body = build_img_gen_payload(&req, actual_seed);
@@ -1486,21 +1523,37 @@ where
         .and_then(|i| i.as_array())
         .cloned()
         .unwrap_or_default();
+    if images.is_empty() {
+        return Err("Generation completed with no images".into());
+    }
 
     let lora_val = build_lora_json(&req.loras);
     let mut saved = Vec::new();
+    let mut item_errors: Vec<String> = Vec::new();
     for (idx, img_val) in images.iter().enumerate() {
         let Some(b64) = img_val.get("b64_json").and_then(|v| v.as_str()) else {
+            item_errors.push(format!("Image {idx}: missing image data"));
             continue;
         };
-        let raw_bytes = base64::engine::general_purpose::STANDARD
-            .decode(b64)
-            .map_err(|e| e.to_string())?;
+        let raw_bytes = match base64::engine::general_purpose::STANDARD.decode(b64) {
+            Ok(b) => b,
+            Err(e) => {
+                item_errors.push(format!("Image {idx}: failed to decode: {e}"));
+                continue;
+            }
+        };
 
-        let mut cur_img = image::load_from_memory(&raw_bytes)
-            .map_err(|e| format!("Failed to decode generated PNG: {e}"))?;
+        let mut cur_img = match image::load_from_memory(&raw_bytes) {
+            Ok(img) => img,
+            Err(e) => {
+                item_errors.push(format!(
+                    "Image {idx}: failed to decode generated PNG: {e}"
+                ));
+                continue;
+            }
+        };
 
-        let item_seed = actual_seed + idx as i64;
+        let item_seed = actual_seed.wrapping_add(idx as i64);
         let ctx = DetailerContext {
             base_url,
             client,
@@ -1526,9 +1579,13 @@ where
                     total_steps: 0,
                     preview_b64: None,
                 });
-                let (next_img, cnt) = run_detailer_pass(cur_img, "face", cfg, ff, &ctx).await?;
-                cur_img = next_img;
-                faces_fixed = cnt;
+                match run_detailer_pass(cur_img.clone(), "face", cfg, ff, &ctx).await {
+                    Ok((next_img, cnt)) => {
+                        cur_img = next_img;
+                        faces_fixed = cnt;
+                    }
+                    Err(e) => item_errors.push(format!("Image {idx} face fix: {e}")),
+                }
             }
         }
         if let Some(ref hf) = req.hand_fix {
@@ -1539,9 +1596,13 @@ where
                     total_steps: 0,
                     preview_b64: None,
                 });
-                let (next_img, cnt) = run_detailer_pass(cur_img, "hand", cfg, hf, &ctx).await?;
-                cur_img = next_img;
-                hands_fixed = cnt;
+                match run_detailer_pass(cur_img.clone(), "hand", cfg, hf, &ctx).await {
+                    Ok((next_img, cnt)) => {
+                        cur_img = next_img;
+                        hands_fixed = cnt;
+                    }
+                    Err(e) => item_errors.push(format!("Image {idx} hand fix: {e}")),
+                }
             }
         }
 
@@ -1592,17 +1653,33 @@ where
             },
         };
 
-        let item = save_png_and_meta(
+        match save_png_and_meta(
             &cfg.output_dir,
             &cfg.filename_template,
             &out_bytes.into_inner(),
             Some(meta),
             &idx.to_string(),
-        )?;
-        saved.push(item);
+        ) {
+            Ok(item) => saved.push(item),
+            Err(e) => item_errors.push(format!("Image {idx}: failed to save: {e}")),
+        }
     }
 
-    Ok(saved)
+    if saved.is_empty() && !item_errors.is_empty() {
+        return Err(item_errors.join("; "));
+    }
+    if !item_errors.is_empty() {
+        on_progress(ProgressUpdate {
+            stage: format!(
+                "Completed with warnings: {}",
+                item_errors.join("; ")
+            ),
+            step: 0,
+            total_steps: 0,
+            preview_b64: None,
+        });
+    }
+    Ok((saved, item_errors))
 }
 
 #[cfg(test)]
