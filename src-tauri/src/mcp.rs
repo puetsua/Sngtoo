@@ -655,7 +655,7 @@ async fn handle_tool_call(
             activity_guard.disarm();
 
             match res {
-                Ok(items) => {
+                Ok((items, warnings)) => {
                     ctx.emit_activity(json!({
                         "active": false,
                         "tool": "generate_image",
@@ -663,7 +663,11 @@ async fn handle_tool_call(
                         "prompt": prompt_for_ui,
                         "savedItems": items,
                     }));
-                    Ok(json!({ "images": items }))
+                    if warnings.is_empty() {
+                        Ok(json!({ "images": items }))
+                    } else {
+                        Ok(json!({ "images": items, "warnings": warnings }))
+                    }
                 }
                 Err(e) => {
                     ctx.emit_activity(json!({

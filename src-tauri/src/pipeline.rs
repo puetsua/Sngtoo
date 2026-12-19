@@ -1450,7 +1450,7 @@ pub async fn run_full_generation_sync<F>(
     client: &reqwest::Client,
     mut req: GenerateRequest,
     on_progress: F,
-) -> Result<Vec<GalleryItem>, String>
+) -> Result<(Vec<GalleryItem>, Vec<String>), String>
 where
     F: Fn(ProgressUpdate) + Send + Sync,
 {
@@ -1679,7 +1679,7 @@ where
             preview_b64: None,
         });
     }
-    Ok(saved)
+    Ok((saved, item_errors))
 }
 
 #[cfg(test)]
