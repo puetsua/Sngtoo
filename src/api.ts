@@ -4,6 +4,7 @@ import type {
   CatalogResponse,
   CivitaiInfo,
   DetectDetailerCropsRequest,
+  DetailerModelsResponse,
   DetectDetailerCropsResponse,
   GalleryItem,
   GenerateRequest,
@@ -64,6 +65,9 @@ export const api = {
     invoke<string>("remove_background", { image }),
   generateDepthMap: (image: string) =>
     invoke<string>("generate_depth_map", { image }),
+  getDetailerModels: () =>
+    invoke<DetailerModelsResponse>("get_detailer_models"),
+  openDetectorsFolder: () => invoke<void>("open_detectors_folder"),
   getPreprocessorsStatus: () =>
     invoke<{ rmbg: boolean; depth: boolean; dir: string }>(
       "get_preprocessors_status"

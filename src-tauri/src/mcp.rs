@@ -4,7 +4,8 @@
 use crate::commands::list_gallery_dir;
 use crate::config::AppConfig;
 use crate::detailer::{
-    run_detailer_pass, upscale_with_sd_cli, DetailerContext, DetailerOptions,
+    detailer_model_catalog, run_detailer_pass, upscale_with_sd_cli, DetailerContext,
+    DetailerOptions,
 };
 use crate::engine::{ensure_engine_circular_mode, is_server_alive, EngineState};
 use crate::pipeline::{
@@ -28,6 +29,15 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
+
+/// First installed catalog model for a detailer kind, so MCP calls match the
+/// UI's default (segmentation models are listed first).
+fn installed_detailer_model(cfg: &AppConfig, kind: &str) -> Option<String> {
+    detailer_model_catalog(&cfg.detectors_dir())
+        .into_iter()
+        .find(|m| m.kind == kind && m.installed)
+        .map(|m| m.file)
+}
 
 #[derive(Clone)]
 pub struct McpServerContext {
@@ -471,6 +481,7 @@ async fn handle_tool_call(
                     crop_size: 768,
                     max_detections: 3,
                     prompt_override: String::new(),
+                    model: installed_detailer_model(&cfg, "face"),
                 });
 
             let hand_fix = args
@@ -486,6 +497,7 @@ async fn handle_tool_call(
                     crop_size: 768,
                     max_detections: 4,
                     prompt_override: String::new(),
+                    model: installed_detailer_model(&cfg, "hand"),
                 });
 
             let model_name_for_ui = chosen.name.clone();
@@ -827,8 +839,13 @@ async fn handle_tool_call(
                         crop_size: 768,
                         max_detections: 3,
                         prompt_override: String::new(),
+                        model: existing_meta
+                            .as_ref()
+                            .and_then(|m| m.face_fix.as_ref())
+                            .and_then(|f| f.model.clone())
+                            .or_else(|| installed_detailer_model(&cfg, "face")),
                     };
-                    let (next, cnt) = run_detailer_pass(cur_img, "face", &cfg, &opts, &dctx).await?;
+                    let (next, cnt) = run_detailer_pass(cur_img, "face", &cfg, &opts, &dctx, None).await?;
                     cur_img = next;
                     faces_fixed = cnt;
                     used_face_opts = Some(opts);
@@ -843,8 +860,13 @@ async fn handle_tool_call(
                         crop_size: 768,
                         max_detections: 4,
                         prompt_override: String::new(),
+                        model: existing_meta
+                            .as_ref()
+                            .and_then(|m| m.hand_fix.as_ref())
+                            .and_then(|h| h.model.clone())
+                            .or_else(|| installed_detailer_model(&cfg, "hand")),
                     };
-                    let (next, cnt) = run_detailer_pass(cur_img, "hand", &cfg, &opts, &dctx).await?;
+                    let (next, cnt) = run_detailer_pass(cur_img, "hand", &cfg, &opts, &dctx, None).await?;
                     cur_img = next;
                     hands_fixed = cnt;
                     used_hand_opts = Some(opts);

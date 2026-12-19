@@ -10,10 +10,15 @@ Sngtoo/engine/
 
 ## Optional: Face & Hand Fix detectors
 
-Place the YOLOv8n ONNX weights in `engine/detectors/`:
+Place the ONNX weights in `engine/detectors/`. The face/hand fix panels list
+the installed models from the built-in catalog (custom ONNX files are not
+scanned); catalog entries can be downloaded from **Settings → Paths →
+Detailer Models** or placed in the folder manually:
 
-- `engine/detectors/face_yolov8n.onnx`
-- `engine/detectors/hand_yolov8n.onnx`
+- `engine/detectors/face_yolov8n.onnx` — face detection (bbox)
+- `engine/detectors/hand_yolov8n.onnx` — hand detection (bbox)
+- `engine/detectors/face_seg_y11n.onnx` — face shape mask (Anzhc Face seg 640 v4 y11n, YOLO11n-seg); only the face contour is regenerated
+- `engine/detectors/hand_seg_y26m.onnx` — hand shape mask (YOLO26m-seg-hand); hand crops are located with `hand_yolov8n.onnx`, so keep both installed
 
 ## Optional: ONNX preprocessors
 

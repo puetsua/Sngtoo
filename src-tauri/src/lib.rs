@@ -148,6 +148,8 @@ pub fn run() {
             commands::generate_depth_map,
             commands::get_preprocessors_status,
             commands::open_preprocessors_folder,
+            commands::get_detailer_models,
+            commands::open_detectors_folder,
             commands::list_gallery,
             commands::delete_gallery_item,
             commands::open_output_folder,

@@ -166,6 +166,53 @@ export function mergePromptLayers(
     .replace(/,\s*,+/g, ",");
 }
 
+/**
+ * Merges explicitly referenced layers in layer-list order. Unlike the main
+ * prompt merge, referenced layers are included even when their main-prompt
+ * toggle is off.
+ */
+export function mergeReferencedLayers(
+  layers: PromptLayer[],
+  ids: string[] | undefined,
+  joiner: PromptLayerJoiner,
+  strip = true
+): string {
+  if (!ids || ids.length === 0) return "";
+  const wanted = new Set(ids);
+  const parts = layers
+    .filter((l) => wanted.has(l.id))
+    .map((l) => trimLayerText(strip ? stripPromptComments(l.content) : l.content))
+    .filter(Boolean);
+  if (parts.length === 0) return "";
+  if (joiner === "newline") return parts.join("\n");
+  return parts
+    .map((p) =>
+      p
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .join(", ")
+    )
+    .filter(Boolean)
+    .join(", ")
+    .replace(/,\s*,+/g, ",");
+}
+
+/** Combined detailer prompt from referenced layers followed by custom text. */
+export function resolveDetailerPrompt(
+  customText: string,
+  layerIds: string[] | undefined,
+  layers: PromptLayer[],
+  joiner: PromptLayerJoiner
+): string {
+  const fromLayers = mergeReferencedLayers(layers, layerIds, joiner, true);
+  const custom = customText.trim();
+  if (!fromLayers) return custom;
+  if (!custom) return fromLayers;
+  if (joiner === "newline") return `${fromLayers}\n${custom}`;
+  return `${fromLayers}, ${custom}`.replace(/,\s*,+/g, ",");
+}
+
 /** Short single-line preview of a layer's content for the layer list. */
 export function layerSummary(layer: PromptLayer): string {
   const cleaned = stripPromptComments(layer.content);

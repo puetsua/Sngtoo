@@ -194,6 +194,10 @@ export interface TranslationDict {
   handFix: string;
   optionalFacePrompt: string;
   optionalHandPrompt: string;
+  detailerAddLayer: string;
+  detailerPickLayers: string;
+  detailerCustomText: string;
+  detailerRemoveLayer: string;
 
   // Refine mode
   refineTitle: string;
@@ -204,8 +208,21 @@ export interface TranslationDict {
   keepResolution: string;
   detailDenoise: string;
   previewCrops: string;
+  detectingCrops: string;
   runRefinePass: string;
   refining: string;
+  refiningFaces: string;
+  refiningHands: string;
+  refiningFacesHands: string;
+  stageSubmitting: string;
+  stagePreparing: string;
+  stageSampling: string;
+  stageVaeDecode: string;
+  stageVaeEncode: string;
+  stageEncoding: string;
+  stageLoading: string;
+  stageQueued: string;
+  stageCancelling: string;
 
   // Buttons & Status
   generate: string;
@@ -347,6 +364,9 @@ export interface TranslationDict {
   prepInstalled: string;
   prepDownload: string;
   prepOpenFolder: string;
+  settingsDetailerModels: string;
+  detailerManualDownload: string;
+  detailerNoModels: string;
   settingsTabGeneral: string;
   settingsTabPaths: string;
   settingsTabEngine: string;
@@ -603,17 +623,34 @@ const en: TranslationDict = {
   handFix: "Hand Fix",
   optionalFacePrompt: "Face prompt",
   optionalHandPrompt: "Hand prompt",
+  detailerAddLayer: "Add layer",
+  detailerPickLayers: "Pick layers",
+  detailerCustomText: "Custom text",
+  detailerRemoveLayer: "Remove",
 
   refineTitle: "Post-Process Active Image",
   refineDesc: "Run face/hand detailing or crisp ESRGAN upscaling on the selected image without changing its composition.",
-  fixFacesYolo: "Fix Faces (YOLOv8)",
-  fixHandsYolo: "Fix Hands (YOLOv8)",
+  fixFacesYolo: "Fix Faces",
+  fixHandsYolo: "Fix Hands",
   standaloneUpscale: "Standalone Upscale (ESRGAN / AnimeSharp)",
   keepResolution: "Keep resolution",
   detailDenoise: "Detail Denoise",
   previewCrops: "Preview crops",
+  detectingCrops: "Detecting crops…",
   runRefinePass: "Run Refine Pass",
   refining: "Refining...",
+  refiningFaces: "Refining faces…",
+  refiningHands: "Refining hands…",
+  refiningFacesHands: "Refining faces and hands…",
+  stageSubmitting: "Submitting",
+  stagePreparing: "Preparing",
+  stageSampling: "Generating",
+  stageVaeDecode: "VAE decode",
+  stageVaeEncode: "VAE encode",
+  stageEncoding: "Encoding",
+  stageLoading: "Loading model",
+  stageQueued: "Queued",
+  stageCancelling: "Cancelling…",
 
   generate: "Generate",
   addToQueue: "Add to Queue",
@@ -748,6 +785,10 @@ const en: TranslationDict = {
   prepInstalled: "Installed",
   prepDownload: "Download",
   prepOpenFolder: "Open folder",
+  settingsDetailerModels: "Detailer Models",
+  detailerManualDownload: "Download manually and place it in this folder",
+  detailerNoModels:
+    "No model installed. Download one in Settings → Paths, or place the file in engine/detectors.",
   settingsTabGeneral: "General",
   settingsTabPaths: "Paths",
   settingsTabEngine: "Engine",
@@ -1001,17 +1042,34 @@ const zhTW: TranslationDict = {
   handFix: "手部修復",
   optionalFacePrompt: "臉部專用提示詞",
   optionalHandPrompt: "手部專用提示詞",
+  detailerAddLayer: "加入圖層",
+  detailerPickLayers: "選取圖層",
+  detailerCustomText: "自訂文字",
+  detailerRemoveLayer: "移除",
 
   refineTitle: "目前圖片後製精修",
   refineDesc: "在不改變整體構圖的前提下，對目前選取的圖片執行臉部／手部細節修復或 ESRGAN 放大。",
-  fixFacesYolo: "臉部修復（YOLOv8）",
-  fixHandsYolo: "手部修復（YOLOv8）",
+  fixFacesYolo: "臉部修復",
+  fixHandsYolo: "手部修復",
   standaloneUpscale: "獨立放大（ESRGAN / AnimeSharp）",
   keepResolution: "不放大",
   detailDenoise: "精修降噪強度",
   previewCrops: "預覽裁切範圍",
+  detectingCrops: "偵測裁切範圍…",
   runRefinePass: "開始精修",
   refining: "精修處理中...",
+  refiningFaces: "臉部修復中…",
+  refiningHands: "手部修復中…",
+  refiningFacesHands: "臉部與手部修復中…",
+  stageSubmitting: "送出中",
+  stagePreparing: "準備中",
+  stageSampling: "生成中",
+  stageVaeDecode: "VAE 解碼",
+  stageVaeEncode: "VAE 編碼",
+  stageEncoding: "編碼輸出",
+  stageLoading: "載入模型中",
+  stageQueued: "佇列中",
+  stageCancelling: "取消中…",
 
   generate: "開始算圖",
   addToQueue: "加入佇列",
@@ -1146,6 +1204,10 @@ const zhTW: TranslationDict = {
   prepInstalled: "已安裝",
   prepDownload: "下載",
   prepOpenFolder: "開啟資料夾",
+  settingsDetailerModels: "Detailer 模型",
+  detailerManualDownload: "請自行下載並放到此資料夾",
+  detailerNoModels:
+    "尚未安裝模型，請到設定 → 路徑下載，或自行下載後放到 engine/detectors。",
   settingsTabGeneral: "一般",
   settingsTabPaths: "路徑",
   settingsTabEngine: "引擎",
@@ -1399,17 +1461,34 @@ const ja: TranslationDict = {
   handFix: "手修復",
   optionalFacePrompt: "顔用プロンプト",
   optionalHandPrompt: "手用プロンプト",
+  detailerAddLayer: "レイヤーを追加",
+  detailerPickLayers: "レイヤーを選択",
+  detailerCustomText: "カスタムテキスト",
+  detailerRemoveLayer: "削除",
 
   refineTitle: "表示中画像の仕上げ",
   refineDesc: "構図を保ったまま、顔・手の自動修復や ESRGAN アップスケーリングを実行します。",
-  fixFacesYolo: "顔修復 (YOLOv8)",
-  fixHandsYolo: "手修復 (YOLOv8)",
+  fixFacesYolo: "顔修復",
+  fixHandsYolo: "手修復",
   standaloneUpscale: "単体アップスケール (ESRGAN / AnimeSharp)",
   keepResolution: "元の解像度を維持",
   detailDenoise: "修復ノイズ除去強度",
   previewCrops: "トリミング範囲をプレビュー",
+  detectingCrops: "トリミング範囲を検出中…",
   runRefinePass: "仕上げを実行",
   refining: "処理中...",
+  refiningFaces: "顔を修復中…",
+  refiningHands: "手を修復中…",
+  refiningFacesHands: "顔と手を修復中…",
+  stageSubmitting: "送信中",
+  stagePreparing: "準備中",
+  stageSampling: "生成中",
+  stageVaeDecode: "VAE デコード",
+  stageVaeEncode: "VAE エンコード",
+  stageEncoding: "エンコード",
+  stageLoading: "モデル読み込み中",
+  stageQueued: "キュー待ち",
+  stageCancelling: "キャンセル中…",
 
   generate: "生成する",
   addToQueue: "キューに追加",
@@ -1544,6 +1623,10 @@ const ja: TranslationDict = {
   prepInstalled: "インストール済み",
   prepDownload: "ダウンロード",
   prepOpenFolder: "フォルダーを開く",
+  settingsDetailerModels: "ディテーラーモデル",
+  detailerManualDownload: "手動でダウンロードしてこのフォルダーに置いてください",
+  detailerNoModels:
+    "モデルが未インストールです。設定 → パスからダウンロードするか、engine/detectors に置いてください。",
   settingsTabGeneral: "一般",
   settingsTabPaths: "パス",
   settingsTabEngine: "エンジン",

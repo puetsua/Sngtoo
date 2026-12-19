@@ -5,8 +5,8 @@ use crate::project::{
     write_sngtoo_document, SngtooFilePayload,
 };
 use crate::detailer::{
-    detect_detailer_crops, run_detailer_pass, upscale_with_sd_cli, DetailerContext, DetailerCrop,
-    DetailerOptions,
+    detailer_model_catalog, detect_detailer_crops, run_detailer_pass, upscale_with_sd_cli,
+    DetailerContext, DetailerCrop, DetailerCropProgress, DetailerModelInfo, DetailerOptions,
 };
 use crate::engine::{
     ensure_engine_circular_mode, normalize_circular_mode, start_engine, stop_engine, EngineState,
@@ -16,7 +16,7 @@ use crate::pipeline::{
     build_img_gen_payload, build_lora_json, resolve_seed, sanitize_generate_request,
     save_png_and_meta, strip_layer_comments, strip_prompt_comments,
     strip_request_layer_comments, GalleryItem, GenerateRequest, GenerationMeta,
-    LoraSelection,
+    LoraSelection, PromptLayer,
 };
 use base64::Engine as _;
 use chrono::Local;
@@ -26,7 +26,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Mutex;
 
 pub struct AppState {
@@ -60,6 +60,13 @@ pub struct DetectorsReady {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DetailerModelsResponse {
+    pub dir: String,
+    pub models: Vec<DetailerModelInfo>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PollJobResponse {
     pub raw: Value,
     pub saved_items: Vec<GalleryItem>,
@@ -75,6 +82,12 @@ pub struct RefineRequest {
     pub model_slots: HashMap<String, String>,
     pub prompt: String,
     pub negative_prompt: String,
+    #[serde(default)]
+    pub prompt_layers: Option<Vec<PromptLayer>>,
+    #[serde(default)]
+    pub negative_prompt_layers: Option<Vec<PromptLayer>>,
+    #[serde(default)]
+    pub prompt_layer_joiner: Option<String>,
     pub cfg_scale: f32,
     pub sampling_method: String,
     pub scheduler: String,
@@ -113,6 +126,7 @@ pub struct DetectDetailerCropsRequest {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetectDetailerCropsResponse {
+    pub file_path: String,
     pub width: u32,
     pub height: u32,
     pub crops: Vec<DetailerCrop>,
@@ -312,9 +326,10 @@ pub async fn get_catalog(state: State<'_, AppState>) -> Result<CatalogResponse, 
 
     let cfg = state.config.lock().await.clone();
     let det_dir = cfg.detectors_dir();
+    let models = detailer_model_catalog(&det_dir);
     let detectors_ready = DetectorsReady {
-        face: det_dir.join("face_yolov8n.onnx").exists(),
-        hand: det_dir.join("hand_yolov8n.onnx").exists(),
+        face: models.iter().any(|m| m.kind == "face" && m.installed),
+        hand: models.iter().any(|m| m.kind == "hand" && m.installed),
     };
     let preprocessors_ready = crate::preprocessors::status(&cfg);
 
@@ -802,6 +817,7 @@ pub async fn detect_detailer_crops_cmd(
     }
     let crops = detect_detailer_crops(&img, &cfg, &kinds).await?;
     Ok(DetectDetailerCropsResponse {
+        file_path: req.file_path.clone(),
         width,
         height,
         crops,
@@ -810,6 +826,7 @@ pub async fn detect_detailer_crops_cmd(
 
 #[tauri::command]
 pub async fn refine_image(
+    app: AppHandle,
     state: State<'_, AppState>,
     mut req: RefineRequest,
 ) -> Result<RefineResponse, String> {
@@ -820,6 +837,12 @@ pub async fn refine_image(
     }
     if let Some(ref mut hf) = req.hand_fix {
         hf.prompt_override = strip_prompt_comments(&hf.prompt_override);
+    }
+    if let Some(ref mut layers) = req.prompt_layers {
+        strip_layer_comments(layers);
+    }
+    if let Some(ref mut layers) = req.negative_prompt_layers {
+        strip_layer_comments(layers);
     }
     let base = engine_base_url(&state).await?;
     let cfg = state.config.lock().await.clone();
@@ -852,10 +875,16 @@ pub async fn refine_image(
 
     let mut faces_fixed = 0usize;
     let mut hands_fixed = 0usize;
+    let progress_path = req.file_path.clone();
+    let on_progress = |mut p: DetailerCropProgress| {
+        p.file_path = progress_path.clone();
+        let _ = app.emit("detailer-progress", p);
+    };
 
     if let Some(ref ff) = req.face_fix {
         if ff.enabled {
-            let (next, cnt) = run_detailer_pass(cur_img, "face", &cfg, ff, &ctx).await?;
+            let (next, cnt) =
+                run_detailer_pass(cur_img, "face", &cfg, ff, &ctx, Some(&on_progress)).await?;
             cur_img = next;
             faces_fixed = cnt;
         }
@@ -863,7 +892,8 @@ pub async fn refine_image(
 
     if let Some(ref hf) = req.hand_fix {
         if hf.enabled {
-            let (next, cnt) = run_detailer_pass(cur_img, "hand", &cfg, hf, &ctx).await?;
+            let (next, cnt) =
+                run_detailer_pass(cur_img, "hand", &cfg, hf, &ctx, Some(&on_progress)).await?;
             cur_img = next;
             hands_fixed = cnt;
         }
@@ -961,21 +991,27 @@ pub async fn refine_image(
     let meta = GenerationMeta {
         prompt: req.prompt,
         negative_prompt: req.negative_prompt,
-        prompt_layers: existing_meta.as_ref().and_then(|m| {
-            m.prompt_layers.clone().map(|mut ls| {
-                strip_layer_comments(&mut ls);
-                ls
+        prompt_layers: req.prompt_layers.or_else(|| {
+            existing_meta.as_ref().and_then(|m| {
+                m.prompt_layers.clone().map(|mut ls| {
+                    strip_layer_comments(&mut ls);
+                    ls
+                })
             })
         }),
-        negative_prompt_layers: existing_meta.as_ref().and_then(|m| {
-            m.negative_prompt_layers.clone().map(|mut ls| {
-                strip_layer_comments(&mut ls);
-                ls
+        negative_prompt_layers: req.negative_prompt_layers.or_else(|| {
+            existing_meta.as_ref().and_then(|m| {
+                m.negative_prompt_layers.clone().map(|mut ls| {
+                    strip_layer_comments(&mut ls);
+                    ls
+                })
             })
         }),
-        prompt_layer_joiner: existing_meta
-            .as_ref()
-            .and_then(|m| m.prompt_layer_joiner.clone()),
+        prompt_layer_joiner: req.prompt_layer_joiner.or_else(|| {
+            existing_meta
+                .as_ref()
+                .and_then(|m| m.prompt_layer_joiner.clone())
+        }),
         recipe: req.recipe,
         model_label: req.model_label,
         model_slots: req.model_slots,
@@ -1261,6 +1297,57 @@ pub async fn get_preprocessors_status(
 ) -> Result<crate::preprocessors::PreprocessorsStatus, String> {
     let cfg = state.config.lock().await.clone();
     Ok(crate::preprocessors::status(&cfg))
+}
+
+#[tauri::command]
+pub async fn get_detailer_models(
+    state: State<'_, AppState>,
+) -> Result<DetailerModelsResponse, String> {
+    let cfg = state.config.lock().await.clone();
+    let dir = cfg.detectors_dir();
+    let models = detailer_model_catalog(&dir);
+    Ok(DetailerModelsResponse {
+        dir: dir.to_string_lossy().to_string(),
+        models,
+    })
+}
+
+async fn open_folder(dir: std::path::PathBuf) -> Result<(), String> {
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer")
+            .arg(&dir)
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_detectors_folder(state: State<'_, AppState>) -> Result<(), String> {
+    let dir = state.config.lock().await.detectors_dir();
+    open_folder(dir).await
 }
 
 #[tauri::command]
