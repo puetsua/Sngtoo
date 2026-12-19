@@ -855,11 +855,32 @@ export default function App() {
         setDetailerCrops(res);
       } catch (e) {
         if (detailerCropsReqRef.current === reqId) pushError(String(e));
+        if (autoCropDetectForRef.current === filePath) {
+          autoCropDetectForRef.current = null;
+        }
       } finally {
         setCropsBusy(false);
       }
     },
     [],
+  );
+
+  // Post-generation auto-detect must start after the setActiveItem commit:
+  // starting it in the same tick as setActiveItem lets the clear effect
+  // (filePath changed) bump the request counter and discard the response.
+  const scheduleAutoDetect = useCallback(
+    (
+      filePath: string,
+      faceFix: DetailerOptions | null,
+      handFix: DetailerOptions | null,
+    ) => {
+      if (autoCropDetectForRef.current === filePath) return;
+      autoCropDetectForRef.current = filePath;
+      window.setTimeout(() => {
+        void runDetectCrops(filePath, faceFix, handFix);
+      }, 50);
+    },
+    [runDetectCrops],
   );
 
   // Active Job state
@@ -1941,11 +1962,9 @@ export default function App() {
               willRefine &&
               det &&
               modeRef.current === "create" &&
-              (det.faceFix.enabled || det.handFix.enabled) &&
-              autoCropDetectForRef.current !== finalItems[0].filePath
+              (det.faceFix.enabled || det.handFix.enabled)
             ) {
-              autoCropDetectForRef.current = finalItems[0].filePath;
-              void runDetectCrops(
+              scheduleAutoDetect(
                 finalItems[0].filePath,
                 det.faceFix.enabled ? det.faceFix : null,
                 det.handFix.enabled ? det.handFix : null,
@@ -2020,11 +2039,9 @@ export default function App() {
               willRefine &&
               det &&
               modeRef.current === "create" &&
-              (det.faceFix.enabled || det.handFix.enabled) &&
-              autoCropDetectForRef.current !== displayItem.filePath
+              (det.faceFix.enabled || det.handFix.enabled)
             ) {
-              autoCropDetectForRef.current = displayItem.filePath;
-              void runDetectCrops(
+              scheduleAutoDetect(
                 displayItem.filePath,
                 det.faceFix.enabled ? det.faceFix : null,
                 det.handFix.enabled ? det.handFix : null,
