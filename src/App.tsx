@@ -1936,9 +1936,16 @@ export default function App() {
                 pushError(`Detailer error: ${String(e)}`);
               } finally {
                 if (refinedList.length > 0 || removedPaths.size > 0) {
+                  const refinedPaths = new Set(
+                    refinedList.map((i) => i.filePath),
+                  );
                   setGallery((prev) => [
                     ...refinedList,
-                    ...prev.filter((g) => !removedPaths.has(g.filePath)),
+                    ...prev.filter(
+                      (g) =>
+                        !removedPaths.has(g.filePath) &&
+                        !refinedPaths.has(g.filePath),
+                    ),
                   ]);
                   if (refinedList.length > 0 && !browseWhileBusyRef.current) {
                     setActiveItem(refinedList[0]);
