@@ -79,7 +79,6 @@ interface PromptLayersEditorProps {
   placeholder?: string;
   labels: PromptLayerLabels;
   headerLeftExtra?: ReactNode;
-  headerActionsExtra?: ReactNode;
   headerRightExtra?: ReactNode;
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
   dragLabel?: string;
@@ -96,7 +95,6 @@ export function PromptLayersEditor({
   placeholder,
   labels,
   headerLeftExtra,
-  headerActionsExtra,
   headerRightExtra,
   textareaRef,
   dragLabel,
@@ -469,7 +467,6 @@ export function PromptLayersEditor({
           {headerLeftExtra}
         </div>
         <div className="flex items-center gap-1">
-          {headerActionsExtra}
           <button
             type="button"
             onClick={addLayer}
