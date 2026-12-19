@@ -3826,8 +3826,17 @@ export default function App() {
       // compare against history.presentKey and ignore the boot-settle window
       // (bootBaselinePendingRef) — otherwise restore appends restored tabs
       // after the initial untitled tab instead of replacing it.
+      // Boot defaults arrive in several waves and only the first is absorbed
+      // by bootBaselinePendingRef; later waves look like user edits (dirty +
+      // history past), which made restore keep the boot tab active and
+      // persist that wrong state. A lone initial-tab at first restore is
+      // pristine by definition, so always replace it.
+      const isLoneBootTab =
+        tabsRef.current.length === 1 &&
+        tabsRef.current[0]?.id === initialTabRef.current?.id;
       const hasActiveEdits =
-        tabsRef.current.length > 1 ||
+        !isLoneBootTab &&
+        (tabsRef.current.length > 1 ||
         (activeNow
           ? activeNow.path !== null ||
             Boolean(
@@ -3838,7 +3847,7 @@ export default function App() {
                     latestSnapshotKeyRef.current !==
                       activeNow.history.presentKey))
             )
-          : false);
+          : false));
       const chosen =
         restored.find((entry) => entry.index === session.activeIndex) ??
         restored[0];
