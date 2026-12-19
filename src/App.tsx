@@ -7348,24 +7348,6 @@ export default function App() {
                     </div>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={handleDetectDetailerCrops}
-                    disabled={
-                      !activeItem ||
-                      cropsBusy ||
-                      refineBusy ||
-                      isBusy ||
-                      !(refineFace || refineHand)
-                    }
-                    className={`w-full rounded-lg border px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
-                      detailerCrops
-                        ? "border-indigo-500 bg-indigo-500 text-white"
-                        : "border-indigo-400/40 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25"
-                    }`}
-                  >
-                    {t.previewCrops}
-                  </button>
                 </div>
               )}
             </div>
@@ -7503,6 +7485,25 @@ export default function App() {
               )}
 
               {mode === "refine" ? (
+                <>
+                <button
+                  type="button"
+                  onClick={handleDetectDetailerCrops}
+                  disabled={
+                    !activeItem ||
+                    cropsBusy ||
+                    refineBusy ||
+                    isBusy ||
+                    !(refineFace || refineHand)
+                  }
+                  className={`w-full rounded-lg border px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                    detailerCrops
+                      ? "border-indigo-500 bg-indigo-500 text-white"
+                      : "border-indigo-400/40 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25"
+                  }`}
+                >
+                  {t.previewCrops}
+                </button>
                 <button
                   onClick={handleRunRefine}
                   disabled={
@@ -7525,6 +7526,7 @@ export default function App() {
                     </>
                   )}
                 </button>
+                </>
               ) : isBusy ? (
                 <div className="flex items-stretch gap-2">
                   <button
@@ -7821,7 +7823,7 @@ export default function App() {
                       </div>
                     ))}
 
-                  {(mode === "refine" || mode === "create") &&
+                  {mode === "create" &&
                     detailerCrops &&
                     detailerCrops.crops.length > 0 && (
                       <div className="absolute top-3 left-3 z-10 flex max-w-[70%] flex-wrap gap-2">
