@@ -4,7 +4,10 @@ use crate::project::{
     read_session_document, read_sngtoo_document, write_session_document,
     write_sngtoo_document, SngtooFilePayload,
 };
-use crate::detailer::{run_detailer_pass, upscale_with_sd_cli, DetailerContext, DetailerOptions};
+use crate::detailer::{
+    detect_detailer_crops, run_detailer_pass, upscale_with_sd_cli, DetailerContext, DetailerCrop,
+    DetailerOptions,
+};
 use crate::engine::{
     ensure_engine_circular_mode, normalize_circular_mode, start_engine, stop_engine, EngineState,
     ServerStatus,
@@ -17,6 +20,7 @@ use crate::pipeline::{
 };
 use base64::Engine as _;
 use chrono::Local;
+use image::GenericImageView;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -96,6 +100,22 @@ pub struct RefineResponse {
     pub faces_fixed: usize,
     pub hands_fixed: usize,
     pub upscaled: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectDetailerCropsRequest {
+    pub file_path: String,
+    pub face_fix: Option<DetailerOptions>,
+    pub hand_fix: Option<DetailerOptions>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectDetailerCropsResponse {
+    pub width: u32,
+    pub height: u32,
+    pub crops: Vec<DetailerCrop>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -754,6 +774,38 @@ pub async fn cancel_job(state: State<'_, AppState>, job_id: String) -> Result<Va
         return Err(format!("Cancel job failed (HTTP {http_status}): {body}"));
     }
     resp.json().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn detect_detailer_crops_cmd(
+    state: State<'_, AppState>,
+    req: DetectDetailerCropsRequest,
+) -> Result<DetectDetailerCropsResponse, String> {
+    let cfg = state.config.lock().await.clone();
+    let src_path = PathBuf::from(&req.file_path);
+    if !src_path.exists() {
+        return Err(format!("Source image not found: {}", src_path.display()));
+    }
+    let img = image::open(&src_path)
+        .map_err(|e| format!("Failed to open {}: {e}", src_path.display()))?;
+    let (width, height) = img.dimensions();
+    let mut kinds: Vec<(&str, &DetailerOptions)> = Vec::new();
+    if let Some(ref ff) = req.face_fix {
+        if ff.enabled {
+            kinds.push(("face", ff));
+        }
+    }
+    if let Some(ref hf) = req.hand_fix {
+        if hf.enabled {
+            kinds.push(("hand", hf));
+        }
+    }
+    let crops = detect_detailer_crops(&img, &cfg, &kinds).await?;
+    Ok(DetectDetailerCropsResponse {
+        width,
+        height,
+        crops,
+    })
 }
 
 #[tauri::command]

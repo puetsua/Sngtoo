@@ -3,6 +3,8 @@ import type {
   AppConfig,
   CatalogResponse,
   CivitaiInfo,
+  DetectDetailerCropsRequest,
+  DetectDetailerCropsResponse,
   GalleryItem,
   GenerateRequest,
   LoraIndex,
@@ -56,6 +58,8 @@ export const api = {
   cancelJob: (jobId: string) => invoke<unknown>("cancel_job", { jobId }),
   refineImage: (req: RefineRequest) =>
     invoke<RefineResponse>("refine_image", { req }),
+  detectDetailerCrops: (req: DetectDetailerCropsRequest) =>
+    invoke<DetectDetailerCropsResponse>("detect_detailer_crops_cmd", { req }),
   removeBackground: (image: string) =>
     invoke<string>("remove_background", { image }),
   generateDepthMap: (image: string) =>

@@ -143,6 +143,7 @@ pub fn run() {
             commands::poll_job,
             commands::cancel_job,
             commands::refine_image,
+            commands::detect_detailer_crops_cmd,
             commands::remove_background,
             commands::generate_depth_map,
             commands::get_preprocessors_status,
