@@ -28,6 +28,7 @@ import {
   ListOrdered,
   Loader2,
   Maximize2,
+  Minus,
   Network,
   Paintbrush,
   Plug,
@@ -4532,7 +4533,15 @@ export default function App() {
         <div data-tauri-drag-region className="h-full min-w-4 flex-1" />
 
         {/* Native-style Window Controls */}
-        <div className="flex h-full items-center border-l border-white/8">
+        <div className="flex h-full items-center">
+          <button
+            type="button"
+            onClick={() => getCurrentWindow().minimize()}
+            aria-label="Minimize"
+            className="inline-flex h-full w-10 items-center justify-center text-zinc-400 transition hover:bg-white/8 hover:text-white"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
           <button
             type="button"
             onClick={() => getCurrentWindow().toggleMaximize()}
