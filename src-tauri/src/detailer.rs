@@ -84,6 +84,57 @@ impl DetectedBox {
     }
 }
 
+/// A square crop region (in source-image pixels) that the detailer pass
+/// would refine for one detection: the detection box expanded by the
+/// configured padding around its center, clamped inside the image.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetailerCrop {
+    pub kind: String,
+    pub x: u32,
+    pub y: u32,
+    pub size: u32,
+}
+
+pub fn crop_rects_for_boxes(
+    img_w: u32,
+    img_h: u32,
+    kind: &str,
+    boxes: &[DetectedBox],
+    opts: &DetailerOptions,
+) -> Vec<DetailerCrop> {
+    let padding = opts.padding.clamp(1.1, 2.5);
+    let mut crops = Vec::with_capacity(boxes.len());
+    for b in boxes {
+        let cx = (b.x1 + b.x2) * 0.5;
+        let cy = (b.y1 + b.y2) * 0.5;
+        let side = (b.x2 - b.x1).max(b.y2 - b.y1) * padding;
+        let side = side.max(96.0).min(img_w.min(img_h) as f32);
+        let mut x0 = (cx - side * 0.5).round() as i32;
+        let mut y0 = (cy - side * 0.5).round() as i32;
+        let side_u = (side.round() as u32).clamp(1, img_w.min(img_h).max(1));
+        if x0 < 0 {
+            x0 = 0;
+        }
+        if y0 < 0 {
+            y0 = 0;
+        }
+        if (x0 as u32) + side_u > img_w {
+            x0 = (img_w - side_u) as i32;
+        }
+        if (y0 as u32) + side_u > img_h {
+            y0 = (img_h - side_u) as i32;
+        }
+        crops.push(DetailerCrop {
+            kind: kind.to_string(),
+            x: x0 as u32,
+            y: y0 as u32,
+            size: side_u,
+        });
+    }
+    crops
+}
+
 fn load_yolo_model(onnx_path: &Path) -> Result<std::sync::Arc<RunnableYolo>, String> {
     let cache = MODEL_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     {
@@ -510,31 +561,13 @@ pub async fn run_detailer_pass(
     };
 
     let crop_size = (opts.crop_size / 64).clamp(8, 16) * 64; // 512..1024 multiple of 64
-    let padding = opts.padding.clamp(1.1, 2.5);
     let mut fixed = 0usize;
+    let crops = crop_rects_for_boxes(img_w, img_h, kind, &boxes, opts);
 
-    for (idx, b) in boxes.iter().enumerate() {
-        let cx = (b.x1 + b.x2) * 0.5;
-        let cy = (b.y1 + b.y2) * 0.5;
-        let side = (b.x2 - b.x1).max(b.y2 - b.y1) * padding;
-        let side = side.max(96.0).min(img_w.min(img_h) as f32);
-
-        let mut x0 = (cx - side * 0.5).round() as i32;
-        let mut y0 = (cy - side * 0.5).round() as i32;
-        let side_u = (side.round() as u32).clamp(1, img_w.min(img_h).max(1));
-
-        if x0 < 0 {
-            x0 = 0;
-        }
-        if y0 < 0 {
-            y0 = 0;
-        }
-        if (x0 as u32) + side_u > img_w {
-            x0 = (img_w - side_u) as i32;
-        }
-        if (y0 as u32) + side_u > img_h {
-            y0 = (img_h - side_u) as i32;
-        }
+    for (idx, crop) in crops.iter().enumerate() {
+        let x0 = crop.x as i32;
+        let y0 = crop.y as i32;
+        let side_u = crop.size;
 
         let crop_rgb = image::imageops::crop_imm(&canvas, x0 as u32, y0 as u32, side_u, side_u)
             .to_image();
@@ -561,6 +594,39 @@ pub async fn run_detailer_pass(
     }
 
     Ok((DynamicImage::ImageRgb8(canvas), fixed))
+}
+
+/// Detection-only preview: run the same detectors and crop-rectangle math
+/// as `run_detailer_pass` without refining anything, so the UI can show
+/// exactly which regions a refine run would touch.
+pub async fn detect_detailer_crops(
+    img: &DynamicImage,
+    cfg: &AppConfig,
+    kinds: &[(&str, &DetailerOptions)],
+) -> Result<Vec<DetailerCrop>, String> {
+    let (img_w, img_h) = img.dimensions();
+    let mut all = Vec::new();
+    for (kind, opts) in kinds {
+        if !opts.enabled {
+            continue;
+        }
+        let onnx_name = match *kind {
+            "face" => "face_yolov8n.onnx",
+            "hand" => "hand_yolov8n.onnx",
+            _ => return Err(format!("Unknown detailer kind: {kind}")),
+        };
+        let onnx_path = cfg.detectors_dir().join(onnx_name);
+        let conf = opts.confidence.clamp(0.1, 0.95);
+        let max_det = opts.max_detections.clamp(1, 6);
+        let img_for_det = img.clone();
+        let boxes = tokio::task::spawn_blocking(move || {
+            detect_boxes(&img_for_det, &onnx_path, conf, max_det)
+        })
+        .await
+        .map_err(|e| format!("Detector thread failed: {e}"))??;
+        all.extend(crop_rects_for_boxes(img_w, img_h, kind, &boxes, opts));
+    }
+    Ok(all)
 }
 
 pub async fn upscale_with_sd_cli(
@@ -643,4 +709,54 @@ pub async fn upscale_with_sd_cli(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opts(padding: f32) -> DetailerOptions {
+        DetailerOptions {
+            enabled: true,
+            confidence: 0.35,
+            denoising_strength: 0.38,
+            steps: 16,
+            padding,
+            crop_size: 768,
+            max_detections: 3,
+            prompt_override: String::new(),
+        }
+    }
+
+    #[test]
+    fn crop_rect_expands_detection_by_padding_around_center() {
+        // 100x80 box centered at (300, 300) in a 1000x1000 image,
+        // padding 2.0 -> 200x200 square at (200, 200).
+        let b = DetectedBox {
+            x1: 250.0,
+            y1: 260.0,
+            x2: 350.0,
+            y2: 340.0,
+            score: 0.9,
+        };
+        let crops = crop_rects_for_boxes(1000, 1000, "face", &[b], &opts(2.0));
+        assert_eq!(crops.len(), 1);
+        assert_eq!(crops[0].kind, "face");
+        assert_eq!((crops[0].x, crops[0].y, crops[0].size), (200, 200, 200));
+    }
+
+    #[test]
+    fn crop_rect_clamps_to_image_edges_and_enforces_min_size() {
+        // Tiny box at the corner: side clamps to the 96px floor, then the
+        // square is shifted back inside the image.
+        let b = DetectedBox {
+            x1: 0.0,
+            y1: 0.0,
+            x2: 20.0,
+            y2: 20.0,
+            score: 0.9,
+        };
+        let crops = crop_rects_for_boxes(500, 400, "hand", &[b], &opts(1.55));
+        assert_eq!((crops[0].x, crops[0].y, crops[0].size), (0, 0, 96));
+    }
 }

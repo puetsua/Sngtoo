@@ -360,6 +360,25 @@ export interface RefineRequest {
   skipIfUnchanged?: boolean;
 }
 
+export interface DetailerCrop {
+  kind: "face" | "hand";
+  x: number;
+  y: number;
+  size: number;
+}
+
+export interface DetectDetailerCropsRequest {
+  filePath: string;
+  faceFix: DetailerOptions | null;
+  handFix: DetailerOptions | null;
+}
+
+export interface DetectDetailerCropsResponse {
+  width: number;
+  height: number;
+  crops: DetailerCrop[];
+}
+
 export interface RefineResponse {
   item: GalleryItem;
   facesFixed: number;

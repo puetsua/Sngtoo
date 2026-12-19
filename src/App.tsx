@@ -95,6 +95,7 @@ import {
   type CircularMode,
   type ComponentSlotId,
   type DetailerOptions,
+  type DetectDetailerCropsResponse,
   type GalleryItem,
   type GenerateRequest,
   type HiresOptions,
@@ -824,6 +825,12 @@ export default function App() {
   const [refineHand, setRefineHand] = useState(false);
   const [refineUpscaler, setRefineUpscaler] = useState("None");
   const [refineBusy, setRefineBusy] = useState(false);
+  const [detailerCrops, setDetailerCrops] =
+    useState<DetectDetailerCropsResponse | null>(null);
+  const [cropsBusy, setCropsBusy] = useState(false);
+  const detailerCropsReqRef = useRef(0);
+  const previewStageRef = useRef<HTMLDivElement | null>(null);
+  const [previewStageSize, setPreviewStageSize] = useState({ w: 0, h: 0 });
 
   // Active Job state
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
@@ -2396,6 +2403,73 @@ export default function App() {
     serverStatus.error,
   ]);
 
+  // Same detailer options the refine run submits, so the crop preview
+  // shows exactly the regions (confidence/padding/max) that will be refined.
+  const buildRefineDetailerOpts = () => {
+    const m = activeItem?.meta;
+    return {
+      faceFix: refineFace
+        ? {
+            ...(m ? (m.faceFix ?? DEFAULT_FACE_FIX) : faceFix),
+            enabled: true,
+            denoisingStrength: faceFix.denoisingStrength,
+          }
+        : null,
+      handFix: refineHand
+        ? {
+            ...(m ? (m.handFix ?? DEFAULT_HAND_FIX) : handFix),
+            enabled: true,
+            denoisingStrength: handFix.denoisingStrength,
+          }
+        : null,
+    };
+  };
+
+  // Crop preview belongs to one image + one checkbox set; drop it otherwise.
+  // Bumping the request counter also invalidates any in-flight detection,
+  // so a late response can't land on the newly selected image.
+  useEffect(() => {
+    detailerCropsReqRef.current += 1;
+    setDetailerCrops(null);
+  }, [activeItem?.filePath, refineFace, refineHand]);
+
+  useEffect(() => {
+    const el = previewStageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      setPreviewStageSize({ w: r.width, h: r.height });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mode, activeItem?.filePath]);
+
+  const handleToggleDetailerCrops = async () => {
+    if (detailerCrops) {
+      setDetailerCrops(null);
+      return;
+    }
+    if (!activeItem || cropsBusy || !(refineFace || refineHand)) return;
+    const reqId = ++detailerCropsReqRef.current;
+    setCropsBusy(true);
+    try {
+      const opts = buildRefineDetailerOpts();
+      const res = await api.detectDetailerCrops({
+        filePath: activeItem.filePath,
+        faceFix: opts.faceFix,
+        handFix: opts.handFix,
+      });
+      if (detailerCropsReqRef.current !== reqId) return;
+      setDetailerCrops(res);
+    } catch (e) {
+      pushError(String(e));
+    } finally {
+      setCropsBusy(false);
+    }
+  };
+
   const handleRunRefine = async () => {
     if (
       !activeItem ||
@@ -2413,6 +2487,7 @@ export default function App() {
     }
     setRefineBusy(true);
     try {
+      const refineOpts = buildRefineDetailerOpts();
       const m = activeItem.meta;
       const res = await api.refineImage({
         filePath: activeItem.filePath,
@@ -2429,20 +2504,8 @@ export default function App() {
         clipSkip: m?.clipSkip ?? clipSkip,
         seed: m?.seed ?? seed,
         loras: m ? m.loras ?? [] : selectedLoras,
-        faceFix: refineFace
-          ? {
-              ...(m ? m.faceFix ?? DEFAULT_FACE_FIX : faceFix),
-              enabled: true,
-              denoisingStrength: faceFix.denoisingStrength,
-            }
-          : null,
-        handFix: refineHand
-          ? {
-              ...(m ? m.handFix ?? DEFAULT_HAND_FIX : handFix),
-              enabled: true,
-              denoisingStrength: handFix.denoisingStrength,
-            }
-          : null,
+        faceFix: refineOpts.faceFix,
+        handFix: refineOpts.handFix,
         upscaler: refineUpscaler !== "None" ? refineUpscaler : null,
         upscaleTileSize: 128,
       });
@@ -4806,6 +4869,29 @@ export default function App() {
     }
     openContextMenu(x, y, items);
   };
+
+  // Displayed-image rect inside the object-contain stage, for aligning
+  // the detailer crop overlay with the rendered image content.
+  const cropOverlayBoxes =
+    detailerCrops && previewStageSize.w > 0 && previewStageSize.h > 0
+      ? (() => {
+          const aspect = detailerCrops.width / detailerCrops.height;
+          const dispW = Math.min(
+            previewStageSize.w,
+            previewStageSize.h * aspect,
+          );
+          const dispH = dispW / aspect;
+          const offX = (previewStageSize.w - dispW) / 2;
+          const offY = (previewStageSize.h - dispH) / 2;
+          return detailerCrops.crops.map((c) => ({
+            kind: c.kind,
+            left: offX + (c.x / detailerCrops.width) * dispW,
+            top: offY + (c.y / detailerCrops.height) * dispH,
+            width: (c.size / detailerCrops.width) * dispW,
+            height: (c.size / detailerCrops.height) * dispH,
+          }));
+        })()
+      : null;
 
   const itemMetaBar: MetaBarInfo | null = activeItem?.meta
     ? {
@@ -7184,6 +7270,23 @@ export default function App() {
                       />
                     </div>
                   )}
+
+                  {(refineFace || refineHand) && (
+                    <button
+                      type="button"
+                      onClick={handleToggleDetailerCrops}
+                      disabled={
+                        !activeItem || cropsBusy || refineBusy || isBusy
+                      }
+                      className={`w-full rounded-lg border px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                        detailerCrops
+                          ? "border-indigo-500 bg-indigo-500 text-white"
+                          : "border-indigo-400/40 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25"
+                      }`}
+                    >
+                      {detailerCrops ? t.hideCrops : t.previewCrops}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -7591,7 +7694,10 @@ export default function App() {
                   )}
                 </div>
               ) : activeItem ? (
-                <div className="group relative flex h-full w-full items-center justify-center">
+                <div
+                  ref={previewStageRef}
+                  className="group relative flex h-full w-full items-center justify-center"
+                >
                   <img
                     src={convertFileSrc(activeItem.filePath)}
                     alt={activeItem.fileName}
@@ -7609,6 +7715,75 @@ export default function App() {
                     title={t.enlargeImage}
                     className="h-full w-full cursor-zoom-in object-contain drop-shadow-2xl"
                   />
+
+                  {mode === "refine" &&
+                    cropOverlayBoxes?.map((b, i) => (
+                      <div
+                        key={i}
+                        className={`pointer-events-none absolute border-2 border-dashed ${
+                          b.kind === "face"
+                            ? "border-emerald-400 bg-emerald-400/10"
+                            : "border-amber-400 bg-amber-400/10"
+                        }`}
+                        style={{
+                          left: b.left,
+                          top: b.top,
+                          width: b.width,
+                          height: b.height,
+                        }}
+                      >
+                        <span
+                          className={`absolute top-0 left-0 px-1 py-px text-[9px] font-bold text-white ${
+                            b.kind === "face" ? "bg-emerald-600" : "bg-amber-600"
+                          }`}
+                        >
+                          {b.kind}
+                        </span>
+                      </div>
+                    ))}
+
+                  {mode === "refine" &&
+                    detailerCrops &&
+                    detailerCrops.crops.length > 0 && (
+                      <div className="absolute top-3 left-3 z-10 flex max-w-[70%] flex-wrap gap-2">
+                        {detailerCrops.crops.map((c, i) => {
+                          const thumbSize = 112;
+                          const scale = thumbSize / c.size;
+                          return (
+                            <div
+                              key={i}
+                              className={`relative h-[112px] w-[112px] overflow-hidden rounded-md border-2 shadow-lg ${
+                                c.kind === "face"
+                                  ? "border-emerald-400"
+                                  : "border-amber-400"
+                              }`}
+                            >
+                              <img
+                                src={convertFileSrc(activeItem.filePath)}
+                                alt=""
+                                draggable={false}
+                                className="absolute max-w-none"
+                                style={{
+                                  width: detailerCrops.width * scale,
+                                  height: detailerCrops.height * scale,
+                                  left: -c.x * scale,
+                                  top: -c.y * scale,
+                                }}
+                              />
+                              <span
+                                className={`absolute bottom-0 left-0 px-1 py-px text-[9px] font-bold text-white ${
+                                  c.kind === "face"
+                                    ? "bg-emerald-600"
+                                    : "bg-amber-600"
+                                }`}
+                              >
+                                {c.kind}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
 
                   {browsingDuringBusy && (
                     <button
