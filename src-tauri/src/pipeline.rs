@@ -1668,6 +1668,17 @@ where
     if saved.is_empty() && !item_errors.is_empty() {
         return Err(item_errors.join("; "));
     }
+    if !item_errors.is_empty() {
+        on_progress(ProgressUpdate {
+            stage: format!(
+                "Completed with warnings: {}",
+                item_errors.join("; ")
+            ),
+            step: 0,
+            total_steps: 0,
+            preview_b64: None,
+        });
+    }
     Ok(saved)
 }
 

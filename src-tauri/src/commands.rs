@@ -620,7 +620,8 @@ pub async fn poll_job(
     let status = raw.get("status").and_then(|v| v.as_str()).unwrap_or("");
     if !matches!(
         status,
-        "queued" | "loading" | "generating" | "completed" | "failed" | "cancelled"
+        "queued" | "loading" | "generating" | "running" | "completed" | "failed"
+            | "cancelled"
     ) {
         return Err(format!("Unknown engine job status: {status:?}"));
     }
@@ -715,8 +716,8 @@ pub async fn poll_job(
         }
 
         {
-            // Don't cache total failures: keep the meta so a later poll can
-            // retry the save (e.g. after fixing a disk/permission problem).
+            // Don't cache total failures (the UI treats `completed` as
+            // terminal, so there is no retry poll to serve them to).
             let total_failure = saved_items.is_empty() && !save_errors.is_empty();
             if !total_failure {
                 let mut saved = state.saved_jobs.lock().await;
@@ -724,12 +725,6 @@ pub async fn poll_job(
                     job_id.clone(),
                     (saved_items.clone(), save_errors.clone()),
                 );
-            } else if let Some(m) = meta {
-                state
-                    .pending_meta
-                    .lock()
-                    .await
-                    .insert(job_id.clone(), m);
             }
             state.saving_jobs.lock().await.remove(&job_id);
         }
