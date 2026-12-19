@@ -110,6 +110,8 @@ export function PromptLayersEditor({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const innerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingNameFocusRef = useRef(false);
   const lastAutoHeightRef = useRef(0);
   const lastWidthRef = useRef(-1);
 
@@ -121,6 +123,16 @@ export function PromptLayersEditor({
   // Only the active (selected) layer of the active section is expanded;
   // the neighboring section stays collapsed.
   const expandedLayer = active ? selected : null;
+
+  // Focusing the inactive section's collapsed selected-row button activates
+  // the section, which unmounts that button; move focus to the name input
+  // instead of dropping it to <body>.
+  useEffect(() => {
+    if (!active || !pendingNameFocusRef.current) return;
+    pendingNameFocusRef.current = false;
+    nameInputRef.current?.focus();
+    nameInputRef.current?.select();
+  }, [active, selected?.id]);
 
   // Keep the highlighted row in sync with externally restored state
   // (session restore, tab switch, undo/redo, applying image settings).
@@ -542,6 +554,7 @@ export function PromptLayersEditor({
                       className="flex min-w-0 flex-1 items-center border-b border-transparent px-0.5 py-0.5 transition hover:border-white/15 focus-within:border-indigo-400/60"
                     >
                       <input
+                        ref={nameInputRef}
                         value={layer.name}
                         onChange={(e) =>
                           updateLayer(layer.id, { name: e.target.value })
@@ -574,6 +587,9 @@ export function PromptLayersEditor({
                   <button
                     type="button"
                     onClick={() => selectRow(layer)}
+                    onFocus={() => {
+                      if (!active) pendingNameFocusRef.current = true;
+                    }}
                     className="flex min-w-0 flex-1 items-center gap-2 text-left"
                   >
                     <span

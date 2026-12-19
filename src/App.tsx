@@ -2542,8 +2542,14 @@ export default function App() {
     if (sidebarScrollRef.current) {
       tab.sidebarScrollTop = sidebarScrollRef.current.scrollTop;
     }
-    tab.promptCursor = captureCursorState(promptTextareaRef.current);
-    tab.negativeCursor = captureCursorState(negativeTextareaRef.current);
+    // The inactive section's textarea is unmounted; keep its last stored
+    // cursor instead of overwriting it with null.
+    if (promptTextareaRef.current) {
+      tab.promptCursor = captureCursorState(promptTextareaRef.current);
+    }
+    if (negativeTextareaRef.current) {
+      tab.negativeCursor = captureCursorState(negativeTextareaRef.current);
+    }
     tab.attachments = cloneAttachments(attachmentsRef.current);
   }, []);
 
