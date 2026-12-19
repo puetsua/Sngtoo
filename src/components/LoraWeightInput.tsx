@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-const WEIGHT_NUMBER = /^-?\d+(\.\d+)?$/;
+const WEIGHT_NUMBER = /^-?(\d+\.?\d*|\.\d+)$/;
 
 export function LoraWeightInput({
   value,

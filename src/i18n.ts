@@ -1673,20 +1673,36 @@ export function previewFilenameTemplate(tpl: string): string {
   // segment; directory segments keep them as literal (sanitized) text.
   // Token parsing also matches the backend (any {seq...} up to `}`).
   const seqWidth = (token: string): number => {
+    // Backend: strip_prefix("seq:") -> trim trailing 'd's -> parse::<usize>
+    // (failure -> 5) -> clamp(1, 10).
     const inner = token.slice(1, -1);
-    const spec = inner.startsWith("seq:") ? inner.slice(4).replace(/d$/, "") : "";
-    const n = Number.parseInt(spec, 10);
-    return Number.isFinite(n) ? Math.min(10, Math.max(1, n)) : 5;
+    if (!inner.startsWith("seq:")) return 5;
+    const spec = inner.slice(4).replace(/d+$/, "");
+    if (!/^\d+$/.test(spec)) return 5;
+    const n = BigInt(spec);
+    if (n > 18446744073709551615n) return 5;
+    return n < 1n ? 1 : n > 10n ? 10 : Number(n);
   };
-  const segments = base
+  const sanitizeSeg = (s: string): string =>
+    s.replace(/[<>:\"|?*\0\r\n]/g, "_").trim().replace(/^\.+|\.+$/g, "");
+  let segments = base
     .split(/[\\/]/)
+    .map(sanitizeSeg)
     .filter((s) => s.length > 0 && s !== "." && s !== "..");
+  if (segments.length === 0) {
+    // Backend falls back to the default template for empty results.
+    segments = [`${y}-${m}-${d}`, "{seq:5d}_17473910"];
+  }
+  // Backend restores the {seq:Nd} colon on the filename segment only.
+  const lastIdx = segments.length - 1;
+  segments[lastIdx] = segments[lastIdx].replaceAll("{seq_", "{seq:");
   const rendered = segments.map((seg, i) => {
     const isFile = i === segments.length - 1;
-    return seg.replace(/\{seq[^}]*\}/g, (token) =>
-      isFile
-        ? "1".padStart(seqWidth(token), "0")
-        : token.replace(/[<>:\"|?*\0\r\n]/g, "_"),
+    if (!isFile) return seg;
+    return sanitizeSeg(
+      seg.replace(/\{seq[^}]*\}/g, (token) =>
+        "1".padStart(seqWidth(token), "0"),
+      ),
     );
   });
   return `${rendered.join("/")}.png`;
