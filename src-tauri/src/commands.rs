@@ -999,13 +999,60 @@ pub async fn refine_image(
         circular_mode: existing_meta.as_ref().and_then(|m| m.circular_mode.clone()),
     };
 
-    let item = save_png_and_meta(
-        &cfg.output_dir,
-        &cfg.filename_template,
-        &final_bytes,
-        Some(meta),
-        &suffix,
-    )?;
+    // When the source is being replaced anyway (post-generation detailer
+    // pass with intermediate drops), write the refined image back onto the
+    // source path instead of consuming the next filename sequence number
+    // for a second file that then deletes the first.
+    let replace_in_place = req.delete_source
+        && matches!(
+            (
+                std::fs::canonicalize(&cfg.output_dir),
+                std::fs::canonicalize(&src_path),
+            ),
+            (Ok(out), Ok(src)) if src.starts_with(&out)
+        );
+    let item = if replace_in_place {
+        let meta_json = serde_json::to_string(&meta).map_err(|e| e.to_string())?;
+        let embedded = crate::png_meta::embed_json(&final_bytes, &meta_json);
+        let bytes: &[u8] = embedded.as_deref().unwrap_or(&final_bytes);
+        let mut tmp_path = src_path.clone();
+        tmp_path.set_extension("png.tmp");
+        std::fs::write(&tmp_path, bytes)
+            .map_err(|e| format!("Failed to write refined image: {e}"))?;
+        std::fs::copy(&tmp_path, &src_path)
+            .map_err(|e| format!("Failed to replace source image: {e}"))?;
+        let _ = std::fs::remove_file(&tmp_path);
+        if embedded.is_none() {
+            let _ = std::fs::write(
+                src_path.with_extension("json"),
+                serde_json::to_string_pretty(&meta).unwrap_or_default(),
+            );
+        }
+        let rel_id = src_path
+            .strip_prefix(&cfg.output_dir)
+            .unwrap_or(&src_path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        GalleryItem {
+            id: rel_id,
+            file_path: src_path.to_string_lossy().to_string(),
+            file_name: src_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string(),
+            created_at: meta.created_at.clone(),
+            meta: Some(meta),
+        }
+    } else {
+        save_png_and_meta(
+            &cfg.output_dir,
+            &cfg.filename_template,
+            &final_bytes,
+            Some(meta),
+            &suffix,
+        )?
+    };
 
     if req.delete_source {
         if let (Ok(canon_out), Ok(canon_src), Ok(canon_saved)) = (
