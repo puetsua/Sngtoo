@@ -22,6 +22,7 @@ export interface TranslationDict {
 
   // Top bar
   scanningModels: string;
+  noModelsFound: string;
   untitledDoc: string;
   docNew: string;
   docOpen: string;
@@ -438,6 +439,7 @@ const en: TranslationDict = {
   tabEnhance: "Enhance",
 
   scanningModels: "Scanning models...",
+  noModelsFound: "No models found",
   untitledDoc: "Untitled.sngtoo",
   docNew: "New file",
   docOpen: "Open .sngtoo...",
@@ -840,6 +842,7 @@ const zhTW: TranslationDict = {
   tabEnhance: "增強",
 
   scanningModels: "正在掃描模型...",
+  noModelsFound: "找不到模型",
   untitledDoc: "未命名.sngtoo",
   docNew: "新增檔案",
   docOpen: "開啟 .sngtoo...",
@@ -1242,6 +1245,7 @@ const ja: TranslationDict = {
   tabEnhance: "拡張",
 
   scanningModels: "モデルをスキャン中...",
+  noModelsFound: "モデルが見つかりません",
   untitledDoc: "無題.sngtoo",
   docNew: "新規作成",
   docOpen: ".sngtoo を開く...",
@@ -1656,7 +1660,7 @@ export function previewFilenameTemplate(tpl: string): string {
   const ss = String(now.getSeconds()).padStart(2, "0");
 
   const raw = (tpl || "{date}/{seq:5d}_{seed}").trim();
-  const replaced = raw
+  const base = raw
     .replaceAll("{date}", `${y}-${m}-${d}`)
     .replaceAll("{time}", `${hh}${mm}${ss}`)
     .replaceAll("{year}", y)
@@ -1664,10 +1668,26 @@ export function previewFilenameTemplate(tpl: string): string {
     .replaceAll("{day}", d)
     .replaceAll("{seed}", "17473910")
     .replaceAll("{model}", "novaKemonoAM_v1029B")
-    .replaceAll("{suffix}", "face")
-    .replace(/\{seq(?::(\d+)d?)?\}/g, (_, w) => {
-      const pad = Math.min(10, Math.max(1, Number(w) || 5));
-      return "1".padStart(pad, "0");
-    });
-  return `${replaced}.png`;
+    .replaceAll("{suffix}", "face");
+  // Mirror the backend: {seq...} tokens are only expanded in the filename
+  // segment; directory segments keep them as literal (sanitized) text.
+  // Token parsing also matches the backend (any {seq...} up to `}`).
+  const seqWidth = (token: string): number => {
+    const inner = token.slice(1, -1);
+    const spec = inner.startsWith("seq:") ? inner.slice(4).replace(/d$/, "") : "";
+    const n = Number.parseInt(spec, 10);
+    return Number.isFinite(n) ? Math.min(10, Math.max(1, n)) : 5;
+  };
+  const segments = base
+    .split(/[\\/]/)
+    .filter((s) => s.length > 0 && s !== "." && s !== "..");
+  const rendered = segments.map((seg, i) => {
+    const isFile = i === segments.length - 1;
+    return seg.replace(/\{seq[^}]*\}/g, (token) =>
+      isFile
+        ? "1".padStart(seqWidth(token), "0")
+        : token.replace(/[<>:\"|?*\0\r\n]/g, "_"),
+    );
+  });
+  return `${rendered.join("/")}.png`;
 }

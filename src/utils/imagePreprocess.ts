@@ -36,8 +36,8 @@ export async function preprocessControlImage(
   let h = img.naturalHeight || img.height;
   if (w > maxDim || h > maxDim) {
     const scale = maxDim / Math.max(w, h);
-    w = Math.max(64, Math.round(w * scale));
-    h = Math.max(64, Math.round(h * scale));
+    w = Math.max(1, Math.round(w * scale));
+    h = Math.max(1, Math.round(h * scale));
   }
 
   const canvas = document.createElement("canvas");
@@ -79,15 +79,30 @@ export async function preprocessControlImage(
   }
 
   if (mode === "scribble") {
-    // Auto-detect light vs dark background from border pixels
-    let borderSum = 0;
-    let borderCount = 0;
-    for (let x = 0; x < w; x += 4) {
-      borderSum += gray[x] + gray[(h - 1) * w + x];
-      borderCount += 2;
-    }
-    const avgBorder = borderCount > 0 ? borderSum / borderCount : 255;
-    const isLightBg = avgBorder > 128;
+    // Auto-detect light vs dark background from border + near-border
+    // samples (median), so thin dark frames/letterbox bars on the outer
+    // edge do not flip the polarity.
+    const samples: number[] = [];
+    const insetX = Math.max(0, Math.floor(w * 0.08));
+    const insetY = Math.max(0, Math.floor(h * 0.08));
+    const sampleRow = (y: number) => {
+      for (let x = 0; x < w; x += 4) samples.push(gray[y * w + x]);
+    };
+    const sampleCol = (x: number) => {
+      for (let y = 0; y < h; y += 4) samples.push(gray[y * w + x]);
+    };
+    sampleRow(0);
+    sampleRow(h - 1);
+    sampleRow(insetY);
+    sampleRow(h - 1 - insetY);
+    sampleCol(0);
+    sampleCol(w - 1);
+    sampleCol(insetX);
+    sampleCol(w - 1 - insetX);
+    samples.sort((a, b) => a - b);
+    const medianBorder =
+      samples.length > 0 ? samples[Math.floor(samples.length / 2)] : 255;
+    const isLightBg = medianBorder > 128;
     const thresh = options?.threshold ?? 180;
 
     for (let i = 0; i < n; i++) {

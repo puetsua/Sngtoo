@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
+const WEIGHT_NUMBER = /^-?\d+(\.\d+)?$/;
 
 export function LoraWeightInput({
   value,
@@ -11,6 +13,7 @@ export function LoraWeightInput({
 }) {
   const [text, setText] = useState(() => value.toFixed(2));
   const [focused, setFocused] = useState(false);
+  const cancelOnBlurRef = useRef(false);
 
   useEffect(() => {
     if (!focused) {
@@ -18,15 +21,21 @@ export function LoraWeightInput({
     }
   }, [value, focused]);
 
+  // Strict full-string parse: trailing garbage ("2abc") or partial input
+  // ("2.") never commits. Commits happen on blur/Enter only, so Escape
+  // can truly cancel by skipping the blur commit.
   const commit = (raw: string) => {
-    const parsed = Number.parseFloat(raw.trim());
-    if (Number.isFinite(parsed)) {
-      const clamped = Math.round(Math.min(3, Math.max(-3, parsed)) * 100) / 100;
-      onChange(clamped);
-      setText(clamped.toFixed(2));
-    } else {
-      setText(value.toFixed(2));
+    const trimmed = raw.trim();
+    if (WEIGHT_NUMBER.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (Number.isFinite(parsed)) {
+        const clamped = Math.round(Math.min(3, Math.max(-3, parsed)) * 100) / 100;
+        onChange(clamped);
+        setText(clamped.toFixed(2));
+        return;
+      }
     }
+    setText(value.toFixed(2));
   };
 
   return (
@@ -40,24 +49,22 @@ export function LoraWeightInput({
         e.currentTarget.select();
       }}
       onChange={(e) => {
-        const nextText = e.target.value;
-        setText(nextText);
-        if (/^-?\d*\.?\d+$/.test(nextText.trim())) {
-          const parsed = Number.parseFloat(nextText);
-          if (Number.isFinite(parsed)) {
-            onChange(Math.min(3, Math.max(-3, parsed)));
-          }
-        }
+        setText(e.target.value);
       }}
       onBlur={() => {
         setFocused(false);
+        if (cancelOnBlurRef.current) {
+          cancelOnBlurRef.current = false;
+          setText(value.toFixed(2));
+          return;
+        }
         commit(text);
       }}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
-          commit(text);
           e.currentTarget.blur();
         } else if (e.key === "Escape") {
+          cancelOnBlurRef.current = true;
           setText(value.toFixed(2));
           e.currentTarget.blur();
         }

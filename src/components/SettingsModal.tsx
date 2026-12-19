@@ -62,7 +62,6 @@ interface Props {
   onInstallUpdate: () => Promise<void>;
   onClose: () => void;
   onSave: (config: AppConfig, restart: boolean) => Promise<void>;
-  onMcpEnabledChange?: (enabled: boolean) => Promise<void>;
 }
 
 export type SettingsTab = "general" | "paths" | "engine" | "mcp" | "about";
@@ -122,6 +121,46 @@ function cleanVersion(v: string): string {
   return v.replace(/^v/i, "");
 }
 
+// Port input keeps a local text draft while typing (so the field can be
+// cleared); the value is validated/clamped to 1..65535 only on blur/Enter.
+function PortInput({
+  value,
+  disabled,
+  onCommit,
+  className,
+}: {
+  value: number;
+  disabled?: boolean;
+  onCommit: (v: number) => void;
+  className?: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = (text: string) => {
+    const n = Number(text);
+    if (Number.isFinite(n) && text.trim() !== "") {
+      onCommit(Math.min(65535, Math.max(1, Math.round(n))));
+    }
+    setDraft(null);
+  };
+  return (
+    <input
+      type="number"
+      min={1}
+      max={65535}
+      step={1}
+      disabled={disabled}
+      value={draft ?? value}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={(e) => commit(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        else if (e.key === "Escape") setDraft(null);
+      }}
+      className={className}
+    />
+  );
+}
+
 export function SettingsModal({
   config,
   t,
@@ -137,7 +176,6 @@ export function SettingsModal({
   onInstallUpdate,
   onClose,
   onSave,
-  onMcpEnabledChange,
 }: Props) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
 
@@ -163,7 +201,6 @@ export function SettingsModal({
   const [newDir, setNewDir] = useState("");
   const [extraText, setExtraText] = useState(config.extraArgs.join(" "));
   const [saving, setSaving] = useState(false);
-  const [mcpBusy, setMcpBusy] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -244,20 +281,11 @@ export function SettingsModal({
     }
   };
 
-  const toggleMcpEnabled = async (next: boolean) => {
-    if (mcpBusy) return;
-    const prev = draft.mcpEnabled;
+  // Draft-only: like every other Settings field, the MCP toggle is applied
+  // on Save (App syncs it to the server in onSave); Cancel discards it.
+  const toggleMcpEnabled = (next: boolean) => {
     setDraft((d) => ({ ...d, mcpEnabled: next }));
     setError(null);
-    setMcpBusy(true);
-    try {
-      await onMcpEnabledChange?.(next);
-    } catch (e) {
-      setDraft((d) => ({ ...d, mcpEnabled: prev }));
-      setError(String(e));
-    } finally {
-      setMcpBusy(false);
-    }
   };
 
   const onSaveClick = () => {
@@ -778,15 +806,9 @@ export function SettingsModal({
                       <label className="mb-1.5 block text-xs font-medium text-zinc-400">
                         {t.enginePort}
                       </label>
-                      <input
-                        type="number"
+                      <PortInput
                         value={draft.port}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            port: Number(e.target.value) || 17860,
-                          })
-                        }
+                        onCommit={(port) => setDraft({ ...draft, port })}
                         className="w-full rounded-lg border border-white/10 bg-[#14161c] px-3 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-400/60"
                       />
                     </div>
@@ -821,9 +843,8 @@ export function SettingsModal({
                     </div>
                     <Switch
                       checked={draft.mcpEnabled}
-                      onChange={(v) => void toggleMcpEnabled(v)}
+                      onChange={(v) => toggleMcpEnabled(v)}
                       label={t.enableMcp}
-                      disabled={mcpBusy}
                     />
                   </div>
 
@@ -836,16 +857,10 @@ export function SettingsModal({
                       <label className="mb-1.5 block text-xs font-medium text-zinc-400">
                         {t.mcpPort}
                       </label>
-                      <input
-                        type="number"
+                      <PortInput
                         disabled={!draft.mcpEnabled}
                         value={draft.mcpPort}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            mcpPort: Number(e.target.value) || 17861,
-                          })
-                        }
+                        onCommit={(mcpPort) => setDraft({ ...draft, mcpPort })}
                         className="w-full rounded-lg border border-white/10 bg-[#14161c] px-3 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-400/60 disabled:cursor-not-allowed"
                       />
                     </div>

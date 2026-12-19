@@ -521,7 +521,7 @@ pub async fn run_detailer_pass(
 
         let mut x0 = (cx - side * 0.5).round() as i32;
         let mut y0 = (cy - side * 0.5).round() as i32;
-        let side_u = (side.round() as u32).clamp(64, img_w.min(img_h));
+        let side_u = (side.round() as u32).clamp(1, img_w.min(img_h).max(1));
 
         if x0 < 0 {
             x0 = 0;

@@ -50,7 +50,6 @@ import { stripPromptComments } from "./utils/promptComments";
 import {
   clonePromptLayers,
   createPromptLayer,
-  layersFromPromptText,
   mergePromptLayers,
   normalizeJoiner,
   normalizePromptLayers,
@@ -635,6 +634,7 @@ export default function App() {
     enginePath: "",
   });
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
+  const [catalogLoadFailed, setCatalogLoadFailed] = useState(false);
   const [preprocessorStatus, setPreprocessorStatus] = useState<{
     rmbg: boolean;
     depth: boolean;
@@ -1451,6 +1451,7 @@ export default function App() {
   const loadCatalogAndGallery = useCallback(async () => {
     try {
       const [cat, gal] = await Promise.all([api.getCatalog(), api.listGallery()]);
+      setCatalogLoadFailed(false);
       setCatalog(cat);
       setPreprocessorStatus(cat.preprocessorsReady);
       setLoadedModelStatus(cat.modelStatus ?? null);
@@ -1514,6 +1515,7 @@ export default function App() {
         }
       }
     } catch (e) {
+      setCatalogLoadFailed(true);
       setErrorMsg(String(e));
     }
   }, [getActiveTab]);
@@ -5241,7 +5243,11 @@ export default function App() {
                 className="min-h-8 min-w-0 flex-1 rounded-md border border-white/10 bg-[#0c0d11] px-2.5 py-1 text-xs font-medium text-zinc-100 outline-none focus:border-indigo-400/60"
               >
                 {parsedCatalog.models.length === 0 && (
-                  <option value="">{t.scanningModels}</option>
+                  <option value="">
+                    {catalog === null && !catalogLoadFailed
+                      ? t.scanningModels
+                      : t.noModelsFound}
+                  </option>
                 )}
                 {groupedModels.anima.length > 0 && (
                   <optgroup label="Anima">
@@ -7648,13 +7654,15 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => {
-                          setPositiveLayers(
-                            layersFromPromptText(
-                              mcpActivity.prompt ?? "",
-                              t.promptLayersPositiveDefault,
-                              (n) => `${t.promptLayersNewName} ${n}`
-                            )
-                          );
+                          void (async () => {
+                            try {
+                              await navigator.clipboard.writeText(
+                                mcpActivity.prompt ?? "",
+                              );
+                            } catch (e) {
+                              setErrorMsg(String(e));
+                            }
+                          })();
                         }}
                         className="shrink-0 rounded-md border border-violet-400/30 bg-violet-500/15 px-2 py-0.5 text-sm text-violet-200 hover:bg-violet-500/25"
                       >
@@ -8050,20 +8058,21 @@ export default function App() {
             setShowSettings(false);
             void refreshPreprocessorStatus();
           }}
-          onMcpEnabledChange={async (enabled) => {
-            const info = await api.setMcpEnabled(enabled);
-            setConfig((prev) =>
-              prev ? { ...prev, mcpEnabled: info.enabled } : prev
-            );
-          }}
           onSave={async (nextCfg, restart) => {
             try {
+              const mcpChanged = config?.mcpEnabled !== nextCfg.mcpEnabled;
               const outputChanged = config?.outputDir !== nextCfg.outputDir;
               const modelDirsChanged =
                 JSON.stringify(config?.modelDirs ?? []) !==
                 JSON.stringify(nextCfg.modelDirs ?? []);
               const st = await api.saveConfig(nextCfg, restart);
               setConfig(nextCfg);
+              if (mcpChanged) {
+                const info = await api.setMcpEnabled(nextCfg.mcpEnabled);
+                setConfig((prev) =>
+                  prev ? { ...prev, mcpEnabled: info.enabled } : prev
+                );
+              }
               setVaeTiling(Boolean(nextCfg.vaeTiling));
               setServerStatus(st);
               if (restart && st.state === "ready") {
