@@ -80,6 +80,7 @@ interface PromptLayersEditorProps {
   labels: PromptLayerLabels;
   headerLeftExtra?: ReactNode;
   headerActionsExtra?: ReactNode;
+  headerRightExtra?: ReactNode;
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
   dragLabel?: string;
   active?: boolean;
@@ -96,6 +97,7 @@ export function PromptLayersEditor({
   labels,
   headerLeftExtra,
   headerActionsExtra,
+  headerRightExtra,
   textareaRef,
   dragLabel,
   active = true,
@@ -476,6 +478,7 @@ export function PromptLayersEditor({
             <Plus className="h-3 w-3" />
             {labels.add}
           </button>
+          {headerRightExtra}
         </div>
       </div>
 
