@@ -1015,7 +1015,7 @@ function StarButton({
         onStar();
       }}
       title={entry.favorite ? "★" : "☆"}
-      className={`absolute top-1.5 right-1.5 z-10 grid h-6 w-6 place-items-center rounded-md bg-black/50 backdrop-blur-sm hover:bg-black/75 ${
+      className={`absolute top-1.5 right-1.5 z-10 grid h-6 w-6 place-items-center rounded-md bg-black/50 backdrop-blur-sm hover:bg-black/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 ${
         entry.favorite ? "text-amber-300" : "text-zinc-200"
       }`}
     >
@@ -1033,7 +1033,7 @@ function TriggerOverlay({
 }) {
   if (entry.missing || entry.triggers.length === 0) return null;
   return (
-    <div className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap gap-1 bg-gradient-to-t from-black/85 to-transparent px-1.5 pt-6 pb-1.5 opacity-0 transition group-hover:opacity-100">
+    <div className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap gap-1 bg-gradient-to-t from-black/85 to-transparent px-1.5 pt-6 pb-1.5 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
       {entry.triggers.slice(0, 3).map((tr) => (
         <button
           key={tr}
@@ -1042,13 +1042,31 @@ function TriggerOverlay({
             e.stopPropagation();
             onTrigger(tr);
           }}
-          className="rounded border border-pink-400/35 bg-pink-900/60 px-1 font-mono text-2xs text-pink-200 backdrop-blur-sm hover:bg-pink-800/70"
+          className="rounded border border-pink-400/35 bg-pink-900/60 px-1 font-mono text-2xs text-pink-200 backdrop-blur-sm hover:bg-pink-800/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-300"
         >
           + {tr}
         </button>
       ))}
     </div>
   );
+}
+
+// Cards contain nested buttons (star, triggers), so they cannot be real
+// <button>s; expose button semantics manually instead. Events from nested
+// controls are ignored here since they handle their own keys/clicks.
+function cardA11yProps(onActivate: () => void, pressed: boolean) {
+  return {
+    role: "button" as const,
+    tabIndex: 0,
+    "aria-pressed": pressed,
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.target !== e.currentTarget) return;
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        onActivate();
+      }
+    },
+  };
 }
 
 function LoraCard({
@@ -1072,8 +1090,9 @@ function LoraCard({
 }) {
   return (
     <div
+      {...cardA11yProps(onCardClick, !!selected)}
       onClick={onCardClick}
-      className={`group cursor-pointer rounded-lg border p-1 transition ${
+      className={`group cursor-pointer rounded-lg border p-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 ${
         selected
           ? "border-indigo-300 bg-indigo-500/20 ring-2 ring-indigo-400/70 shadow-[0_0_0_4px_rgba(99,102,241,0.22),0_10px_24px_-8px_rgba(79,70,229,0.75)]"
           : "border-transparent bg-white/[0.025] hover:bg-white/[0.06]"
@@ -1139,8 +1158,9 @@ function LoraListRow({
 }) {
   return (
     <div
+      {...cardA11yProps(onCardClick, !!selected)}
       onClick={onCardClick}
-      className={`flex cursor-pointer items-center gap-3 rounded-lg border p-1.5 transition ${
+      className={`flex cursor-pointer items-center gap-3 rounded-lg border p-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 ${
         selected
           ? "border-indigo-300 bg-indigo-500/20 ring-2 ring-indigo-400/70 shadow-[0_0_0_3px_rgba(99,102,241,0.22)]"
           : "border-transparent bg-white/[0.025] hover:bg-white/[0.06]"
