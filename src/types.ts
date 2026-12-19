@@ -409,6 +409,7 @@ export interface PollJobResponse {
     queue_position?: number;
   };
   savedItems: GalleryItem[];
+  saveErrors: string[];
 }
 
 export type ModelFamilyGroup =
@@ -464,10 +465,13 @@ export function formatControlNetOption(f: ModelFileEntry): ControlNetOption {
   }
   const hay = `${f.id} ${f.name}`.toLowerCase();
   const isUnion = hay.includes("union") || hay.includes("promax");
-  let defaultType = "openpose";
+  // Unknown models get no default type; the previous selection stays put
+  // instead of silently switching to OpenPose.
+  let defaultType = "";
   if (hay.includes("openpose") || hay.includes("pose")) defaultType = "openpose";
   else if (hay.includes("scribble") || hay.includes("sketch")) defaultType = "scribble";
-  else if (hay.includes("canny")) defaultType = "canny";
+  else if (hay.includes("repaint") || hay.includes("inpaint")) defaultType = "repaint";
+  else if (hay.includes("canny") || hay.includes("softedge") || hay.includes("hed") || hay.includes("mlsd")) defaultType = "canny";
   else if (hay.includes("lineart")) defaultType = "anime_lineart";
   else if (hay.includes("depth")) defaultType = "depth";
   else if (hay.includes("normal")) defaultType = "normal";
@@ -790,9 +794,32 @@ export function buildSmartModels(catalog: CatalogResponse): {
   for (const f of checkpoints) {
     const lower = f.name.toLowerCase();
     const label = f.name.replace(/\.(safetensors|gguf|ckpt)$/i, "");
-    const isSd3 = /\bsd3\b|sd3[_-]?medium/i.test(lower) && !/3[._]?5/.test(lower);
-    const isSd1 = /sd1[._]?5|v1[-_]?5|anythingv[345]|counterfeit|dreamshaper_?8/i.test(lower);
-    if (isSd3) {
+    const isSd35 = /sd3[._-]?5\b|stable[-_ ]?diffusion[-_ ]?3[._-]?5/i.test(lower);
+    const isSd3 = (/sd3([._-]|\b)|sd3[_-]?medium/i.test(lower)) && !isSd35;
+    const isSd1 = /sd1[._]?5|v1[-_]?5|anything[-_]?v?[345]|counterfeit|dreamshaper[-_]?8/i.test(lower);
+    if (isSd35) {
+      const slots: Record<string, string> = { model: f.id };
+      if (taeSd3) slots.tae = taeSd3;
+      models.push({
+        key: f.id,
+        label,
+        family: "sd3",
+        recipeId: lower.includes("medium") ? "sd35-medium" : "sd35-large",
+        primarySlot: "model",
+        fileId: f.id,
+        defaultSlots: slots,
+        componentSlotIds: ["vae", "tae"],
+        defaults: {
+          width: 1024,
+          height: 1024,
+          steps: 24,
+          cfgScale: 4.5,
+          samplingMethod: "euler",
+          scheduler: "discrete",
+          clipSkip: -1,
+        },
+      });
+    } else if (isSd3) {
       const slots: Record<string, string> = { model: f.id };
       if (taeSd3) slots.tae = taeSd3;
       models.push({

@@ -313,6 +313,23 @@ pub fn strip_prompt_comments(raw: &str) -> String {
     out.trim().to_string()
 }
 
+/// Strips comments from every layer's content so layer text stored in PNG
+/// metadata matches the stripped prompt (comments must never be saved).
+pub fn strip_layer_comments(layers: &mut [PromptLayer]) {
+    for layer in layers.iter_mut() {
+        layer.content = strip_prompt_comments(&layer.content);
+    }
+}
+
+pub fn strip_request_layer_comments(req: &mut GenerateRequest) {
+    if let Some(layers) = req.prompt_layers.as_mut() {
+        strip_layer_comments(layers);
+    }
+    if let Some(layers) = req.negative_prompt_layers.as_mut() {
+        strip_layer_comments(layers);
+    }
+}
+
 pub fn build_img_gen_payload(req: &GenerateRequest, actual_seed: i64) -> Value {
     let mut clean_slots = serde_json::Map::new();
     for (k, v) in &req.model_slots {
@@ -1163,14 +1180,40 @@ pub async fn fetch_resolved_models(
         } else if cat == "checkpoints" {
             let mut slots = HashMap::new();
             slots.insert("model".into(), id.clone());
-            let is_sd3 = lower.contains("sd3") && !lower.contains("sd3.5") && !lower.contains("sd35");
+            let is_sd35 = lower.contains("sd3.5")
+                || lower.contains("sd35")
+                || lower.contains("sd3_5")
+                || lower.contains("sd3-5");
+            let is_sd3 = lower.contains("sd3") && !is_sd35;
             let is_sd1 = lower.contains("sd1.5")
                 || lower.contains("sd15")
                 || lower.contains("v1-5")
                 || lower.contains("v1_5")
                 || lower.contains("anythingv")
+                || lower.contains("anything-v")
+                || lower.contains("anything_v")
+                || lower.contains("dreamshaper_8")
+                || lower.contains("dreamshaper-8")
                 || lower.contains("counterfeit");
-            if is_sd3 {
+            if is_sd35 {
+                let recipe = if lower.contains("medium") {
+                    "sd35-medium"
+                } else {
+                    "sd35-large"
+                };
+                models.push(ResolvedModelInfo {
+                    name: stem,
+                    family: "sd3".into(),
+                    recipe: recipe.into(),
+                    file_id: id,
+                    slots,
+                    default_steps: 24,
+                    default_cfg: 4.5,
+                    default_sampler: "euler".into(),
+                    default_scheduler: "discrete".into(),
+                    default_clip_skip: -1,
+                });
+            } else if is_sd3 {
                 models.push(ResolvedModelInfo {
                     name: stem,
                     family: "sd3".into(),
@@ -1368,6 +1411,7 @@ where
 {
     req.prompt = strip_prompt_comments(&req.prompt);
     req.negative_prompt = strip_prompt_comments(&req.negative_prompt);
+    strip_request_layer_comments(&mut req);
     if let Some(ref mut ff) = req.face_fix {
         ff.prompt_override = strip_prompt_comments(&ff.prompt_override);
     }

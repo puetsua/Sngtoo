@@ -11,7 +11,8 @@ use crate::engine::{
 };
 use crate::pipeline::{
     build_img_gen_payload, build_lora_json, resolve_seed, save_png_and_meta,
-    strip_prompt_comments, GalleryItem, GenerateRequest, GenerationMeta, LoraSelection,
+    strip_layer_comments, strip_prompt_comments, strip_request_layer_comments, GalleryItem,
+    GenerateRequest, GenerationMeta, LoraSelection,
 };
 use base64::Engine as _;
 use chrono::Local;
@@ -28,7 +29,7 @@ pub struct AppState {
     pub engine: Arc<Mutex<EngineState>>,
     pub client: reqwest::Client,
     pub pending_meta: Arc<Mutex<HashMap<String, GenerationMeta>>>,
-    pub saved_jobs: Arc<Mutex<HashMap<String, Vec<GalleryItem>>>>,
+    pub saved_jobs: Arc<Mutex<HashMap<String, (Vec<GalleryItem>, Vec<String>)>>>,
     pub saving_jobs: Arc<Mutex<HashSet<String>>>,
     pub mcp: crate::mcp::SharedMcpController,
     pub startup_warning: Option<String>,
@@ -57,6 +58,7 @@ pub struct DetectorsReady {
 pub struct PollJobResponse {
     pub raw: Value,
     pub saved_items: Vec<GalleryItem>,
+    pub save_errors: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -476,6 +478,7 @@ pub async fn submit_generation(
 ) -> Result<Value, String> {
     req.prompt = strip_prompt_comments(&req.prompt);
     req.negative_prompt = strip_prompt_comments(&req.negative_prompt);
+    strip_request_layer_comments(&mut req);
     if let Some(ref mut ff) = req.face_fix {
         ff.prompt_override = strip_prompt_comments(&ff.prompt_override);
     }
@@ -601,13 +604,15 @@ pub async fn poll_job(
     let status = raw.get("status").and_then(|v| v.as_str()).unwrap_or("");
 
     let mut saved_items = Vec::new();
+    let mut save_errors: Vec<String> = Vec::new();
     if status == "completed" {
         {
             let saved = state.saved_jobs.lock().await;
-            if let Some(existing) = saved.get(&job_id) {
+            if let Some((items, errors)) = saved.get(&job_id) {
                 return Ok(PollJobResponse {
                     raw,
-                    saved_items: existing.clone(),
+                    saved_items: items.clone(),
+                    save_errors: errors.clone(),
                 });
             }
             let mut saving = state.saving_jobs.lock().await;
@@ -618,6 +623,7 @@ pub async fn poll_job(
                 return Ok(PollJobResponse {
                     raw: pending_raw,
                     saved_items: Vec::new(),
+                    save_errors: Vec::new(),
                 });
             }
         }
@@ -642,7 +648,14 @@ pub async fn poll_job(
         {
             for (idx, img) in images.iter().enumerate() {
                 if let Some(b64) = img.get("b64_json").and_then(|v| v.as_str()) {
-                    if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
+                    let bytes = match base64::engine::general_purpose::STANDARD.decode(b64) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            save_errors.push(format!("Image {idx}: failed to decode: {e}"));
+                            continue;
+                        }
+                    };
+                    {
                         let actual_dims = image::load_from_memory(&bytes)
                             .ok()
                             .map(|im| (im.width(), im.height()));
@@ -655,14 +668,17 @@ pub async fn poll_job(
                             }
                             cloned
                         });
-                        if let Ok(item) = save_png_and_meta(
+                        match save_png_and_meta(
                             &output_dir,
                             &filename_template,
                             &bytes,
                             item_meta,
                             &idx.to_string(),
                         ) {
-                            saved_items.push(item);
+                            Ok(item) => saved_items.push(item),
+                            Err(e) => {
+                                save_errors.push(format!("Image {idx}: failed to save: {e}"))
+                            }
                         }
                     }
                 }
@@ -671,14 +687,21 @@ pub async fn poll_job(
 
         {
             let mut saved = state.saved_jobs.lock().await;
-            saved.insert(job_id.clone(), saved_items.clone());
+            saved.insert(
+                job_id.clone(),
+                (saved_items.clone(), save_errors.clone()),
+            );
             state.saving_jobs.lock().await.remove(&job_id);
         }
     } else if status == "failed" || status == "cancelled" {
         state.pending_meta.lock().await.remove(&job_id);
     }
 
-    Ok(PollJobResponse { raw, saved_items })
+    Ok(PollJobResponse {
+        raw,
+        saved_items,
+        save_errors,
+    })
 }
 
 #[tauri::command]
@@ -863,12 +886,18 @@ pub async fn refine_image(
     let meta = GenerationMeta {
         prompt: req.prompt,
         negative_prompt: req.negative_prompt,
-        prompt_layers: existing_meta
-            .as_ref()
-            .and_then(|m| m.prompt_layers.clone()),
-        negative_prompt_layers: existing_meta
-            .as_ref()
-            .and_then(|m| m.negative_prompt_layers.clone()),
+        prompt_layers: existing_meta.as_ref().and_then(|m| {
+            m.prompt_layers.clone().map(|mut ls| {
+                strip_layer_comments(&mut ls);
+                ls
+            })
+        }),
+        negative_prompt_layers: existing_meta.as_ref().and_then(|m| {
+            m.negative_prompt_layers.clone().map(|mut ls| {
+                strip_layer_comments(&mut ls);
+                ls
+            })
+        }),
         prompt_layer_joiner: existing_meta
             .as_ref()
             .and_then(|m| m.prompt_layer_joiner.clone()),
@@ -1061,9 +1090,12 @@ pub async fn delete_gallery_item(
         return Err("Refusing to delete file outside output directory".to_string());
     }
 
-    let _ = std::fs::remove_file(&canonical_target);
+    std::fs::remove_file(&canonical_target)
+        .map_err(|e| format!("Failed to delete {}: {e}", canonical_target.display()))?;
     let json_path = canonical_target.with_extension("json");
     if json_path.exists() {
+        // Companion JSON is best-effort: the image is already gone, so
+        // failing here would leave a phantom entry in the gallery.
         let _ = std::fs::remove_file(&json_path);
     }
     Ok(())

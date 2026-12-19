@@ -53,7 +53,13 @@ export async function preprocessControlImage(
   const gray = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const o = i * 4;
-    gray[i] = 0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2];
+    // Composite over white so transparent pixels (whose stored RGB is
+    // usually 0) become paper-white instead of black.
+    const a = data[o + 3] / 255;
+    const r = data[o] * a + 255 * (1 - a);
+    const g = data[o + 1] * a + 255 * (1 - a);
+    const b = data[o + 2] * a + 255 * (1 - a);
+    gray[i] = 0.299 * r + 0.587 * g + 0.114 * b;
   }
 
   if (mode === "invert_lineart") {

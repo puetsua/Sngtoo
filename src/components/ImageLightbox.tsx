@@ -59,8 +59,8 @@ export function ImageLightbox({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (menuOpen) return;
       if (e.key === "Escape") {
-        if (menuOpen) return;
         e.stopPropagation();
         onClose();
       } else if (e.key === "ArrowLeft") {

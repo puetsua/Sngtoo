@@ -9,7 +9,8 @@ use crate::detailer::{
 use crate::engine::{ensure_engine_circular_mode, is_server_alive, EngineState};
 use crate::pipeline::{
     build_lora_json, fetch_resolved_models, resolve_seed, run_full_generation_sync,
-    save_png_and_meta, strip_prompt_comments, GenerateRequest, GenerationMeta, HiresOptions,
+    save_png_and_meta, strip_layer_comments, strip_prompt_comments, GenerateRequest,
+    GenerationMeta, HiresOptions,
     LoraSelection,
 };
 use base64::Engine as _;
@@ -873,12 +874,18 @@ async fn handle_tool_call(
             let meta = GenerationMeta {
                 prompt,
                 negative_prompt,
-                prompt_layers: existing_meta
-                    .as_ref()
-                    .and_then(|m| m.prompt_layers.clone()),
-                negative_prompt_layers: existing_meta
-                    .as_ref()
-                    .and_then(|m| m.negative_prompt_layers.clone()),
+                prompt_layers: existing_meta.as_ref().and_then(|m| {
+                    m.prompt_layers.clone().map(|mut ls| {
+                        strip_layer_comments(&mut ls);
+                        ls
+                    })
+                }),
+                negative_prompt_layers: existing_meta.as_ref().and_then(|m| {
+                    m.negative_prompt_layers.clone().map(|mut ls| {
+                        strip_layer_comments(&mut ls);
+                        ls
+                    })
+                }),
                 prompt_layer_joiner: existing_meta
                     .as_ref()
                     .and_then(|m| m.prompt_layer_joiner.clone()),

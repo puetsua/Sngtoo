@@ -1673,6 +1673,11 @@ export default function App() {
 
         if (st === "completed") {
           clearInterval(timer);
+          if (res.saveErrors?.length) {
+            setErrorMsg(
+              `Failed to save generated image(s): ${res.saveErrors.join(" ")}`,
+            );
+          }
           const det = pendingDetailerRef.current;
           pendingDetailerRef.current = null;
           const willRefine = Boolean(
@@ -5691,7 +5696,7 @@ export default function App() {
                                       const opt = parsedCatalog.controlNets.find(
                                         (c) => c.id === id
                                       );
-                                      if (opt && !opt.isUnion) {
+                                      if (opt && !opt.isUnion && opt.defaultType) {
                                         setControlType(opt.defaultType);
                                       }
                                     }}
