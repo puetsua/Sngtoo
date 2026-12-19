@@ -2566,6 +2566,7 @@ export default function App() {
           pendingCursorRestoreRef.current = true;
           return;
         }
+        pendingCursorRestoreRef.current = false;
         restoreCursorState(promptTextareaRef.current, tab.promptCursor);
         restoreCursorState(negativeTextareaRef.current, tab.negativeCursor);
       });
