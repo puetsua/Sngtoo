@@ -5511,14 +5511,16 @@ export default function App() {
                 <>
                   <div className="space-y-3.5">
                     {mergedPreviewOnly ? (
-                      <div className="overflow-hidden rounded-lg border border-white/8 bg-[#0f1116]">
-                        <div className="flex items-center gap-1.5 px-2.5 pt-2 pb-1.5">
-                          <span className="text-xs font-medium tracking-wide text-zinc-400">
-                            {mode === "inpaint"
-                              ? t.inpaintPromptLabel
-                              : t.promptLabel}
-                          </span>
-                          <span className="flex-1" />
+                      <div>
+                        <div className="relative mb-2 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-medium tracking-wide text-zinc-400">
+                              {mode === "inpaint"
+                                ? t.inpaintPromptLabel
+                                : t.promptLabel}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1">
                           <div className="inline-flex rounded-md border border-white/8 bg-[#0c0d11] p-0.5">
                             {(
                               [
@@ -5545,10 +5547,12 @@ export default function App() {
                                 {opt.label}
                               </button>
                             ))}
+                            </div>
+                            {mergedPreviewEyeButton}
                           </div>
-                          {mergedPreviewEyeButton}
                         </div>
-                        <div className="px-2.5 pb-2.5 font-mono text-2xs leading-relaxed break-words whitespace-pre-wrap text-indigo-200/90">
+                        <div className="overflow-hidden rounded-lg border border-white/8 bg-[#0f1116]">
+                        <div className="px-2.5 py-2 font-mono text-2xs leading-relaxed break-words whitespace-pre-wrap text-indigo-200/90">
                           {finalPrompt || (
                             <span className="text-zinc-600">—</span>
                           )}
@@ -5560,6 +5564,7 @@ export default function App() {
                               {finalNegativePrompt}
                             </div>
                           )}
+                        </div>
                         </div>
                       </div>
                     ) : (
@@ -5584,7 +5589,7 @@ export default function App() {
                       onActivate={() => setActiveLayerSection("positive")}
                       onOpenContextMenu={openContextMenu}
                       onFeedback={showApplyFeedback}
-                      headerActionsExtra={mergedPreviewEyeButton}
+                      headerRightExtra={mergedPreviewEyeButton}
                       headerLeftExtra={
                         <div
                           ref={promptHelpRef}
