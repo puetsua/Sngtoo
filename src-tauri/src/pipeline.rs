@@ -424,6 +424,12 @@ fn sanitize_segment(raw: &str) -> String {
     cleaned.trim().trim_matches('.').to_string()
 }
 
+/// Sanitize a template segment without munging the `{seq:Nd}` token
+/// (sanitize_segment would turn its `:` into `_`, hiding the width spec).
+fn sanitize_template_segment(raw: &str) -> String {
+    sanitize_segment(raw).replace("{seq_", "{seq:")
+}
+
 fn next_sequence_in_dir(dir: &std::path::Path) -> u64 {
     let mut max_seq: u64 = 0;
     if let Ok(entries) = std::fs::read_dir(dir) {
@@ -497,7 +503,16 @@ fn replace_seq_tokens(template: &str, seq: u64) -> String {
 enum SeqTemplatePart {
     Literal(String),
     Seq(usize),
+    /// A non-seq template token ({seed}, {model}, ...). Its rendered value
+    /// varies per image, so during sequence scanning it must match any
+    /// text instead of one literal value — otherwise the sequence resets
+    /// whenever e.g. the seed changes (almost always 00001).
+    Wildcard,
 }
+
+const SEQ_WILDCARD_TOKENS: [&str; 8] = [
+    "date", "time", "year", "month", "day", "seed", "model", "suffix",
+];
 
 fn parse_seq_template(template: &str) -> Vec<SeqTemplatePart> {
     let mut parts = Vec::new();
@@ -514,6 +529,19 @@ fn parse_seq_template(template: &str) -> Vec<SeqTemplatePart> {
                 parts.push(SeqTemplatePart::Seq(seq_token_width(token)));
                 i += rel_end + 1;
                 continue;
+            }
+        }
+        if template[i..].starts_with('{') {
+            if let Some(rel_end) = template[i..].find('}') {
+                let token = &template[i + 1..i + rel_end];
+                if SEQ_WILDCARD_TOKENS.contains(&token) {
+                    if !literal.is_empty() {
+                        parts.push(SeqTemplatePart::Literal(std::mem::take(&mut literal)));
+                    }
+                    parts.push(SeqTemplatePart::Wildcard);
+                    i += rel_end + 1;
+                    continue;
+                }
             }
         }
         let ch = template[i..].chars().next().unwrap();
@@ -542,6 +570,18 @@ fn match_seq_template(
         Some((SeqTemplatePart::Literal(lit), tail)) => rest
             .strip_prefix(lit.as_str())
             .and_then(|remaining| match_seq_template(tail, remaining, captured)),
+        Some((SeqTemplatePart::Wildcard, tail)) => {
+            for len in 0..=rest.len() {
+                if !rest.is_char_boundary(len) {
+                    continue;
+                }
+                let (_, remaining) = rest.split_at(len);
+                if let Some(found) = match_seq_template(tail, remaining, captured) {
+                    return Some(found);
+                }
+            }
+            None
+        }
         Some((SeqTemplatePart::Seq(width), tail)) => {
             let min_digits = (*width).max(1);
             let digit_len = rest
@@ -570,16 +610,8 @@ fn match_seq_template(
     }
 }
 
-fn next_sequence_for_template(
-    dir: &std::path::Path,
-    file_tpl: &str,
-    suffix: &str,
-    has_suffix_token: bool,
-) -> u64 {
-    let mut parts = parse_seq_template(file_tpl);
-    if !suffix.is_empty() && !has_suffix_token && suffix != "0" {
-        parts.push(SeqTemplatePart::Literal(format!("_{suffix}")));
-    }
+fn next_sequence_for_template(dir: &std::path::Path, file_tpl: &str) -> u64 {
+    let parts = parse_seq_template(file_tpl);
     let mut max_seq = 0u64;
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
@@ -648,7 +680,7 @@ pub fn save_png_and_meta(
     let normalized = pre.replace('\\', "/");
     let raw_parts: Vec<String> = normalized
         .split('/')
-        .map(sanitize_segment)
+        .map(sanitize_template_segment)
         .filter(|s| !s.is_empty() && s != "." && s != "..")
         .collect();
 
@@ -672,8 +704,18 @@ pub fn save_png_and_meta(
 
     let has_suffix_token = tpl.contains("{suffix}");
     let has_seq_token = has_seq_token(&file_tpl);
+    // Sequence matching runs against the raw template (other tokens still
+    // present, matched as wildcards) so the counter continues across
+    // different seeds/models/suffixes instead of resetting to 1.
+    let file_match_tpl = tpl
+        .replace('\\', "/")
+        .split('/')
+        .map(sanitize_template_segment)
+        .filter(|s| !s.is_empty() && s != "." && s != "..")
+        .last()
+        .unwrap_or_else(|| file_tpl.clone());
     let mut seq = if has_seq_token {
-        next_sequence_for_template(&target_dir, &file_tpl, suffix, has_suffix_token)
+        next_sequence_for_template(&target_dir, &file_match_tpl)
     } else {
         next_sequence_in_dir(&target_dir)
     };
@@ -1728,6 +1770,29 @@ mod tests {
             .expect("save should succeed");
 
         assert_eq!(next.file_name, "0_00006.png");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_png_and_meta_sequence_continues_across_seeds_and_suffixes() {
+        let dir = test_output_dir("seq_across_seeds");
+        let output_dir = dir.to_string_lossy().to_string();
+        // Files saved with other seeds (and a batch suffix variant) must
+        // count toward the sequence; previously each new seed restarted
+        // at 00001 because the seed was matched as a literal.
+        std::fs::write(dir.join("00001_11111111.png"), b"old").unwrap();
+        std::fs::write(dir.join("00007_22222222.png"), b"old").unwrap();
+        std::fs::write(dir.join("00003_33333333_1.png"), b"old").unwrap();
+        std::fs::write(dir.join("unrelated.png"), b"other").unwrap();
+
+        let next = save_png_and_meta(&output_dir, "{seq:5d}_{seed}", b"new", None, "0")
+            .expect("save should succeed");
+        assert_eq!(next.file_name, "00008_0.png");
+
+        let suffixed = save_png_and_meta(&output_dir, "{seq:5d}_{seed}", b"new2", None, "1")
+            .expect("suffixed save should succeed");
+        assert_eq!(suffixed.file_name, "00009_0_1.png");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 
