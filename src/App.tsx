@@ -8,7 +8,6 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
   ArrowLeftRight,
   Bot,
-  Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -824,7 +823,6 @@ export default function App() {
   const [refineHand, setRefineHand] = useState(false);
   const [refineUpscaler, setRefineUpscaler] = useState("None");
   const [refineBusy, setRefineBusy] = useState(false);
-  const [refineNote, setRefineNote] = useState<string | null>(null);
 
   // Active Job state
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
@@ -840,7 +838,27 @@ export default function App() {
   // True when the user picks another gallery image while a job is running, so
   // the live preview stops hijacking the viewport until they return to it.
   const [browseWhileBusy, setBrowseWhileBusy] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<
+    { id: number; kind: "error" | "success" | "warn"; text: string }[]
+  >([]);
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+  const pushToast = useCallback(
+    (kind: "error" | "success" | "warn", text: string) => {
+      const id = Date.now() + Math.random();
+      setToasts((prev) => [...prev.slice(-2), { id, kind, text }]);
+      window.setTimeout(
+        () => dismissToast(id),
+        kind === "error" ? 6000 : 3200,
+      );
+    },
+    [dismissToast],
+  );
+  const pushError = useCallback(
+    (text: string) => pushToast("error", text),
+    [pushToast],
+  );
 
   // Live MCP Agent Control State
   const [mcpActivity, setMcpActivity] = useState<{
@@ -1026,11 +1044,6 @@ export default function App() {
   }, []);
   const [sidebarWidth, setSidebarWidth] = useState<number>(DEFAULT_SIDEBAR_WIDTH);
   const [resizingSidebar, setResizingSidebar] = useState(false);
-  const [applyNotice, setApplyNotice] = useState<{
-    text: string;
-    warn?: boolean;
-  } | null>(null);
-  const applyNoticeTimerRef = useRef<number | null>(null);
   const promptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const negativeTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -1512,7 +1525,7 @@ export default function App() {
       }
     } catch (e) {
       setCatalogLoadFailed(true);
-      setErrorMsg(String(e));
+      pushError(String(e));
     }
   }, [getActiveTab]);
 
@@ -1646,7 +1659,7 @@ export default function App() {
       .getStartupWarning()
       .then((warning) => {
         if (!alive || !warning) return;
-        setErrorMsg(warning);
+        pushError(warning);
       })
       .catch(() => {});
 
@@ -1669,7 +1682,7 @@ export default function App() {
           if (lastPolledState !== "ready") loadCatalogAndGallery();
         } else if (st.state === "error") {
           if (lastPolledState !== "error") {
-            setErrorMsg(st.error ?? "Engine failed to start");
+            pushError(st.error ?? "Engine failed to start");
           }
         }
         lastPolledState = st.state;
@@ -1758,7 +1771,7 @@ export default function App() {
           if (!browseWhileBusyRef.current) setActiveItem(freshItems[0]);
         }
         if (p.error) {
-          setErrorMsg(`MCP Agent error: ${p.error}`);
+          pushError(`MCP Agent error: ${p.error}`);
         }
       }
     }).then((fn) => {
@@ -1843,7 +1856,7 @@ export default function App() {
         if (st === "completed") {
           clearInterval(timer);
           if (res.saveErrors?.length) {
-            setErrorMsg(
+            pushError(
               `Failed to save generated image(s): ${res.saveErrors.join(" ")}`,
             );
           }
@@ -1918,7 +1931,7 @@ export default function App() {
                   }
                 }
               } catch (e) {
-                setErrorMsg(`Detailer error: ${String(e)}`);
+                pushError(`Detailer error: ${String(e)}`);
               } finally {
                 if (refinedList.length > 0 || removedPaths.size > 0) {
                   setGallery((prev) => [
@@ -1951,12 +1964,12 @@ export default function App() {
             setPreviewB64(null);
           }
           if (st === "failed") {
-            setErrorMsg(raw.error?.message ?? "Generation failed");
+            pushError(raw.error?.message ?? "Generation failed");
           }
         }
       } catch (e) {
         if (!alive) return;
-        setErrorMsg(String(e));
+        pushError(String(e));
         clearInterval(timer);
         setActiveJobId(null);
         setPreviewB64(null);
@@ -2006,7 +2019,6 @@ export default function App() {
   const startQueuedGeneration = useCallback(async (job: QueuedGeneration) => {
     submittingRef.current = true;
     setSubmitting(true);
-    setErrorMsg(null);
     setPreviewB64(null);
     setBrowseWhileBusy(false);
     setJobStage("submitting");
@@ -2017,7 +2029,7 @@ export default function App() {
       setActiveJobId(res.id);
     } catch (e) {
       pendingDetailerRef.current = null;
-      setErrorMsg(String(e));
+      pushError(String(e));
       setJobStage("");
       setJobProgress(null);
     } finally {
@@ -2062,14 +2074,14 @@ export default function App() {
     const cleanPrompt = finalPrompt;
     const cleanNegative = finalNegativePrompt;
     if (!cleanPrompt) {
-      setErrorMsg("Enter a prompt first.");
+      pushError("Enter a prompt first.");
       return;
     }
 
     const isInpaint = mode === "inpaint";
     const isImg2Img = mode === "img2img";
     if (isInpaint && (!inpaintBaseDataUrl || !inpaintMaskDataUrl)) {
-      setErrorMsg("Load an image and paint a mask area before inpainting.");
+      pushError("Load an image and paint a mask area before inpainting.");
       return;
     }
 
@@ -2089,7 +2101,7 @@ export default function App() {
       }
       if (controlEnabled) {
         if (currentModel.family !== "sdxl") {
-          setErrorMsg(t.controlNetSdxlOnly);
+          pushError(t.controlNetSdxlOnly);
           return;
         }
         const rawCtrl = controlUseSeparate
@@ -2097,11 +2109,11 @@ export default function App() {
           : draftCanvasDataUrl;
         if (controlPreprocessor === "depth") {
           if (controlPreprocessPending) {
-            setErrorMsg(t.depthProcessing);
+            pushError(t.depthProcessing);
             return;
           }
           if (!processedControlUrl) {
-            setErrorMsg(controlPreprocessError || t.depthModelMissing);
+            pushError(controlPreprocessError || t.depthModelMissing);
             return;
           }
         }
@@ -2110,7 +2122,7 @@ export default function App() {
             ? processedControlUrl
             : (processedControlUrl ?? rawCtrl);
         if (!controlNetId || !ctrlImg) {
-          setErrorMsg(t.img2imgNeedInput);
+          pushError(t.img2imgNeedInput);
           return;
         }
         submitControlImage = ctrlImg;
@@ -2126,7 +2138,7 @@ export default function App() {
         }
       }
       if (!submitInitImage && !submitControlImage && submitRefImages.length === 0) {
-        setErrorMsg(t.img2imgNeedInput);
+        pushError(t.img2imgNeedInput);
         return;
       }
     }
@@ -2278,11 +2290,9 @@ export default function App() {
       return;
     }
     if (!refineFace && !refineHand && refineUpscaler === "None") {
-      setErrorMsg("Enable Face Fix, Hand Fix, or pick an Upscaler.");
+      pushError("Enable Face Fix, Hand Fix, or pick an Upscaler.");
       return;
     }
-    setErrorMsg(null);
-    setRefineNote(null);
     setRefineBusy(true);
     try {
       const m = activeItem.meta;
@@ -2328,9 +2338,9 @@ export default function App() {
       ]
         .filter(Boolean)
         .join(" · ");
-      setRefineNote(`Done: ${summary}`);
+      pushToast("success", `Done: ${summary}`);
     } catch (e) {
-      setErrorMsg(String(e));
+      pushError(String(e));
     } finally {
       setRefineBusy(false);
     }
@@ -2346,16 +2356,12 @@ export default function App() {
     }
   };
 
-  const showApplyFeedback = useCallback((text: string, warn = false) => {
-    setApplyNotice({ text, warn });
-    if (applyNoticeTimerRef.current !== null) {
-      window.clearTimeout(applyNoticeTimerRef.current);
-    }
-    applyNoticeTimerRef.current = window.setTimeout(() => {
-      setApplyNotice(null);
-      applyNoticeTimerRef.current = null;
-    }, 3200);
-  }, []);
+  const showApplyFeedback = useCallback(
+    (text: string, warn = false) => {
+      pushToast(warn ? "warn" : "success", text);
+    },
+    [pushToast],
+  );
 
   // Editing history snapshot of all document settings
   const currentSnapshot = useMemo<EditorSnapshot>(
@@ -3292,7 +3298,7 @@ export default function App() {
           data: loaded.data,
         });
       } catch (e) {
-        setErrorMsg(String(e));
+        pushError(String(e));
       }
     },
     [openSngtooDocument, switchToTab]
@@ -3311,7 +3317,7 @@ export default function App() {
       if (!picked) return;
       await openSngtooFromPath(picked);
     } catch (e) {
-      setErrorMsg(String(e));
+      pushError(String(e));
     } finally {
       docDialogOpenRef.current = false;
     }
@@ -3361,7 +3367,7 @@ export default function App() {
         showApplyFeedback(t.docSaved.replace("{name}", saved.fileName));
         return true;
       } catch (e) {
-        setErrorMsg(String(e));
+        pushError(String(e));
         return false;
       } finally {
         docDialogOpenRef.current = false;
@@ -3530,7 +3536,7 @@ export default function App() {
       closedTabsRef.current = [...closedTabsRef.current, entry].slice(
         -MAX_CLOSED_TABS
       );
-      setErrorMsg(String(e));
+      pushError(String(e));
     }
   }, [
     appendAndActivateTab,
@@ -3970,7 +3976,7 @@ export default function App() {
           data: data as Partial<SngtooDocument> & Record<string, unknown>,
         });
       } catch (e) {
-        setErrorMsg(String(e));
+        pushError(String(e));
       }
     };
     const onDragOver = (e: DragEvent) => {
@@ -4179,14 +4185,6 @@ export default function App() {
     }
   }, [activeItem, lightboxOpen]);
 
-  useEffect(() => {
-    return () => {
-      if (applyNoticeTimerRef.current !== null) {
-        window.clearTimeout(applyNoticeTimerRef.current);
-      }
-    };
-  }, []);
-
   // Helpers
   const openInInpaint = async (item: GalleryItem) => {
     try {
@@ -4221,7 +4219,7 @@ export default function App() {
       };
       reader.readAsDataURL(blob);
     } catch (e) {
-      setErrorMsg(String(e));
+      pushError(String(e));
     }
   };
 
@@ -4242,7 +4240,7 @@ export default function App() {
       };
       reader.readAsDataURL(blob);
     } catch (e) {
-      setErrorMsg(String(e));
+      pushError(String(e));
     }
   };
 
@@ -4351,7 +4349,7 @@ export default function App() {
       setGallery((prev) => prev.filter((x) => x.id !== item.id));
       setActiveItem((cur) => (cur?.id === item.id ? null : cur));
     } catch (e) {
-      setErrorMsg(String(e));
+      pushError(String(e));
     }
   };
 
@@ -4412,7 +4410,6 @@ export default function App() {
   const handleRestartServer = useCallback(async () => {
     if (restartingServer || isBusy || serverStatus.state === "starting") return;
     setRestartingServer(true);
-    setErrorMsg(null);
     try {
       const st = await api.restartServer();
       setServerStatus(st);
@@ -4423,7 +4420,7 @@ export default function App() {
       } catch {
         // ignore status refresh errors
       }
-      setErrorMsg(String(e));
+      pushError(String(e));
     } finally {
       setRestartingServer(false);
     }
@@ -4432,14 +4429,13 @@ export default function App() {
   const handleUnloadModel = useCallback(async () => {
     if (unloadingModel || isBusy || serverStatus.state !== "ready") return;
     setUnloadingModel(true);
-    setErrorMsg(null);
     try {
       const st = await api.unloadModel();
       setServerStatus(st);
       setLoadedModelStatus({ state: "empty", models: {}, recipe: null });
       showApplyFeedback(t.modelUnloaded);
     } catch (e) {
-      setErrorMsg(String(e));
+      pushError(String(e));
     } finally {
       setUnloadingModel(false);
     }
@@ -5381,7 +5377,7 @@ export default function App() {
                     const cat = await api.refreshCatalog();
                     setCatalog(cat);
                   } catch (e) {
-                    setErrorMsg(String(e));
+                    pushError(String(e));
                   }
                 }}
                 className="inline-flex w-8 shrink-0 items-center justify-center rounded-md border border-white/10 bg-white/5 text-zinc-400 transition hover:bg-white/10 hover:text-white"
@@ -7718,7 +7714,7 @@ export default function App() {
                                 mcpActivity.prompt ?? "",
                               );
                             } catch (e) {
-                              setErrorMsg(String(e));
+                              pushError(String(e));
                             }
                           })();
                         }}
@@ -7831,59 +7827,8 @@ export default function App() {
             );
           })()}
 
-          {/* Error notice (visible across all modes, dismissible) */}
-          {errorMsg && (
-            <>
-              {isBusy && <span className="h-3 w-px shrink-0 bg-white/10" />}
-              <div
-                className="flex min-w-0 max-w-[360px] items-center gap-1.5 text-red-300"
-                title={errorMsg}
-              >
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-400" />
-                <span className="truncate">{errorMsg}</span>
-                <button
-                  type="button"
-                  onClick={() => setErrorMsg(null)}
-                  className="shrink-0 rounded p-0.5 text-red-400/80 hover:bg-white/5 hover:text-red-200"
-                  aria-label="Dismiss error"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            </>
-          )}
-
-          {/* Transient feedback / refine completion / update download */}
-          {!isBusy && !errorMsg && applyNotice && (
-            <span
-              className={`inline-flex min-w-0 items-center gap-1 truncate ${
-                applyNotice.warn ? "text-amber-300" : "text-emerald-300"
-              }`}
-            >
-              <Check className="h-3 w-3 shrink-0" />
-              <span className="truncate">{applyNotice.text}</span>
-            </span>
-          )}
-
-          {!isBusy && !errorMsg && !applyNotice && refineNote && (
-            <div className="flex min-w-0 items-center gap-1.5 text-emerald-300">
-              <Check className="h-3 w-3 shrink-0" />
-              <span className="truncate">{refineNote}</span>
-              <button
-                type="button"
-                onClick={() => setRefineNote(null)}
-                className="shrink-0 rounded p-0.5 text-emerald-400/70 hover:bg-white/5 hover:text-emerald-200"
-                aria-label="Dismiss notice"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-          )}
-
+          {/* Update download progress */}
           {!isBusy &&
-            !errorMsg &&
-            !applyNotice &&
-            !refineNote &&
             (updateStatus === "downloading" || updateStatus === "installing") && (
               <div className="flex shrink-0 items-center gap-1.5 text-indigo-300">
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -7908,9 +7853,6 @@ export default function App() {
           )}
 
           {(isBusy ||
-            errorMsg ||
-            applyNotice ||
-            refineNote ||
             showFooterQueue ||
             updateStatus === "downloading" ||
             updateStatus === "installing") && (
@@ -8095,6 +8037,38 @@ export default function App() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Toast notifications (errors, success feedback, refine completion) */}
+      {toasts.length > 0 && (
+        <div className="pointer-events-none fixed right-3 bottom-12 z-50 flex w-[340px] max-w-[calc(100vw-24px)] flex-col gap-2">
+          {toasts.map((toast) => (
+            <div
+              key={toast.id}
+              className="pointer-events-auto flex items-start gap-2 rounded-lg border border-white/12 bg-[#1b1e29] px-2.5 py-2 shadow-[0_12px_32px_rgba(0,0,0,.5)]"
+            >
+              <span
+                className={`min-w-0 flex-1 text-xs leading-relaxed break-words whitespace-pre-wrap ${
+                  toast.kind === "error"
+                    ? "text-red-200"
+                    : toast.kind === "warn"
+                      ? "text-amber-200"
+                      : "text-zinc-200"
+                }`}
+              >
+                {toast.text}
+              </span>
+              <button
+                type="button"
+                onClick={() => dismissToast(toast.id)}
+                className="shrink-0 rounded p-0.5 text-zinc-500 transition hover:bg-white/5 hover:text-zinc-200"
+                aria-label="Dismiss notification"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ))}
         </div>
       )}
 
