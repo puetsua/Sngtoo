@@ -828,6 +828,7 @@ export default function App() {
   const [detailerCrops, setDetailerCrops] =
     useState<DetectDetailerCropsResponse | null>(null);
   const [cropsBusy, setCropsBusy] = useState(false);
+  const detailerCropsReqRef = useRef(0);
   const previewStageRef = useRef<HTMLDivElement | null>(null);
   const [previewStageSize, setPreviewStageSize] = useState({ w: 0, h: 0 });
 
@@ -2425,7 +2426,10 @@ export default function App() {
   };
 
   // Crop preview belongs to one image + one checkbox set; drop it otherwise.
+  // Bumping the request counter also invalidates any in-flight detection,
+  // so a late response can't land on the newly selected image.
   useEffect(() => {
+    detailerCropsReqRef.current += 1;
     setDetailerCrops(null);
   }, [activeItem?.filePath, refineFace, refineHand]);
 
@@ -2448,6 +2452,7 @@ export default function App() {
       return;
     }
     if (!activeItem || cropsBusy || !(refineFace || refineHand)) return;
+    const reqId = ++detailerCropsReqRef.current;
     setCropsBusy(true);
     try {
       const opts = buildRefineDetailerOpts();
@@ -2456,6 +2461,7 @@ export default function App() {
         faceFix: opts.faceFix,
         handFix: opts.handFix,
       });
+      if (detailerCropsReqRef.current !== reqId) return;
       setDetailerCrops(res);
     } catch (e) {
       pushError(String(e));
