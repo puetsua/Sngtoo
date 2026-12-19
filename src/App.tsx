@@ -1934,6 +1934,24 @@ export default function App() {
             if (!keepBrowsing) setActiveItem(finalItems[0]);
             let displayItem = finalItems[0];
 
+            // Detect before the detailer pass so crop boxes/thumbnails are
+            // already visible while the generated image is being refined.
+            if (
+              !keepBrowsing &&
+              willRefine &&
+              det &&
+              modeRef.current === "create" &&
+              (det.faceFix.enabled || det.handFix.enabled) &&
+              autoCropDetectForRef.current !== finalItems[0].filePath
+            ) {
+              autoCropDetectForRef.current = finalItems[0].filePath;
+              void runDetectCrops(
+                finalItems[0].filePath,
+                det.faceFix.enabled ? det.faceFix : null,
+                det.handFix.enabled ? det.handFix : null,
+              );
+            }
+
             // Optional post-generation Face / Hand Fix pass
             if (willRefine && det) {
               const dropIntermediate = !saveIntermediateRef.current;
@@ -2502,7 +2520,7 @@ export default function App() {
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [mode, activeItem?.filePath]);
+  }, [mode, activeItem?.filePath, previewB64]);
 
   // No hide toggle: clicking re-runs detection; the preview clears itself
   // when the image or the face/hand selection changes.
@@ -4951,6 +4969,85 @@ export default function App() {
           }));
         })()
       : null;
+
+  // Crop overlay shared by the saved-image and live-preview stages:
+  // dashed boxes in create/refine, detecting chip while busy, and the
+  // top-left enlarged thumbnails only for generated (create-mode) images.
+  const renderCropOverlay = () => (
+    <>
+      {cropsBusy && (mode === "create" || mode === "refine") && (
+        <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#12141a]/92 px-2.5 py-1.5 text-xs font-medium text-indigo-200 shadow-lg backdrop-blur-sm">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          {t.detectingCrops}
+        </div>
+      )}
+      {(mode === "refine" || mode === "create") &&
+        cropOverlayBoxes?.map((b, i) => (
+          <div
+            key={i}
+            className={`pointer-events-none absolute border-2 border-dashed ${
+              b.kind === "face"
+                ? "border-emerald-400 bg-emerald-400/10"
+                : "border-amber-400 bg-amber-400/10"
+            }`}
+            style={{
+              left: b.left,
+              top: b.top,
+              width: b.width,
+              height: b.height,
+            }}
+          >
+            <span
+              className={`absolute top-0 left-0 px-1 py-px text-[9px] font-bold text-white ${
+                b.kind === "face" ? "bg-emerald-600" : "bg-amber-600"
+              }`}
+            >
+              {b.kind}
+            </span>
+          </div>
+        ))}
+      {mode === "create" &&
+        detailerCrops &&
+        detailerCrops.crops.length > 0 && (
+          <div className="absolute top-3 left-3 z-10 flex max-w-[70%] flex-wrap gap-2">
+            {detailerCrops.crops.map((c, i) => {
+              const thumbSize = 112;
+              const scale = thumbSize / c.size;
+              return (
+                <div
+                  key={i}
+                  className={`relative h-[112px] w-[112px] overflow-hidden rounded-md border-2 shadow-lg ${
+                    c.kind === "face"
+                      ? "border-emerald-400"
+                      : "border-amber-400"
+                  }`}
+                >
+                  <img
+                    src={convertFileSrc(detailerCrops.filePath)}
+                    alt=""
+                    draggable={false}
+                    className="absolute max-w-none"
+                    style={{
+                      width: detailerCrops.width * scale,
+                      height: detailerCrops.height * scale,
+                      left: -c.x * scale,
+                      top: -c.y * scale,
+                    }}
+                  />
+                  <span
+                    className={`absolute bottom-0 left-0 px-1 py-px text-[9px] font-bold text-white ${
+                      c.kind === "face" ? "bg-emerald-600" : "bg-amber-600"
+                    }`}
+                  >
+                    {c.kind}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+    </>
+  );
 
   const itemMetaBar: MetaBarInfo | null = activeItem?.meta
     ? {
@@ -7747,7 +7844,10 @@ export default function App() {
             /* Create & Refine Image Viewport */
             <div className="relative flex min-h-0 flex-1 items-center justify-center p-5">
               {showLivePreview ? (
-                <div className="group relative flex h-full w-full items-center justify-center">
+                <div
+                  ref={previewStageRef}
+                  className="group relative flex h-full w-full items-center justify-center"
+                >
                   <img
                     src={(() => {
                       const p = livePreviewSrc || "";
@@ -7763,6 +7863,7 @@ export default function App() {
                     }}
                     className="h-full w-full object-contain drop-shadow-2xl"
                   />
+                  {renderCropOverlay()}
                   {!isBusy && previewB64 && (
                     <div className="absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-white/10 bg-[#12141a]/92 p-1 opacity-0 shadow-xl backdrop-blur-sm transition group-hover:opacity-100 focus-within:opacity-100">
                       <button
@@ -7803,82 +7904,7 @@ export default function App() {
                     className="h-full w-full cursor-zoom-in object-contain drop-shadow-2xl"
                   />
 
-                  {(mode === "refine" || mode === "create") &&
-                    cropOverlayBoxes?.map((b, i) => (
-                      <div
-                        key={i}
-                        className={`pointer-events-none absolute border-2 border-dashed ${
-                          b.kind === "face"
-                            ? "border-emerald-400 bg-emerald-400/10"
-                            : "border-amber-400 bg-amber-400/10"
-                        }`}
-                        style={{
-                          left: b.left,
-                          top: b.top,
-                          width: b.width,
-                          height: b.height,
-                        }}
-                      >
-                        <span
-                          className={`absolute top-0 left-0 px-1 py-px text-[9px] font-bold text-white ${
-                            b.kind === "face" ? "bg-emerald-600" : "bg-amber-600"
-                          }`}
-                        >
-                          {b.kind}
-                        </span>
-                      </div>
-                    ))}
-
-                  {cropsBusy &&
-                    (mode === "create" || mode === "refine") && (
-                      <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#12141a]/92 px-2.5 py-1.5 text-xs font-medium text-indigo-200 shadow-lg backdrop-blur-sm">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        {t.detectingCrops}
-                      </div>
-                    )}
-
-                  {mode === "create" &&
-                    detailerCrops &&
-                    detailerCrops.crops.length > 0 && (
-                      <div className="absolute top-3 left-3 z-10 flex max-w-[70%] flex-wrap gap-2">
-                        {detailerCrops.crops.map((c, i) => {
-                          const thumbSize = 112;
-                          const scale = thumbSize / c.size;
-                          return (
-                            <div
-                              key={i}
-                              className={`relative h-[112px] w-[112px] overflow-hidden rounded-md border-2 shadow-lg ${
-                                c.kind === "face"
-                                  ? "border-emerald-400"
-                                  : "border-amber-400"
-                              }`}
-                            >
-                              <img
-                                src={convertFileSrc(activeItem.filePath)}
-                                alt=""
-                                draggable={false}
-                                className="absolute max-w-none"
-                                style={{
-                                  width: detailerCrops.width * scale,
-                                  height: detailerCrops.height * scale,
-                                  left: -c.x * scale,
-                                  top: -c.y * scale,
-                                }}
-                              />
-                              <span
-                                className={`absolute bottom-0 left-0 px-1 py-px text-[9px] font-bold text-white ${
-                                  c.kind === "face"
-                                    ? "bg-emerald-600"
-                                    : "bg-amber-600"
-                                }`}
-                              >
-                                {c.kind}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                  {renderCropOverlay()}
 
                   {browsingDuringBusy && (
                     <button

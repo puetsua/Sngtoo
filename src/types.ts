@@ -374,6 +374,7 @@ export interface DetectDetailerCropsRequest {
 }
 
 export interface DetectDetailerCropsResponse {
+  filePath: string;
   width: number;
   height: number;
   crops: DetailerCrop[];

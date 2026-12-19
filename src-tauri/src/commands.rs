@@ -113,6 +113,7 @@ pub struct DetectDetailerCropsRequest {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetectDetailerCropsResponse {
+    pub file_path: String,
     pub width: u32,
     pub height: u32,
     pub crops: Vec<DetailerCrop>,
@@ -802,6 +803,7 @@ pub async fn detect_detailer_crops_cmd(
     }
     let crops = detect_detailer_crops(&img, &cfg, &kinds).await?;
     Ok(DetectDetailerCropsResponse {
+        file_path: req.file_path.clone(),
         width,
         height,
         crops,
