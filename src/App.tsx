@@ -7254,12 +7254,15 @@ export default function App() {
                       isBusy ||
                       !(faceFix.enabled || handFix.enabled)
                     }
-                    className={`w-full rounded-lg border px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                    className={`flex w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
                       detailerCrops
                         ? "border-indigo-400/40 bg-indigo-500/15 text-indigo-200"
                         : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white"
                     }`}
                   >
+                    {cropsBusy && (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    )}
                     {t.previewCrops}
                   </button>
                 </div>
@@ -7496,12 +7499,15 @@ export default function App() {
                     isBusy ||
                     !(refineFace || refineHand)
                   }
-                  className={`w-full rounded-lg border px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                  className={`flex w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
                     detailerCrops
                       ? "border-indigo-400/40 bg-indigo-500/15 text-indigo-200"
                       : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white"
                   }`}
                 >
+                  {cropsBusy && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  )}
                   {t.previewCrops}
                 </button>
                 <button
@@ -7822,6 +7828,14 @@ export default function App() {
                         </span>
                       </div>
                     ))}
+
+                  {cropsBusy &&
+                    (mode === "create" || mode === "refine") && (
+                      <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#12141a]/92 px-2.5 py-1.5 text-xs font-medium text-indigo-200 shadow-lg backdrop-blur-sm">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        {t.detectingCrops}
+                      </div>
+                    )}
 
                   {mode === "create" &&
                     detailerCrops &&
