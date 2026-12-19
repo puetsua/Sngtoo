@@ -1457,19 +1457,37 @@ export default function App() {
     }
   }, []);
 
+  // Repair a missing/stale model selection whenever the catalog changes
+  // (initial load, manual rescan, settings save), not only on ready edges.
+  useEffect(() => {
+    if (parsedCatalog.models.length === 0) return;
+    if (parsedCatalog.models.some((m) => m.key === selectedModelKey)) return;
+    const preferred =
+      parsedCatalog.models.find((m) => m.family === "anima") ??
+      parsedCatalog.models.find((m) => m.family === "sdxl") ??
+      parsedCatalog.models[0];
+    selectModel(preferred);
+  }, [parsedCatalog.models, selectedModelKey, selectModel]);
+
   const loadCatalogAndGallery = useCallback(async () => {
     try {
-      const [cat, gal] = await Promise.all([api.getCatalog(), api.listGallery()]);
+      const cat = await api.getCatalog();
       setCatalogLoadFailed(false);
       setCatalog(cat);
       setPreprocessorStatus(cat.preprocessorsReady);
       setLoadedModelStatus(cat.modelStatus ?? null);
-      setGallery(gal);
-      setActiveItem((prev) =>
-        prev ? gal.find((g) => g.id === prev.id) ?? null : null
-      );
+      try {
+        const gal = await api.listGallery();
+        setGallery(gal);
+        setActiveItem((prev) =>
+          prev ? gal.find((g) => g.id === prev.id) ?? null : null
+        );
+      } catch {
+        // Gallery refresh lands on the next engine-ready transition;
+        // a gallery hiccup must not block the catalog (model list).
+      }
 
-      const { models, upscalers, controlNets } = buildSmartModels(cat);
+      const { upscalers, controlNets } = buildSmartModels(cat);
       const curSnap = latestSnapshotRef.current;
       if (initialCatalogLoadRef.current) {
         initialCatalogLoadRef.current = false;
@@ -1504,25 +1522,6 @@ export default function App() {
         );
       }
 
-      if (
-        !curSnap.selectedModelKey ||
-        !models.some((m) => m.key === curSnap.selectedModelKey)
-      ) {
-        const preferred =
-          models.find((m) => m.family === "anima") ??
-          models.find((m) => m.family === "sdxl") ??
-          models[0];
-        if (preferred) {
-          setSelectedModelKey(preferred.key);
-          setSteps(preferred.defaults.steps);
-          setCfgScale(preferred.defaults.cfgScale);
-          setSamplingMethod(preferred.defaults.samplingMethod);
-          setScheduler(preferred.defaults.scheduler);
-          setClipSkip(preferred.defaults.clipSkip);
-        } else {
-          setSelectedModelKey("");
-        }
-      }
     } catch (e) {
       setCatalogLoadFailed(true);
       pushError(String(e));
@@ -1817,11 +1816,13 @@ export default function App() {
     let inFlight = false;
     let fetchedLoadedOnce = false;
     let sawPreview = false;
+    let pollErrors = 0;
     const timer = setInterval(async () => {
       if (inFlight) return;
       inFlight = true;
       try {
         const res = await api.pollJob(activeJobId);
+        pollErrors = 0;
         if (!alive) return;
         const raw = res.raw;
         const st = raw.status ?? "";
@@ -1969,10 +1970,20 @@ export default function App() {
         }
       } catch (e) {
         if (!alive) return;
+        // Tolerate transient poll failures; only give up after repeated
+        // errors, then resync the gallery (the job may have completed).
+        pollErrors += 1;
+        if (pollErrors < 5) return;
         pushError(String(e));
         clearInterval(timer);
         setActiveJobId(null);
         setPreviewB64(null);
+        void api
+          .listGallery()
+          .then((g) => {
+            if (alive) setGallery(g);
+          })
+          .catch(() => {});
       } finally {
         inFlight = false;
       }
@@ -2068,7 +2079,12 @@ export default function App() {
   ]);
 
   const handleGenerate = useCallback(async () => {
-    if (!currentModel || serverStatus.state !== "ready") {
+    if (!currentModel) {
+      pushError(t.noModelsFound);
+      return;
+    }
+    if (serverStatus.state !== "ready") {
+      pushError(serverStatus.error ?? "Engine is not ready.");
       return;
     }
     const cleanPrompt = finalPrompt;
@@ -2143,21 +2159,111 @@ export default function App() {
       }
     }
 
+    // Required component slots per family (checkpoint families embed their
+    // encoders). Validated here so the user gets a named error instead of
+    // an opaque engine failure.
+    const SLOT_LABELS: Record<string, string> = {
+      clip_l: "CLIP-L",
+      clip_g: "CLIP-G",
+      t5xxl: "T5XXL",
+      llm: "LLM",
+      vae: "VAE",
+    };
+    const REQUIRED_SLOTS: Partial<Record<string, string[]>> = {
+      flux: ["clip_l", "t5xxl", "vae"],
+      sd3: ["clip_l", "clip_g", "t5xxl", "vae"],
+      anima: ["llm", "vae"],
+      qwen: ["llm", "vae"],
+      zimage: ["llm", "vae"],
+      chroma: ["t5xxl", "vae"],
+    };
+    const missingSlot = (REQUIRED_SLOTS[currentModel.family] ?? []).find(
+      (s) => !submitSlots[s]?.trim(),
+    );
+    if (missingSlot) {
+      pushError(
+        `Missing required component (${SLOT_LABELS[missingSlot] ?? missingSlot}) for ${currentModel.label}. Select it in Components.`,
+      );
+      return;
+    }
+
+    // Block missing/incompatible LoRAs instead of failing at the engine.
+    const KNOWN_LORA_BASES = new Set(["anima", "sdxl", "illustrious", "sd1"]);
+    const loraProblem = selectedLoras.find((l) => {
+      const entry = loraEntryByPath.get(l.path);
+      if (!entry) return false;
+      if (entry.missing) return true;
+      if (!KNOWN_LORA_BASES.has(entry.baseModel)) return false;
+      if (currentModel.family === "anima") return entry.baseModel !== "anima";
+      if (currentModel.family === "sdxl") {
+        return !(entry.baseModel === "sdxl" || entry.baseModel === "illustrious");
+      }
+      return false;
+    });
+    if (loraProblem) {
+      const name =
+        loraProblem.path.split(/[\\/]/).pop()?.replace(/\.safetensors$/i, "") ??
+        loraProblem.path;
+      pushError(`LoRA not available for this model: ${name}`);
+      return;
+    }
+
+    const finiteInt = (v: number, min: number, max: number, fallback: number) =>
+      Number.isFinite(v)
+        ? Math.min(max, Math.max(min, Math.round(v)))
+        : fallback;
+    const clampDimSubmit = (v: number, fallback: number) => {
+      const snapped =
+        Math.round(finiteInt(v, 256, 2048, fallback) / 64) * 64;
+      return Math.min(2048, Math.max(256, snapped));
+    };
     const submitW =
       isInpaint && inpaintExportDims && inpaintExportDims.w > 0
         ? Math.max(256, Math.round(inpaintExportDims.w / 64) * 64)
-        : width;
+        : clampDimSubmit(width, currentModel.defaults.width);
     const submitH =
       isInpaint && inpaintExportDims && inpaintExportDims.h > 0
         ? Math.max(256, Math.round(inpaintExportDims.h / 64) * 64)
-        : height;
+        : clampDimSubmit(height, currentModel.defaults.height);
+    const submitSteps = finiteInt(steps, 1, 100, currentModel.defaults.steps);
+    const submitCfg = Number.isFinite(cfgScale)
+      ? Math.min(30, Math.max(0, cfgScale))
+      : currentModel.defaults.cfgScale;
+    const submitSeed = Number.isFinite(seed)
+      ? Math.max(
+          -9007199254740991,
+          Math.min(9007199254740991, Math.round(seed)),
+        )
+      : -1;
+    const submitSampler = samplers.includes(samplingMethod)
+      ? samplingMethod
+      : currentModel.defaults.samplingMethod;
+    const submitScheduler = schedulers.includes(scheduler)
+      ? scheduler
+      : currentModel.defaults.scheduler;
+    const submitClipSkip =
+      currentModel.family === "sdxl" || currentModel.family === "sd1"
+        ? finiteInt(clipSkip, -1, 4, currentModel.defaults.clipSkip)
+        : -1;
+    const submitLoras = selectedLoras.map((l) => ({
+      path: l.path,
+      multiplier: Number.isFinite(l.multiplier)
+        ? Math.round(Math.min(3, Math.max(-3, l.multiplier)) * 100) / 100
+        : 1,
+    }));
+    const submitHires =
+      !isInpaint &&
+      hires.enabled &&
+      hiresUpscalers.some((u) => u.name === hires.upscaler)
+        ? { ...hires }
+        : null;
 
     const cleanFaceFix: DetailerOptions | null =
-      !isInpaint && faceFix.enabled
+      !isInpaint && faceFix.enabled && catalog?.detectorsReady?.face
         ? { ...faceFix, promptOverride: stripPromptComments(faceFix.promptOverride) }
         : null;
     const cleanHandFix: DetailerOptions | null =
-      !isInpaint && handFix.enabled
+      !isInpaint && handFix.enabled && catalog?.detectorsReady?.hand
         ? { ...handFix, promptOverride: stripPromptComments(handFix.promptOverride) }
         : null;
 
@@ -2191,17 +2297,14 @@ export default function App() {
         modelSlots: submitSlots,
         width: submitW,
         height: submitH,
-        steps,
-        cfgScale,
-        samplingMethod,
-        scheduler,
-        clipSkip:
-          currentModel.family === "sdxl" || currentModel.family === "sd1"
-            ? clipSkip
-            : -1,
-        seed,
-        batchCount: isInpaint ? 1 : batchCount,
-        loras: selectedLoras.map((l) => ({ ...l })),
+        steps: submitSteps,
+        cfgScale: submitCfg,
+        samplingMethod: submitSampler,
+        scheduler: submitScheduler,
+        clipSkip: submitClipSkip,
+        seed: submitSeed,
+        batchCount: isInpaint ? 1 : finiteInt(batchCount, 1, 8, 1),
+        loras: submitLoras,
         initImage: submitInitImage,
         maskImage: isInpaint ? inpaintMaskDataUrl : null,
         refImages: submitRefImages,
@@ -2210,7 +2313,7 @@ export default function App() {
         controlType: submitControlType,
         strength: isInpaint ? inpaintStrength : strength,
         preview: effectivePreview,
-        hires: !isInpaint && hires.enabled ? { ...hires } : null,
+        hires: submitHires,
         faceFix: cleanFaceFix,
         handFix: cleanHandFix,
         vaeTiling,
@@ -2276,6 +2379,11 @@ export default function App() {
     faceFix,
     handFix,
     t,
+    samplers,
+    schedulers,
+    hiresUpscalers,
+    catalog,
+    serverStatus.error,
   ]);
 
   const handleRunRefine = async () => {
@@ -6770,10 +6878,11 @@ export default function App() {
                       <input
                         type="checkbox"
                         checked={faceFix.enabled}
+                        disabled={!catalog?.detectorsReady?.face}
                         onChange={(e) =>
                           setFaceFix({ ...faceFix, enabled: e.target.checked })
                         }
-                        className="h-3.5 w-3.5 accent-indigo-500"
+                        className="h-3.5 w-3.5 accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
                       />
                     </label>
                     {faceFix.enabled && (
@@ -6859,10 +6968,11 @@ export default function App() {
                       <input
                         type="checkbox"
                         checked={handFix.enabled}
+                        disabled={!catalog?.detectorsReady?.hand}
                         onChange={(e) =>
                           setHandFix({ ...handFix, enabled: e.target.checked })
                         }
-                        className="h-3.5 w-3.5 accent-indigo-500"
+                        className="h-3.5 w-3.5 accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
                       />
                     </label>
                     {handFix.enabled && (
