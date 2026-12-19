@@ -111,7 +111,9 @@ export function PromptLayersEditor({
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const innerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
-  const pendingNameFocusRef = useRef(false);
+  // Layer id whose collapsed summary button had focus when expansion
+  // unmounted it; focus is restored only if that layer is the selected one.
+  const pendingNameFocusRef = useRef<string | null>(null);
   const lastAutoHeightRef = useRef(0);
   const lastWidthRef = useRef(-1);
 
@@ -128,10 +130,14 @@ export function PromptLayersEditor({
   // the section, which unmounts that button; move focus to the name input
   // instead of dropping it to <body>.
   useEffect(() => {
-    if (!active || !pendingNameFocusRef.current) return;
-    pendingNameFocusRef.current = false;
-    nameInputRef.current?.focus();
-    nameInputRef.current?.select();
+    if (!active) return;
+    const pendingId = pendingNameFocusRef.current;
+    if (pendingId === null) return;
+    pendingNameFocusRef.current = null;
+    if (selected && pendingId === selected.id) {
+      nameInputRef.current?.focus();
+      nameInputRef.current?.select();
+    }
   }, [active, selected?.id]);
 
   // Keep the highlighted row in sync with externally restored state
@@ -588,7 +594,12 @@ export function PromptLayersEditor({
                     type="button"
                     onClick={() => selectRow(layer)}
                     onFocus={() => {
-                      if (!active) pendingNameFocusRef.current = true;
+                      pendingNameFocusRef.current = layer.id;
+                    }}
+                    onBlur={() => {
+                      if (pendingNameFocusRef.current === layer.id) {
+                        pendingNameFocusRef.current = null;
+                      }
                     }}
                     className="flex min-w-0 flex-1 items-center gap-2 text-left"
                   >
