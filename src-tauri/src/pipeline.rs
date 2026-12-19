@@ -16,6 +16,9 @@ const MCP_JOB_CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct LoraSelection {
     pub path: String,
     pub multiplier: f32,
+    /// Disabled LoRAs stay selected in the UI but are not sent to the engine.
+    #[serde(default = "default_layer_enabled")]
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -206,7 +209,8 @@ pub fn resolve_seed(seed: i64) -> i64 {
 pub fn build_lora_json(loras: &[LoraSelection]) -> Value {
     let mut arr = Vec::new();
     for l in loras {
-        if !l.path.trim().is_empty()
+        if l.enabled
+            && !l.path.trim().is_empty()
             && l.multiplier.is_finite()
             && l.multiplier.abs() > 0.001
         {

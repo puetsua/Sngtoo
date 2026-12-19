@@ -2191,6 +2191,7 @@ export default function App() {
     // Block missing/incompatible LoRAs instead of failing at the engine.
     const KNOWN_LORA_BASES = new Set(["anima", "sdxl", "illustrious", "sd1"]);
     const loraProblem = selectedLoras.find((l) => {
+      if (l.enabled === false) return false;
       const entry = loraEntryByPath.get(l.path);
       if (!entry) return false;
       if (entry.missing) return true;
@@ -2251,6 +2252,7 @@ export default function App() {
       multiplier: Number.isFinite(l.multiplier)
         ? Math.round(Math.min(3, Math.max(-3, l.multiplier)) * 100) / 100
         : 1,
+      enabled: l.enabled !== false,
     }));
     const submitHires =
       !isInpaint &&
@@ -3131,7 +3133,11 @@ export default function App() {
                 disp.endsWith(norm)
               );
             });
-            return { path: hit?.path ?? l.path.trim(), multiplier: l.multiplier };
+            return {
+              path: hit?.path ?? l.path.trim(),
+              multiplier: l.multiplier,
+              enabled: l.enabled !== false,
+            };
           });
 
         const nextHires: HiresOptions = isPlainObject(d.hires)
@@ -4561,7 +4567,7 @@ export default function App() {
     setSelectedLoras((prev) =>
       prev.some((l) => l.path === path)
         ? prev.filter((l) => l.path !== path)
-        : [...prev, { path, multiplier: 0.8 }]
+        : [...prev, { path, multiplier: 0.8, enabled: true }]
     );
   };
 
@@ -5913,6 +5919,7 @@ export default function App() {
                             ?.replace(/\.safetensors$/i, "");
                           const entry = loraEntryByPath.get(l.path);
                           const missing = entry?.missing === true;
+                          const enabled = l.enabled !== false;
                           const displayName =
                             loraDisplayNames[l.path] ||
                             entry?.outputName?.trim() ||
@@ -5925,13 +5932,43 @@ export default function App() {
                                 missing
                                   ? "border-red-500/30 bg-red-500/5"
                                   : "border-white/6 bg-[#151821]"
-                              }`}
+                              } ${enabled ? "" : "opacity-55"}`}
                             >
+                              {!mergedPreviewOnly && (
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={enabled}
+                                  aria-label={`${displayName} ${enabled ? "on" : "off"}`}
+                                  onClick={() =>
+                                    setSelectedLoras((prev) =>
+                                      prev.map((x) =>
+                                        x.path === l.path
+                                          ? { ...x, enabled: !enabled }
+                                          : x,
+                                      ),
+                                    )
+                                  }
+                                  className={`relative h-4 w-7 shrink-0 rounded-full transition ${
+                                    enabled ? "bg-indigo-500" : "bg-[#2c303b]"
+                                  }`}
+                                >
+                                  <span
+                                    className={`absolute top-0.5 h-3 w-3 rounded-full transition ${
+                                      enabled
+                                        ? "right-0.5 bg-white"
+                                        : "left-0.5 bg-zinc-400"
+                                    }`}
+                                  />
+                                </button>
+                              )}
                               <span
                                 className={`flex min-w-0 flex-1 items-center gap-1 truncate text-xs font-semibold ${
                                   missing
                                     ? "text-red-300 line-through"
-                                    : "text-zinc-200"
+                                    : enabled
+                                      ? "text-zinc-200"
+                                      : "text-zinc-500 line-through"
                                 }`}
                                 title={
                                   missing
@@ -5947,7 +5984,11 @@ export default function App() {
                                 <span className="truncate">{displayName}</span>
                               </span>
                               {mergedPreviewOnly ? (
-                                <span className="shrink-0 font-mono text-2xs text-indigo-300">
+                                <span
+                                  className={`shrink-0 font-mono text-2xs ${
+                                    enabled ? "text-indigo-300" : "text-zinc-500"
+                                  }`}
+                                >
                                   {l.multiplier.toFixed(2)}
                                 </span>
                               ) : (
@@ -5957,6 +5998,7 @@ export default function App() {
                                     min={-1.5}
                                     max={2}
                                     step={0.05}
+                                    disabled={!enabled}
                                     value={l.multiplier}
                                     onChange={(e) =>
                                       setSelectedLoras((prev) =>
@@ -5967,8 +6009,9 @@ export default function App() {
                                         )
                                       )
                                     }
-                                    className="h-1 min-w-16 flex-1 cursor-pointer"
+                                    className="h-1 min-w-16 flex-1 cursor-pointer disabled:cursor-not-allowed"
                                   />
+                                  {enabled ? (
                                   <LoraWeightInput
                                     value={l.multiplier}
                                     onChange={(nextVal) =>
@@ -5982,6 +6025,11 @@ export default function App() {
                                     }
                                     className="w-12 shrink-0 rounded border border-white/8 bg-[#0c0d11] px-1 py-0.5 text-right font-mono text-2xs text-indigo-300 outline-none focus:border-indigo-400/60"
                                   />
+                                  ) : (
+                                    <span className="w-12 shrink-0 rounded border border-white/8 bg-[#0c0d11] px-1 py-0.5 text-right font-mono text-2xs text-zinc-500">
+                                      {l.multiplier.toFixed(2)}
+                                    </span>
+                                  )}
                                   <button
                                     onClick={() => toggleLora(l.path)}
                                     className="shrink-0 text-zinc-500 hover:text-red-400"

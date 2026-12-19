@@ -242,6 +242,8 @@ export interface CatalogResponse {
 export interface LoraSelection {
   path: string;
   multiplier: number;
+  /** Disabled LoRAs stay in the list but are not sent to the engine. */
+  enabled?: boolean;
 }
 
 export interface HiresOptions {
