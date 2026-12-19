@@ -1052,8 +1052,6 @@ export default function App() {
       copySuffix: t.promptLayersCopySuffix,
       duplicate: t.promptLayersDuplicate,
       delete: t.promptLayersDelete,
-      lock: t.promptLayersLock,
-      unlock: t.promptLayersUnlock,
       empty: t.promptLayersEmpty,
       namePlaceholder: t.promptLayersNamePlaceholder,
       cut: t.cut,
@@ -2544,8 +2542,14 @@ export default function App() {
     if (sidebarScrollRef.current) {
       tab.sidebarScrollTop = sidebarScrollRef.current.scrollTop;
     }
-    tab.promptCursor = captureCursorState(promptTextareaRef.current);
-    tab.negativeCursor = captureCursorState(negativeTextareaRef.current);
+    // The inactive section's textarea is unmounted; keep its last stored
+    // cursor instead of overwriting it with null.
+    if (promptTextareaRef.current) {
+      tab.promptCursor = captureCursorState(promptTextareaRef.current);
+    }
+    if (negativeTextareaRef.current) {
+      tab.negativeCursor = captureCursorState(negativeTextareaRef.current);
+    }
     tab.attachments = cloneAttachments(attachmentsRef.current);
   }, []);
 
@@ -4490,9 +4494,7 @@ export default function App() {
   const insertLoraTrigger = useCallback(
     (trigger: string) => {
       setPositiveLayers((prev) => {
-        const editable = [...prev]
-          .reverse()
-          .find((l) => l.enabled && !l.locked);
+        const editable = [...prev].reverse().find((l) => l.enabled);
         if (!editable) {
           return [
             ...prev.map((layer) => ({ ...layer, collapsed: true })),

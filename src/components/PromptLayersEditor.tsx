@@ -12,10 +12,8 @@ import { flushSync } from "react-dom";
 import {
   Copy,
   GripVertical,
-  Lock,
   Plus,
   Trash2,
-  Unlock,
 } from "lucide-react";
 import type { PromptLayer } from "../types";
 import { toggleLineComments } from "../utils/promptComments";
@@ -61,8 +59,6 @@ export interface PromptLayerLabels {
   copySuffix: string;
   duplicate: string;
   delete: string;
-  lock: string;
-  unlock: string;
   empty: string;
   namePlaceholder: string;
   cut: string;
@@ -114,6 +110,10 @@ export function PromptLayersEditor({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const innerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+  // Layer id whose collapsed summary button had focus when expansion
+  // unmounted it; focus is restored only if that layer is the selected one.
+  const pendingNameFocusRef = useRef<string | null>(null);
   const lastAutoHeightRef = useRef(0);
   const lastWidthRef = useRef(-1);
 
@@ -122,9 +122,23 @@ export function PromptLayersEditor({
     layers.find((l) => !l.collapsed) ??
     layers[0] ??
     null;
-  // Only the active (selected) layer is expanded; there is no manual
-  // per-layer collapse anymore.
-  const expandedLayer = selected;
+  // Only the active (selected) layer of the active section is expanded;
+  // the neighboring section stays collapsed.
+  const expandedLayer = active ? selected : null;
+
+  // Focusing the inactive section's collapsed selected-row button activates
+  // the section, which unmounts that button; move focus to the name input
+  // instead of dropping it to <body>.
+  useEffect(() => {
+    if (!active) return;
+    const pendingId = pendingNameFocusRef.current;
+    if (pendingId === null) return;
+    pendingNameFocusRef.current = null;
+    if (selected && pendingId === selected.id) {
+      nameInputRef.current?.focus();
+      nameInputRef.current?.select();
+    }
+  }, [active, selected?.id]);
 
   // Keep the highlighted row in sync with externally restored state
   // (session restore, tab switch, undo/redo, applying image settings).
@@ -238,7 +252,7 @@ export function PromptLayersEditor({
     const copy = createPromptLayer(
       `${layer.name} ${labels.copySuffix}`.trim(),
       layer.content,
-      { enabled: layer.enabled, locked: false, collapsed: false }
+      { enabled: layer.enabled, collapsed: false }
     );
     const next = [...expandOnly(copy.id)];
     next.splice(idx + 1, 0, copy);
@@ -247,7 +261,6 @@ export function PromptLayersEditor({
   };
 
   const deleteLayer = (layer: PromptLayer) => {
-    if (layer.locked) return;
     const idx = layers.findIndex((l) => l.id === layer.id);
     if (idx < 0) return;
     const rest = layers.filter((l) => l.id !== layer.id);
@@ -273,12 +286,6 @@ export function PromptLayersEditor({
     const fromIdx = layers.findIndex((l) => l.id === fromId);
     const toIdx = layers.findIndex((l) => l.id === toId);
     if (fromIdx < 0 || toIdx < 0) return false;
-    if (layers[fromIdx].locked || layers[toIdx].locked) return false;
-    const lo = Math.min(fromIdx, toIdx);
-    const hi = Math.max(fromIdx, toIdx);
-    for (let i = lo; i <= hi; i += 1) {
-      if (layers[i].locked) return false;
-    }
     return true;
   };
 
@@ -369,7 +376,7 @@ export function PromptLayersEditor({
       {
         label: labels.cut,
         shortcut: "Ctrl+X",
-        disabled: layer.locked || !hasSelection,
+        disabled: !hasSelection,
         onSelect: () => void cut(),
       },
       {
@@ -381,7 +388,6 @@ export function PromptLayersEditor({
       {
         label: labels.paste,
         shortcut: "Ctrl+V",
-        disabled: layer.locked,
         onSelect: () => void paste(),
       },
       { separator: true },
@@ -398,7 +404,6 @@ export function PromptLayersEditor({
       {
         label: labels.toggleComment,
         shortcut: "Ctrl+/",
-        disabled: layer.locked,
         onSelect: () => {
           const next = toggleLineComments(
             layer.content,
@@ -434,7 +439,6 @@ export function PromptLayersEditor({
       },
       {
         label: labels.delete,
-        disabled: layer.locked,
         danger: true,
         onSelect: () => deleteLayer(layer),
       },
@@ -448,12 +452,6 @@ export function PromptLayersEditor({
         label: labels.moveDown,
         disabled: !next || !canDropOn(layer.id, next.id),
         onSelect: () => moveLayer(layer, 1),
-      },
-      { separator: true },
-      {
-        label: layer.locked ? labels.unlock : labels.lock,
-        onSelect: () =>
-          updateLayer(layer.id, { locked: !layer.locked }),
       },
     ];
     onOpenContextMenu(x, y, items);
@@ -485,7 +483,7 @@ export function PromptLayersEditor({
         {layers.map((layer) => {
           const isCurrent = selected?.id === layer.id;
           const isSelected = active && isCurrent;
-          const expanded = isCurrent;
+          const expanded = active && isCurrent;
           const summary = layerSummary(layer);
           return (
             <div
@@ -520,12 +518,8 @@ export function PromptLayersEditor({
                 }`}
               >
                 <span
-                  draggable={!layer.locked}
+                  draggable
                   onDragStart={(e) => {
-                    if (layer.locked) {
-                      e.preventDefault();
-                      return;
-                    }
                     setDraggingId(layer.id);
                     e.dataTransfer.effectAllowed = "move";
                     e.dataTransfer.setData("text/plain", layer.id);
@@ -535,11 +529,7 @@ export function PromptLayersEditor({
                     setDragOverId(null);
                   }}
                   title={dragLabel}
-                  className={`flex h-5 w-4 shrink-0 items-center justify-center transition-opacity ${
-                    layer.locked
-                      ? "cursor-not-allowed text-zinc-700 opacity-40"
-                      : "cursor-grab text-zinc-600 opacity-0 hover:text-zinc-400 group-hover:opacity-100 group-focus-within:opacity-100 active:cursor-grabbing"
-                  }`}
+                  className="flex h-5 w-4 shrink-0 cursor-grab items-center justify-center text-zinc-600 opacity-0 transition-opacity hover:text-zinc-400 group-hover:opacity-100 group-focus-within:opacity-100 active:cursor-grabbing"
                 >
                   <GripVertical className="h-3.5 w-3.5" />
                 </span>
@@ -567,22 +557,17 @@ export function PromptLayersEditor({
                   <>
                     <div
                       title={labels.namePlaceholder}
-                      className={`flex min-w-0 flex-1 items-center border-b px-0.5 py-0.5 transition ${
-                        layer.locked
-                          ? "border-transparent opacity-60"
-                          : "border-transparent hover:border-white/15 focus-within:border-indigo-400/60"
-                      }`}
+                      className="flex min-w-0 flex-1 items-center border-b border-transparent px-0.5 py-0.5 transition hover:border-white/15 focus-within:border-indigo-400/60"
                     >
                       <input
+                        ref={nameInputRef}
                         value={layer.name}
-                        readOnly={layer.locked}
-                        disabled={layer.locked}
                         onChange={(e) =>
                           updateLayer(layer.id, { name: e.target.value })
                         }
                         placeholder={labels.namePlaceholder}
                         aria-label={labels.namePlaceholder}
-                        className="min-w-0 flex-1 bg-transparent text-xs font-medium text-zinc-100 outline-none placeholder-zinc-600 disabled:cursor-not-allowed"
+                        className="min-w-0 flex-1 bg-transparent text-xs font-medium text-zinc-100 outline-none placeholder-zinc-600"
                       />
                     </div>
                     <button
@@ -597,14 +582,9 @@ export function PromptLayersEditor({
                     <button
                       type="button"
                       onClick={() => deleteLayer(layer)}
-                      disabled={layer.locked}
                       title={labels.delete}
                       aria-label={labels.delete}
-                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition ${
-                        layer.locked
-                          ? "cursor-not-allowed opacity-30 hover:bg-transparent hover:text-zinc-500"
-                          : "opacity-0 hover:bg-white/6 hover:text-red-400 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
-                      }`}
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 opacity-0 transition hover:bg-white/6 hover:text-red-400 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -613,6 +593,14 @@ export function PromptLayersEditor({
                   <button
                     type="button"
                     onClick={() => selectRow(layer)}
+                    onFocus={() => {
+                      pendingNameFocusRef.current = layer.id;
+                    }}
+                    onBlur={() => {
+                      if (pendingNameFocusRef.current === layer.id) {
+                        pendingNameFocusRef.current = null;
+                      }
+                    }}
                     className="flex min-w-0 flex-1 items-center gap-2 text-left"
                   >
                     <span
@@ -633,27 +621,6 @@ export function PromptLayersEditor({
                     </span>
                   </button>
                 )}
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateLayer(layer.id, { locked: !layer.locked })
-                  }
-                  title={layer.locked ? labels.unlock : labels.lock}
-                  aria-label={layer.locked ? labels.unlock : labels.lock}
-                  aria-pressed={layer.locked}
-                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition hover:bg-white/6 focus-visible:opacity-100 ${
-                    layer.locked
-                      ? "text-amber-400"
-                      : "text-zinc-600 opacity-0 hover:text-zinc-300 group-hover:opacity-100 group-focus-within:opacity-100"
-                  }`}
-                >
-                  {layer.locked ? (
-                    <Lock className="h-3.5 w-3.5" />
-                  ) : (
-                    <Unlock className="h-3.5 w-3.5" />
-                  )}
-                </button>
               </div>
 
               {expanded && (
@@ -662,8 +629,6 @@ export function PromptLayersEditor({
                     ref={setTextareaRef}
                     rows={1}
                     value={layer.content}
-                    readOnly={layer.locked}
-                    disabled={layer.locked}
                     onChange={(e) =>
                       updateLayer(layer.id, { content: e.target.value })
                     }
@@ -673,16 +638,13 @@ export function PromptLayersEditor({
                       openTextareaMenu(layer, e.currentTarget, e.clientX, e.clientY);
                     }}
                     onKeyDown={(e) => {
-                      if (!layer.locked) {
-                        handlePromptWeightShortcut(
-                          e,
-                          e.currentTarget.value,
-                          (content) => updateLayer(layer.id, { content })
-                        );
-                      }
+                      handlePromptWeightShortcut(
+                        e,
+                        e.currentTarget.value,
+                        (content) => updateLayer(layer.id, { content })
+                      );
                       if ((e.ctrlKey || e.metaKey) && e.key === "/") {
                         e.preventDefault();
-                        if (layer.locked) return;
                         const el = e.currentTarget;
                         const next = toggleLineComments(
                           layer.content,
@@ -696,9 +658,7 @@ export function PromptLayersEditor({
                       }
                     }}
                     placeholder={placeholder}
-                    className={`block min-h-[46px] w-full resize-y rounded-lg border border-white/10 bg-[#0c0d11] p-2.5 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-400/60 disabled:cursor-not-allowed disabled:opacity-70 disabled:focus:border-white/10 ${
-                      layer.locked ? "text-zinc-400" : ""
-                    }`}
+                    className="block min-h-[46px] w-full resize-y rounded-lg border border-white/10 bg-[#0c0d11] p-2.5 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-400/60"
                   />
                 </div>
               )}
