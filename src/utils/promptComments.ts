@@ -88,7 +88,8 @@ export function toggleLineComments(
   selStart: number,
   selEnd: number
 ): { value: string; selStart: number; selEnd: number } {
-  const lineStart = value.lastIndexOf("\n", Math.max(0, selStart - 1)) + 1;
+  const lineStart =
+    selStart === 0 ? 0 : value.lastIndexOf("\n", selStart - 1) + 1;
   const endLookup =
     selEnd > selStart && value[selEnd - 1] === "\n" ? selEnd - 1 : selEnd;
   const nextNl = value.indexOf("\n", endLookup);

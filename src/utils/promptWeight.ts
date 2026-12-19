@@ -92,7 +92,9 @@ function findEnclosingGroup(
       }
       const group = parseGroupAt(value, i);
       if (!group) continue;
-      if (group.close < coreEnd) continue;
+      // group.close is inclusive while coreEnd is exclusive, so a selection
+      // ending exactly on the closing paren still belongs to this group.
+      if (group.close < coreEnd - 1) continue;
       if (group.explicit) return group;
       // Unweighted parentheses only apply when the whole group content is
       // selected; a partial word inside `(a b)` should wrap just that word.

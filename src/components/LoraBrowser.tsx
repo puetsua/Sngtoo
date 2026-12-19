@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -20,6 +20,7 @@ import type { TranslationDict } from "../i18n";
 import type { CivitaiInfo, LoraIndexEntry, LoraSelection } from "../types";
 import {
   civitaiImageUrl,
+  clearCivitaiCache,
   fetchCivitaiInfo,
   getCachedCivitai,
 } from "../utils/civitai";
@@ -119,9 +120,9 @@ function compatStatus(base: string, family?: string): Compat {
 const thumbCache = new Map<string, string | null>();
 const thumbPending = new Map<string, Promise<string | null>>();
 
-function useLoraThumb(path: string, hasThumbnail: boolean) {
+function useLoraThumb(path: string, hasThumbnail: boolean, cacheKey: string = path) {
   const [thumb, setThumb] = useState<string | null | undefined>(() =>
-    thumbCache.has(path) ? thumbCache.get(path) : undefined
+    thumbCache.has(cacheKey) ? thumbCache.get(cacheKey) : undefined
   );
 
   useEffect(() => {
@@ -129,26 +130,29 @@ function useLoraThumb(path: string, hasThumbnail: boolean) {
       setThumb(null);
       return;
     }
-    if (thumbCache.has(path)) {
-      setThumb(thumbCache.get(path) ?? null);
+    if (thumbCache.has(cacheKey)) {
+      setThumb(thumbCache.get(cacheKey) ?? null);
       return;
     }
+    // Reset stale state from the previous entry while loading.
+    setThumb(undefined);
     let alive = true;
-    let pending = thumbPending.get(path);
+    let pending = thumbPending.get(cacheKey);
     if (!pending) {
       pending = api
         .getLoraThumbnail(path)
         .then((res) => {
-          thumbCache.set(path, res ?? null);
-          thumbPending.delete(path);
+          // Only cache real thumbnails; null/failures must be retryable
+          // (e.g. after a preview file is added and Rescan is clicked).
+          if (res) thumbCache.set(cacheKey, res);
+          thumbPending.delete(cacheKey);
           return res ?? null;
         })
         .catch(() => {
-          thumbCache.set(path, null);
-          thumbPending.delete(path);
+          thumbPending.delete(cacheKey);
           return null;
         });
-      thumbPending.set(path, pending);
+      thumbPending.set(cacheKey, pending);
     }
     pending.then((res) => {
       if (alive) setThumb(res);
@@ -156,14 +160,14 @@ function useLoraThumb(path: string, hasThumbnail: boolean) {
     return () => {
       alive = false;
     };
-  }, [path, hasThumbnail]);
+  }, [path, hasThumbnail, cacheKey]);
 
   return thumb;
 }
 
-function useCivitaiInfo(path: string, enabled: boolean) {
+function useCivitaiInfo(path: string, enabled: boolean, cacheKey: string = path) {
   const [info, setInfo] = useState<CivitaiInfo | null | undefined>(() =>
-    enabled ? getCachedCivitai(path) : undefined
+    enabled ? getCachedCivitai(path, cacheKey) : undefined
   );
 
   useEffect(() => {
@@ -171,21 +175,27 @@ function useCivitaiInfo(path: string, enabled: boolean) {
       setInfo(undefined);
       return;
     }
-    const cached = getCachedCivitai(path);
+    const cached = getCachedCivitai(path, cacheKey);
     if (cached !== undefined) {
       setInfo(cached);
       return;
     }
+    // Reset stale info from the previous entry while loading.
+    setInfo(undefined);
     let alive = true;
-    void fetchCivitaiInfo(path).then((res) => {
+    void fetchCivitaiInfo(path, cacheKey).then((res) => {
       if (alive) setInfo(res);
     });
     return () => {
       alive = false;
     };
-  }, [path, enabled]);
+  }, [path, enabled, cacheKey]);
 
   return enabled ? info ?? null : null;
+}
+
+function loraCacheKey(entry: LoraIndexEntry): string {
+  return `${entry.path}|${entry.modifiedTs}:${entry.sizeBytes}`;
 }
 
 function LoraThumb({
@@ -203,7 +213,11 @@ function LoraThumb({
   civitaiEnabled?: boolean;
   children?: React.ReactNode;
 }) {
-  const localThumb = useLoraThumb(entry.path, entry.hasThumbnail && !entry.missing);
+  const localThumb = useLoraThumb(
+    entry.path,
+    entry.hasThumbnail && !entry.missing,
+    `${loraCacheKey(entry)}|${entry.thumbnailSource ?? ""}`,
+  );
   const [inView, setInView] = useState(large);
   const holderRef = useRef<HTMLDivElement | null>(null);
 
@@ -233,7 +247,11 @@ function LoraThumb({
     !entry.missing &&
     localThumb === null &&
     (large || inView);
-  const civitai = useCivitaiInfo(entry.path, shouldFetchCivitai);
+  const civitai = useCivitaiInfo(
+    entry.path,
+    shouldFetchCivitai,
+    loraCacheKey(entry),
+  );
   const remoteUrl =
     civitaiEnabled && !localThumb && civitai?.images?.length
       ? civitaiImageUrl(civitai.images[0], large ? 900 : 450)
@@ -330,6 +348,29 @@ export function LoraBrowser({
     "recent"
   );
   const [view, setView] = useState<"grid" | "list">("grid");
+  // Selection is staged locally and only committed on Done, so Cancel
+  // (and Escape/backdrop close) can discard changes.
+  const [stagedPaths, setStagedPaths] = useState<Set<string>>(
+    () => new Set(selectedLoras.map((l) => l.path))
+  );
+  const toggleStaged = useCallback((path: string) => {
+    setStagedPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  }, []);
+  const commitAndClose = useCallback(() => {
+    const original = new Map(selectedLoras.map((l) => [l.path, l]));
+    for (const path of stagedPaths) {
+      if (!original.has(path)) onToggle(path);
+    }
+    for (const path of original.keys()) {
+      if (!stagedPaths.has(path)) onToggle(path);
+    }
+    onClose();
+  }, [selectedLoras, stagedPaths, onToggle, onClose]);
   const [detailPath, setDetailPath] = useState<string | null>(null);
   const [leftOpen, setLeftOpen] = useState(leftOpenDefault);
   const [rightOpen, setRightOpen] = useState(rightOpenDefault);
@@ -355,10 +396,13 @@ export function LoraBrowser({
   }, [onClose]);
 
   const selectedMap = useMemo(() => {
+    const original = new Map(selectedLoras.map((l) => [l.path, l]));
     const map = new Map<string, LoraSelection>();
-    for (const l of selectedLoras) map.set(l.path, l);
+    for (const path of stagedPaths) {
+      map.set(path, original.get(path) ?? { path, multiplier: 1 });
+    }
     return map;
-  }, [selectedLoras]);
+  }, [selectedLoras, stagedPaths]);
 
   const entryByPath = useMemo(() => {
     const map = new Map<string, LoraIndexEntry>();
@@ -447,7 +491,8 @@ export function LoraBrowser({
 
   const activeCivitai = useCivitaiInfo(
     activeEntry?.path ?? "",
-    civitaiEnabled && !!activeEntry && !activeEntry.missing
+    civitaiEnabled && !!activeEntry && !activeEntry.missing,
+    activeEntry ? loraCacheKey(activeEntry) : ""
   );
   const detailTriggers = activeEntry
     ? activeEntry.triggers.length > 0
@@ -457,7 +502,7 @@ export function LoraBrowser({
 
   const handleCardClick = (entry: LoraIndexEntry) => {
     setDetailPath(entry.path);
-    if (!entry.missing) onToggle(entry.path);
+    if (!entry.missing) toggleStaged(entry.path);
   };
 
   return (
@@ -503,7 +548,12 @@ export function LoraBrowser({
           <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={onRefresh}
+              onClick={() => {
+                thumbCache.clear();
+                thumbPending.clear();
+                clearCivitaiCache();
+                onRefresh();
+              }}
               disabled={loading}
               title={t.loraRescan}
               className="grid h-7 w-7 place-items-center rounded-md text-zinc-400 transition hover:bg-white/5 hover:text-white disabled:opacity-50"
@@ -761,6 +811,7 @@ export function LoraBrowser({
                     }
                   >
                     <LoraThumb
+                      key={activeEntry.path}
                       entry={activeEntry}
                       large
                       rounded="rounded-lg"
@@ -878,7 +929,7 @@ export function LoraBrowser({
                   {!activeEntry.missing && (
                     <button
                       type="button"
-                      onClick={() => onToggle(activeEntry.path)}
+                      onClick={() => toggleStaged(activeEntry.path)}
                       className={`w-full rounded-md px-3 py-1.5 text-xs font-semibold transition ${
                         activeSelection
                           ? "border border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10"
@@ -909,7 +960,7 @@ export function LoraBrowser({
           </button>
           <button
             type="button"
-            onClick={onClose}
+            onClick={commitAndClose}
             className="rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-400"
           >
             {t.loraDone}

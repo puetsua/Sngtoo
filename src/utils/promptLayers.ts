@@ -43,7 +43,8 @@ export function clonePromptLayers(layers: PromptLayer[]): PromptLayer[] {
 export function normalizePromptLayers(
   raw: unknown,
   fallbackText: string,
-  fallbackName: string
+  fallbackName: string,
+  unnamedLayerName: (n: number) => string = (n) => `圖層 ${n}`
 ): PromptLayer[] {
   if (Array.isArray(raw)) {
     const seen = new Set<string>();
@@ -67,7 +68,7 @@ export function normalizePromptLayers(
         name:
           typeof item.name === "string" && item.name.trim()
             ? item.name
-            : `圖層 ${out.length + 1}`,
+            : unnamedLayerName(out.length + 1),
         content: typeof item.content === "string" ? item.content : "",
         enabled: item.enabled !== false,
         locked: item.locked === true,
@@ -77,7 +78,7 @@ export function normalizePromptLayers(
     }
     if (out.length > 0) return out;
   }
-  return layersFromPromptText(fallbackText, fallbackName);
+  return layersFromPromptText(fallbackText, fallbackName, unnamedLayerName);
 }
 
 /**
@@ -87,7 +88,8 @@ export function normalizePromptLayers(
  */
 export function layersFromPromptText(
   text: string,
-  fallbackName = "提示詞"
+  fallbackName = "提示詞",
+  unnamedLayerName: (n: number) => string = (n) => `圖層 ${n}`
 ): PromptLayer[] {
   const normalized = text.replace(/\r\n/g, "\n");
   if (!normalized.trim()) {
@@ -107,7 +109,7 @@ export function layersFromPromptText(
       }
       const label = m[1].trim();
       current = {
-        name: label || `圖層 ${groups.length + 1}`,
+        name: label || unnamedLayerName(groups.length + 1),
         lines: [],
       };
       sawHeading = true;
@@ -122,7 +124,7 @@ export function layersFromPromptText(
     return [createPromptLayer(fallbackName, normalized.trim())];
   }
   return groups.map((g, i) =>
-    createPromptLayer(g.name || `圖層 ${i + 1}`, g.lines.join("\n").trim())
+    createPromptLayer(g.name || unnamedLayerName(i + 1), g.lines.join("\n").trim())
   );
 }
 

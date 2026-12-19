@@ -261,7 +261,10 @@ interface ClosedTabEntry {
   createTab: CreateTab;
   dirty: boolean;
   draft?: EditorSnapshot;
+  attachments?: PersistedAttachments;
 }
+
+type PersistedAttachments = Omit<TabAttachments, "inpaintStrokesCanvas">;
 
 interface PersistedSessionTab {
   path: string | null;
@@ -270,6 +273,7 @@ interface PersistedSessionTab {
   createTab?: CreateTab;
   dirty?: boolean;
   draft?: EditorSnapshot;
+  attachments?: PersistedAttachments;
 }
 
 interface PersistedSession {
@@ -316,6 +320,82 @@ function cloneAttachments(att: TabAttachments): TabAttachments {
     inpaintPadding: { ...att.inpaintPadding },
     inpaintExportDims: att.inpaintExportDims
       ? { ...att.inpaintExportDims }
+      : null,
+  };
+}
+
+// Session files should stay a reasonable size: drop oversized data URLs.
+const MAX_PERSISTED_ATTACHMENT_CHARS = 16_000_000;
+
+function capPersistedAttachment(v: string | null): string | null {
+  return v && v.length <= MAX_PERSISTED_ATTACHMENT_CHARS ? v : null;
+}
+
+function toPersistedAttachments(att: TabAttachments): PersistedAttachments {
+  return {
+    draftSourceMode: att.draftSourceMode,
+    uploadedDraftUrl: capPersistedAttachment(att.uploadedDraftUrl),
+    draftCanvasDataUrl: capPersistedAttachment(att.draftCanvasDataUrl),
+    sketchDataUrl: capPersistedAttachment(att.sketchDataUrl),
+    controlUseSeparate: att.controlUseSeparate,
+    separateControlUrl: capPersistedAttachment(att.separateControlUrl),
+    processedControlUrl: capPersistedAttachment(att.processedControlUrl),
+    refImages: att.refImages
+      .filter((v) => v.length <= MAX_PERSISTED_ATTACHMENT_CHARS)
+      .slice(0, 8),
+    inpaintBaseSrc: capPersistedAttachment(att.inpaintBaseSrc),
+    inpaintBaseDataUrl: capPersistedAttachment(att.inpaintBaseDataUrl),
+    inpaintMaskDataUrl: capPersistedAttachment(att.inpaintMaskDataUrl),
+    inpaintPadding: { ...att.inpaintPadding },
+    inpaintHasExpansion: att.inpaintHasExpansion,
+    inpaintExportDims: att.inpaintExportDims
+      ? { ...att.inpaintExportDims }
+      : null,
+  };
+}
+
+function fromPersistedAttachments(
+  p: PersistedAttachments | undefined | null,
+): TabAttachments {
+  const base = createDefaultAttachments();
+  if (!p || typeof p !== "object") return base;
+  const str = (v: unknown): string | null =>
+    typeof v === "string" && v.length <= MAX_PERSISTED_ATTACHMENT_CHARS
+      ? v
+      : null;
+  const num = (v: unknown): number =>
+    typeof v === "number" && Number.isFinite(v) ? v : 0;
+  return {
+    ...base,
+    draftSourceMode:
+      p.draftSourceMode === "sketch" || p.draftSourceMode === "openpose"
+        ? p.draftSourceMode
+        : "image",
+    uploadedDraftUrl: str(p.uploadedDraftUrl),
+    draftCanvasDataUrl: str(p.draftCanvasDataUrl),
+    sketchDataUrl: str(p.sketchDataUrl),
+    controlUseSeparate: Boolean(p.controlUseSeparate),
+    separateControlUrl: str(p.separateControlUrl),
+    processedControlUrl: str(p.processedControlUrl),
+    refImages: Array.isArray(p.refImages)
+      ? p.refImages.filter(
+          (v): v is string =>
+            typeof v === "string" &&
+            v.length <= MAX_PERSISTED_ATTACHMENT_CHARS,
+        ).slice(0, 8)
+      : [],
+    inpaintBaseSrc: str(p.inpaintBaseSrc),
+    inpaintBaseDataUrl: str(p.inpaintBaseDataUrl),
+    inpaintMaskDataUrl: str(p.inpaintMaskDataUrl),
+    inpaintPadding: {
+      top: num(p.inpaintPadding?.top),
+      bottom: num(p.inpaintPadding?.bottom),
+      left: num(p.inpaintPadding?.left),
+      right: num(p.inpaintPadding?.right),
+    },
+    inpaintHasExpansion: Boolean(p.inpaintHasExpansion),
+    inpaintExportDims: p.inpaintExportDims
+      ? { w: num(p.inpaintExportDims.w), h: num(p.inpaintExportDims.h) }
       : null,
   };
 }
@@ -372,6 +452,9 @@ function parsePersistedSession(parsed: unknown): PersistedSession | null {
       const draft = isPlainObject(item.draft)
         ? (item.draft as unknown as EditorSnapshot)
         : undefined;
+      const attachments = isPlainObject(item.attachments)
+        ? (item.attachments as unknown as PersistedAttachments)
+        : undefined;
       if (!path && !draft) continue;
       tabs.push({
         path,
@@ -380,6 +463,7 @@ function parsePersistedSession(parsed: unknown): PersistedSession | null {
         createTab: isCreateTab(item.createTab) ? item.createTab : "prompt",
         dirty: Boolean(item.dirty),
         draft,
+        attachments,
       });
     }
     if (tabs.length === 0) return null;
@@ -790,6 +874,7 @@ export default function App() {
     activeJobId || submitting || postProcessStage || refineBusy || mcpRunning
   );
   const browseWhileBusyRef = useRef(false);
+  const mcpWasActiveRef = useRef(false);
   useEffect(() => {
     browseWhileBusyRef.current = browseWhileBusy;
   }, [browseWhileBusy]);
@@ -863,6 +948,8 @@ export default function App() {
   const [closeConfirmTabId, setCloseConfirmTabId] = useState<string | null>(
     null
   );
+  const [closeWindowConfirm, setCloseWindowConfirm] = useState(false);
+  const closeWindowConfirmedRef = useRef(false);
   const [savingDoc, setSavingDoc] = useState(false);
   const savingDocRef = useRef(false);
   const pendingSessionRef = useRef<PersistedSession | null>(null);
@@ -984,6 +1071,88 @@ export default function App() {
     }),
     [t]
   );
+
+  // The initial layers are created before the saved language loads, so
+  // rename still-default (any-locale) layer names when the language changes.
+  const prevLangRef = useRef(lang);
+  useEffect(() => {
+    if (prevLangRef.current === lang) return;
+    prevLangRef.current = lang;
+    const posDefaults = new Set(["提示詞", "Prompt", "プロンプト"]);
+    const negDefaults = new Set([
+      "負向提示詞",
+      "Negative prompt",
+      "ネガティブプロンプト",
+    ]);
+    const rename = (
+      ls: PromptLayer[],
+      defs: Set<string>,
+      name: string,
+    ): PromptLayer[] =>
+      ls.some((l) => defs.has(l.name))
+        ? ls.map((l) => (defs.has(l.name) ? { ...l, name } : l))
+        : ls;
+    // Also rename defaults in closed tabs' stored drafts.
+    for (const entry of closedTabsRef.current) {
+      if (!entry.draft) continue;
+      entry.draft.positiveLayers = rename(
+        entry.draft.positiveLayers,
+        posDefaults,
+        t.promptLayersPositiveDefault,
+      );
+      entry.draft.negativeLayers = rename(
+        entry.draft.negativeLayers,
+        negDefaults,
+        t.promptLayersNegativeDefault,
+      );
+    }
+    // Also rename defaults in inactive tabs' stored snapshots.
+    for (const tab of tabsRef.current) {
+      if (tab.id === activeTabIdRef.current || !tab.history) continue;
+      let changed = false;
+      const renameSnap = (snap: EditorSnapshot) => {
+        const p = rename(
+          snap.positiveLayers,
+          posDefaults,
+          t.promptLayersPositiveDefault,
+        );
+        const n = rename(
+          snap.negativeLayers,
+          negDefaults,
+          t.promptLayersNegativeDefault,
+        );
+        if (p === snap.positiveLayers && n === snap.negativeLayers) return;
+        snap.positiveLayers = p;
+        snap.negativeLayers = n;
+        changed = true;
+      };
+      renameSnap(tab.history.present);
+      tab.history.past.forEach(renameSnap);
+      tab.history.future.forEach(renameSnap);
+      if (changed) {
+        const oldKey = tab.history.presentKey;
+        const newKey = JSON.stringify(tab.history.present);
+        tab.history.presentKey = newKey;
+        if (tab.savedKey === oldKey) tab.savedKey = newKey;
+        if (tab.currentKey === oldKey) tab.currentKey = newKey;
+      }
+    }
+    const nextPos = rename(
+      positiveLayers,
+      posDefaults,
+      t.promptLayersPositiveDefault,
+    );
+    const nextNeg = rename(
+      negativeLayers,
+      negDefaults,
+      t.promptLayersNegativeDefault,
+    );
+    if (nextPos === positiveLayers && nextNeg === negativeLayers) return;
+    const activeDirty = tabs.find((m) => m.id === activeTabId)?.dirty;
+    if (!activeDirty) bootBaselinePendingRef.current = true;
+    setPositiveLayers(nextPos);
+    setNegativeLayers(nextNeg);
+  }, [lang, t, positiveLayers, negativeLayers, tabs, activeTabId]);
 
   // Apply the saved UI text size (re-applied when Settings closes so a
   // cancelled live preview is reverted).
@@ -1571,8 +1740,12 @@ export default function App() {
           totalSteps: p.totalSteps ?? prev?.totalSteps ?? 0,
           previewB64: p.previewB64 ?? prev?.previewB64 ?? null,
         }));
-        setMode("create");
+        // Only jump to Create when a run starts; progress ticks arrive
+        // every ~350ms and must not override the user's navigation.
+        if (!mcpWasActiveRef.current) setMode("create");
+        mcpWasActiveRef.current = true;
       } else {
+        mcpWasActiveRef.current = false;
         setMcpActivity(null);
         if (p.savedItems && p.savedItems.length > 0) {
           const freshItems = p.savedItems;
@@ -1673,6 +1846,11 @@ export default function App() {
 
         if (st === "completed") {
           clearInterval(timer);
+          if (res.saveErrors?.length) {
+            setErrorMsg(
+              `Failed to save generated image(s): ${res.saveErrors.join(" ")}`,
+            );
+          }
           const det = pendingDetailerRef.current;
           pendingDetailerRef.current = null;
           const willRefine = Boolean(
@@ -2878,14 +3056,35 @@ export default function App() {
         const nextPositiveLayers = normalizePromptLayers(
           d.promptLayers,
           rawPromptText,
-          t.promptLayersPositiveDefault
+          t.promptLayersPositiveDefault,
+          (n) => `${t.promptLayersNewName} ${n}`
         );
         const nextNegativeLayers = normalizePromptLayers(
           d.negativePromptLayers,
           rawNegativeText,
-          t.promptLayersNegativeDefault
+          t.promptLayersNegativeDefault,
+          (n) => `${t.promptLayersNewName} ${n}`
         );
         const nextLayerJoiner = normalizeJoiner(d.promptLayerJoiner);
+
+        // Loaded documents may contain fractional/out-of-range numbers
+        // (hand-edited files); coerce to the integer ranges the engine
+        // and UI expect instead of failing at IPC deserialization.
+        const clampInt = (
+          v: unknown,
+          fallback: number,
+          min: number,
+          max: number,
+        ): number =>
+          typeof v === "number" && Number.isFinite(v)
+            ? Math.min(max, Math.max(min, Math.round(v)))
+            : fallback;
+        const clampDim = (v: unknown, fallback: number): number => {
+          const snapped = Math.round(clampInt(v, fallback, 256, 2048) / 64) * 64;
+          return Math.min(2048, Math.max(256, snapped));
+        };
+        const finiteOr = (v: unknown, fallback: number): number =>
+          typeof v === "number" && Number.isFinite(v) ? v : fallback;
 
         const nextSnap: EditorSnapshot = {
           selectedModelKey: resolvedModelKey,
@@ -2905,15 +3104,10 @@ export default function App() {
           positiveLayers: nextPositiveLayers,
           negativeLayers: nextNegativeLayers,
           layerJoiner: nextLayerJoiner,
-          width:
-            typeof d.width === "number" && d.width >= 64 ? d.width : cur.width,
-          height:
-            typeof d.height === "number" && d.height >= 64
-              ? d.height
-              : cur.height,
-          steps:
-            typeof d.steps === "number" && d.steps >= 1 ? d.steps : cur.steps,
-          cfgScale: typeof d.cfgScale === "number" ? d.cfgScale : cur.cfgScale,
+          width: clampDim(d.width, cur.width),
+          height: clampDim(d.height, cur.height),
+          steps: clampInt(d.steps, cur.steps, 1, 100),
+          cfgScale: finiteOr(d.cfgScale, cur.cfgScale),
           samplingMethod:
             typeof d.samplingMethod === "string" && d.samplingMethod
               ? d.samplingMethod
@@ -2922,12 +3116,12 @@ export default function App() {
             typeof d.scheduler === "string" && d.scheduler
               ? d.scheduler
               : cur.scheduler,
-          clipSkip: typeof d.clipSkip === "number" ? d.clipSkip : cur.clipSkip,
-          seed: typeof d.seed === "number" ? d.seed : -1,
-          batchCount:
-            typeof d.batchCount === "number" && d.batchCount >= 1
-              ? d.batchCount
-              : 1,
+          clipSkip: clampInt(d.clipSkip, cur.clipSkip, -1, 4),
+          seed:
+            typeof d.seed === "number" && Number.isFinite(d.seed)
+              ? Math.round(d.seed)
+              : -1,
+          batchCount: clampInt(d.batchCount, 1, 1, 8),
           previewMode: normalizePreviewMode(d.previewMode, cur.previewMode),
           hires: nextHires,
           faceFix: nextFaceFix,
@@ -2936,10 +3130,7 @@ export default function App() {
           vaeTiling:
             typeof d.vaeTiling === "boolean" ? d.vaeTiling : cur.vaeTiling,
           circularMode: rawCircular,
-          strength:
-            typeof d.img2imgStrength === "number"
-              ? d.img2imgStrength
-              : cur.strength,
+          strength: finiteOr(d.img2imgStrength, cur.strength),
           useInitImage:
             typeof d.useInitImage === "boolean"
               ? d.useInitImage
@@ -2956,26 +3147,19 @@ export default function App() {
             typeof d.controlType === "string" && d.controlType
               ? d.controlType
               : cur.controlType,
-          controlStrength:
-            typeof d.controlStrength === "number"
-              ? d.controlStrength
-              : cur.controlStrength,
+          controlStrength: finiteOr(d.controlStrength, cur.controlStrength),
           controlPreprocessor: rawPrep,
-          cannyLow: typeof d.cannyLow === "number" ? d.cannyLow : cur.cannyLow,
-          cannyHigh:
-            typeof d.cannyHigh === "number" ? d.cannyHigh : cur.cannyHigh,
-          inpaintStrength:
-            typeof d.inpaintStrength === "number"
-              ? d.inpaintStrength
-              : cur.inpaintStrength,
+          cannyLow: clampInt(d.cannyLow, cur.cannyLow, 0, 255),
+          cannyHigh: clampInt(d.cannyHigh, cur.cannyHigh, 0, 255),
+          inpaintStrength: finiteOr(d.inpaintStrength, cur.inpaintStrength),
           inpaintInvertMask:
             typeof d.inpaintInvertMask === "boolean"
               ? d.inpaintInvertMask
               : cur.inpaintInvertMask,
-          inpaintMaskFeather:
-            typeof d.inpaintMaskFeather === "number"
-              ? d.inpaintMaskFeather
-              : cur.inpaintMaskFeather,
+          inpaintMaskFeather: finiteOr(
+            d.inpaintMaskFeather,
+            cur.inpaintMaskFeather,
+          ),
         };
 
         let docMode: WorkspaceMode = modeRef.current;
@@ -3211,6 +3395,9 @@ export default function App() {
           (!tab.path || dirty) && draftSnapshot
             ? cloneSnapshot(draftSnapshot)
             : undefined,
+        attachments: toPersistedAttachments(
+          isActive ? attachmentsRef.current : tab.attachments,
+        ),
       };
       closedTabsRef.current = [...closedTabsRef.current, closed].slice(
         -MAX_CLOSED_TABS
@@ -3295,6 +3482,7 @@ export default function App() {
           currentKey: history.presentKey,
           mode: entry.mode,
           createTab: entry.createTab,
+          attachments: fromPersistedAttachments(entry.attachments),
         });
         appendAndActivateTab(tab);
       } else if (entry.path) {
@@ -3310,6 +3498,7 @@ export default function App() {
           currentKey: history.presentKey,
           mode: docMode,
           createTab: entry.createTab,
+          attachments: fromPersistedAttachments(entry.attachments),
         });
         appendAndActivateTab(tab);
         if (modelMissingName) {
@@ -3389,6 +3578,7 @@ export default function App() {
               currentKey: history.presentKey,
               mode: entryMode,
               createTab: entryCreateTab,
+              attachments: fromPersistedAttachments(entry.attachments),
             })
           );
         } else if (entry.path) {
@@ -3412,6 +3602,7 @@ export default function App() {
                 currentKey: history.presentKey,
                 mode: entryMode,
                 createTab: entryCreateTab,
+                attachments: fromPersistedAttachments(entry.attachments),
               })
             );
           } catch {
@@ -3553,6 +3744,9 @@ export default function App() {
         createTab: isActive ? createTabRef.current : tab.createTab,
         dirty,
         ...(needsDraft && snapshot ? { draft: cloneSnapshot(snapshot) } : {}),
+        attachments: toPersistedAttachments(
+          isActive ? attachmentsRef.current : tab.attachments,
+        ),
       };
     });
     return {
@@ -3582,7 +3776,50 @@ export default function App() {
     mode,
     createTab,
     persistSession,
+    // Attachment-only edits (no snapshot change) must also persist.
+    draftSourceMode,
+    uploadedDraftUrl,
+    draftCanvasDataUrl,
+    sketchDataUrl,
+    controlUseSeparate,
+    separateControlUrl,
+    processedControlUrl,
+    refImages,
+    inpaintBaseSrc,
+    inpaintBaseDataUrl,
+    inpaintMaskDataUrl,
+    inpaintPadding,
+    inpaintHasExpansion,
+    inpaintExportDims,
   ]);
+
+  const getUnsavedTabIds = useCallback((): string[] => {
+    const activeId = activeTabIdRef.current;
+    return tabsRef.current
+      .filter((tab) => {
+        if (tab.savedKey === null) return false;
+        const key =
+          tab.id === activeId
+            ? latestSnapshotKeyRef.current
+            : (tab.currentKey ?? tab.history?.presentKey ?? null);
+        return key !== null && key !== tab.savedKey;
+      })
+      .map((tab) => tab.id);
+  }, []);
+
+  // Dialog buttons destroy the window directly (bypassing close-requested),
+  // so they must flush the session file themselves first.
+  const quitAfterWritingSession = useCallback(async () => {
+    try {
+      if (sessionRestoreDoneRef.current && !sessionPersistBlockedRef.current) {
+        await api.writeSession(buildPersistedSession());
+      }
+    } catch {
+      // ignore save errors on close
+    }
+    closeWindowConfirmedRef.current = true;
+    await getCurrentWindow().destroy();
+  }, [buildPersistedSession]);
 
   useEffect(() => {
     const win = getCurrentWindow();
@@ -3593,6 +3830,13 @@ export default function App() {
       .onCloseRequested(async (event) => {
         event.preventDefault();
         if (closing) return;
+        if (
+          !closeWindowConfirmedRef.current &&
+          getUnsavedTabIds().length > 0
+        ) {
+          setCloseWindowConfirm(true);
+          return;
+        }
         closing = true;
         try {
           if (sessionRestoreDoneRef.current && !sessionPersistBlockedRef.current) {
@@ -3612,7 +3856,7 @@ export default function App() {
       disposed = true;
       unlisten?.();
     };
-  }, [buildPersistedSession]);
+  }, [buildPersistedSession, getUnsavedTabIds]);
 
   // Open .sngtoo files passed via OS launch argument or a second instance
   useEffect(() => {
@@ -3745,7 +3989,8 @@ export default function App() {
         showUpdateModal ||
         lightboxOpen ||
         Boolean(promptViewerItem) ||
-        Boolean(closeConfirmTabId);
+        Boolean(closeConfirmTabId) ||
+        closeWindowConfirm;
 
       if (mod && e.key === "Enter") {
         if (modalOpen) return;
@@ -3808,6 +4053,10 @@ export default function App() {
         e.preventDefault();
         handleRedo();
       } else if (e.key === "Escape") {
+        if (closeWindowConfirm) {
+          if (!savingDocRef.current) setCloseWindowConfirm(false);
+          return;
+        }
         if (closeConfirmTabId) {
           if (!savingDocRef.current) setCloseConfirmTabId(null);
           return;
@@ -3869,6 +4118,7 @@ export default function App() {
     showSettings,
     showUpdateModal,
     closeConfirmTabId,
+    closeWindowConfirm,
     showComponents,
     showMcp,
     showPromptHelp,
@@ -3942,7 +4192,8 @@ export default function App() {
                 normalizePromptLayers(
                   item.meta.promptLayers,
                   item.meta.prompt,
-                  t.promptLayersPositiveDefault
+                  t.promptLayersPositiveDefault,
+                  (n) => `${t.promptLayersNewName} ${n}`
                 )
               );
             }
@@ -4508,7 +4759,11 @@ export default function App() {
   return (
     <div
       className="flex h-screen flex-col bg-[#0c0d11] text-[#e6e8ec]"
-      onContextMenu={(e) => e.preventDefault()}
+      onContextMenu={(e) => {
+        const t = e.target as HTMLElement;
+        if (t.closest("input, textarea, select, [contenteditable]")) return;
+        e.preventDefault();
+      }}
     >
       {/* Distilled Custom Title Bar */}
       <header
@@ -5691,7 +5946,7 @@ export default function App() {
                                       const opt = parsedCatalog.controlNets.find(
                                         (c) => c.id === id
                                       );
-                                      if (opt && !opt.isUnion) {
+                                      if (opt && !opt.isUnion && opt.defaultType) {
                                         setControlType(opt.defaultType);
                                       }
                                     }}
@@ -7288,16 +7543,34 @@ export default function App() {
                 </button>
                 <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-3 py-2">
                   {gallery.map((item) => {
+                    // In Inpaint mode the highlight tracks the image actually
+                    // loaded on the canvas, not the gallery selection.
+                    const inpaintLoaded =
+                      mode === "inpaint" &&
+                      inpaintBaseSrc !== null &&
+                      inpaintBaseSrc === convertFileSrc(item.filePath);
                     const selected =
-                      (browsingDuringBusy || !previewB64) &&
-                      activeItem?.id === item.id;
+                      mode === "inpaint"
+                        ? inpaintLoaded
+                        : (browsingDuringBusy || !previewB64) &&
+                          activeItem?.id === item.id;
                     return (
                       <button
                         key={item.id}
                         type="button"
                         aria-pressed={selected}
-                        title={selected ? t.clearPreview : item.fileName}
+                        title={
+                          mode === "inpaint" || !selected
+                            ? item.fileName
+                            : t.clearPreview
+                        }
                         onClick={() => {
+                          if (mode === "inpaint") {
+                            if (inpaintLoaded) return;
+                            setActiveItem(item);
+                            openInInpaint(item);
+                            return;
+                          }
                           if (selected) {
                             setActiveItem(null);
                             setBrowseWhileBusy(false);
@@ -7307,7 +7580,6 @@ export default function App() {
                           setActiveItem(item);
                           setBrowseWhileBusy(isBusy);
                           if (!isBusy) setPreviewB64(null);
-                          if (mode === "inpaint") openInInpaint(item);
                         }}
                         className={`relative h-[68px] w-[68px] shrink-0 overflow-hidden rounded-lg border transition ${
                           selected
@@ -7379,7 +7651,8 @@ export default function App() {
                           setPositiveLayers(
                             layersFromPromptText(
                               mcpActivity.prompt ?? "",
-                              t.promptLayersPositiveDefault
+                              t.promptLayersPositiveDefault,
+                              (n) => `${t.promptLayersNewName} ${n}`
                             )
                           );
                         }}
@@ -7697,6 +7970,68 @@ export default function App() {
         );
       })()}
 
+      {closeWindowConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs"
+          onClick={() => {
+            if (!savingDoc) setCloseWindowConfirm(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={t.closeWindowTitle}
+            onClick={(e) => e.stopPropagation()}
+            className="w-[380px] rounded-xl border border-white/12 bg-[#161922] p-4 shadow-2xl"
+          >
+            <div className="text-sm font-semibold text-zinc-100">
+              {t.closeWindowTitle}
+            </div>
+            <div className="mt-2 text-xs leading-relaxed text-zinc-400">
+              {t.closeWindowMessage}
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={savingDoc}
+                onClick={() => setCloseWindowConfirm(false)}
+                className="rounded-md px-3 py-1.5 text-xs text-zinc-300 transition hover:bg-white/8 hover:text-white disabled:opacity-50"
+              >
+                {t.closeConfirmCancel}
+              </button>
+              <button
+                type="button"
+                disabled={savingDoc}
+                onClick={() => {
+                  setCloseWindowConfirm(false);
+                  void quitAfterWritingSession();
+                }}
+                className="rounded-md px-3 py-1.5 text-xs text-red-300 transition hover:bg-red-500/20 hover:text-red-200 disabled:opacity-50"
+              >
+                {t.closeConfirmDiscard}
+              </button>
+              <button
+                type="button"
+                disabled={savingDoc}
+                onClick={() => {
+                  void (async () => {
+                    for (const id of getUnsavedTabIds()) {
+                      const ok = await saveDocumentTab(id, false);
+                      if (!ok) return;
+                    }
+                    setCloseWindowConfirm(false);
+                    await quitAfterWritingSession();
+                  })();
+                }}
+                className="rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-400 disabled:opacity-50"
+              >
+                {savingDoc ? t.saving : t.closeWindowSaveAll}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showSettings && config && (
         <SettingsModal
           config={config}
@@ -7723,12 +8058,21 @@ export default function App() {
           }}
           onSave={async (nextCfg, restart) => {
             try {
+              const outputChanged = config?.outputDir !== nextCfg.outputDir;
+              const modelDirsChanged =
+                JSON.stringify(config?.modelDirs ?? []) !==
+                JSON.stringify(nextCfg.modelDirs ?? []);
               const st = await api.saveConfig(nextCfg, restart);
               setConfig(nextCfg);
               setVaeTiling(Boolean(nextCfg.vaeTiling));
               setServerStatus(st);
               if (restart && st.state === "ready") {
                 await loadCatalogAndGallery();
+              } else if (outputChanged) {
+                await loadCatalogAndGallery();
+              }
+              if (modelDirsChanged) {
+                void loadLoraIndex(true);
               }
             } catch (e) {
               try {

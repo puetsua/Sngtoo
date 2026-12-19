@@ -60,6 +60,9 @@ export interface TranslationDict {
   closeConfirmSave: string;
   closeConfirmDiscard: string;
   closeConfirmCancel: string;
+  closeWindowTitle: string;
+  closeWindowMessage: string;
+  closeWindowSaveAll: string;
   components: string;
   llmTextEncoder: string;
   vae: string;
@@ -473,6 +476,9 @@ const en: TranslationDict = {
   closeConfirmSave: "Save",
   closeConfirmDiscard: "Don't Save",
   closeConfirmCancel: "Cancel",
+  closeWindowTitle: "Close the app?",
+  closeWindowMessage: "You have unsaved changes that will be lost if you close the app.",
+  closeWindowSaveAll: "Save All",
   components: "Components",
   llmTextEncoder: "LLM / Text Encoder",
   vae: "VAE",
@@ -872,6 +878,9 @@ const zhTW: TranslationDict = {
   closeConfirmSave: "儲存",
   closeConfirmDiscard: "不要儲存",
   closeConfirmCancel: "取消",
+  closeWindowTitle: "要關閉應用程式嗎？",
+  closeWindowMessage: "您有未儲存的變更，關閉應用程式將遺失這些變更。",
+  closeWindowSaveAll: "全部儲存",
   components: "元件配置",
   llmTextEncoder: "LLM / 文字編碼器",
   vae: "VAE",
@@ -1271,6 +1280,9 @@ const ja: TranslationDict = {
   closeConfirmSave: "保存",
   closeConfirmDiscard: "保存しない",
   closeConfirmCancel: "キャンセル",
+  closeWindowTitle: "アプリを閉じますか？",
+  closeWindowMessage: "保存されていない変更があります。アプリを閉じると破棄されます。",
+  closeWindowSaveAll: "すべて保存",
   components: "コンポーネント",
   llmTextEncoder: "LLM / テキストエンコーダー",
   vae: "VAE",

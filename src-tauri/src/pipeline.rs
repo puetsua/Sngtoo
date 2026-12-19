@@ -313,6 +313,23 @@ pub fn strip_prompt_comments(raw: &str) -> String {
     out.trim().to_string()
 }
 
+/// Strips comments from every layer's content so layer text stored in PNG
+/// metadata matches the stripped prompt (comments must never be saved).
+pub fn strip_layer_comments(layers: &mut [PromptLayer]) {
+    for layer in layers.iter_mut() {
+        layer.content = strip_prompt_comments(&layer.content);
+    }
+}
+
+pub fn strip_request_layer_comments(req: &mut GenerateRequest) {
+    if let Some(layers) = req.prompt_layers.as_mut() {
+        strip_layer_comments(layers);
+    }
+    if let Some(layers) = req.negative_prompt_layers.as_mut() {
+        strip_layer_comments(layers);
+    }
+}
+
 pub fn build_img_gen_payload(req: &GenerateRequest, actual_seed: i64) -> Value {
     let mut clean_slots = serde_json::Map::new();
     for (k, v) in &req.model_slots {
@@ -827,9 +844,9 @@ pub fn save_png_and_meta(
     }
 
     let rel_id = if dir_parts.is_empty() {
-        stem.clone()
+        format!("{stem}.png")
     } else {
-        format!("{}/{stem}", dir_parts.join("/"))
+        format!("{}/{stem}.png", dir_parts.join("/"))
     };
 
     Ok(GalleryItem {
@@ -1163,14 +1180,53 @@ pub async fn fetch_resolved_models(
         } else if cat == "checkpoints" {
             let mut slots = HashMap::new();
             slots.insert("model".into(), id.clone());
-            let is_sd3 = lower.contains("sd3") && !lower.contains("sd3.5") && !lower.contains("sd35");
+            let is_sd35 = lower.contains("sd3.5")
+                || lower.contains("sd35")
+                || lower.contains("sd3_5")
+                || lower.contains("sd3-5");
+            let is_sd3 = lower.contains("sd3") && !is_sd35;
             let is_sd1 = lower.contains("sd1.5")
                 || lower.contains("sd15")
                 || lower.contains("v1-5")
                 || lower.contains("v1_5")
                 || lower.contains("anythingv")
+                || lower.contains("anything-v")
+                || lower.contains("anything_v")
+                || lower.contains("anything3")
+                || lower.contains("anything4")
+                || lower.contains("anything5")
+                || lower.contains("anything_3")
+                || lower.contains("anything_4")
+                || lower.contains("anything_5")
+                || lower.contains("anything-3")
+                || lower.contains("anything-4")
+                || lower.contains("anything-5")
+                || lower.contains("dreamshaper8")
+                || lower.contains("dreamshaperv8")
+                || lower.contains("dreamshaper_8")
+                || lower.contains("dreamshaper-8")
+                || lower.contains("dreamshaper-v8")
+                || lower.contains("dreamshaper_v8")
                 || lower.contains("counterfeit");
-            if is_sd3 {
+            if is_sd35 {
+                let recipe = if lower.contains("medium") {
+                    "sd35-medium"
+                } else {
+                    "sd35-large"
+                };
+                models.push(ResolvedModelInfo {
+                    name: stem,
+                    family: "sd3".into(),
+                    recipe: recipe.into(),
+                    file_id: id,
+                    slots,
+                    default_steps: 24,
+                    default_cfg: 4.5,
+                    default_sampler: "euler".into(),
+                    default_scheduler: "discrete".into(),
+                    default_clip_skip: -1,
+                });
+            } else if is_sd3 {
                 models.push(ResolvedModelInfo {
                     name: stem,
                     family: "sd3".into(),
@@ -1368,6 +1424,8 @@ where
 {
     req.prompt = strip_prompt_comments(&req.prompt);
     req.negative_prompt = strip_prompt_comments(&req.negative_prompt);
+    strip_request_layer_comments(&mut req);
+    req.batch_count = req.batch_count.clamp(1, 8);
     if let Some(ref mut ff) = req.face_fix {
         ff.prompt_override = strip_prompt_comments(&ff.prompt_override);
     }
@@ -1743,7 +1801,8 @@ mod generation_job_tests {
 #[cfg(test)]
 mod tests {
     use super::{
-        canonical_model_name, save_png_and_meta, select_flux2_llm, strip_prompt_comments,
+        canonical_model_name, save_png_and_meta, select_flux2_llm, strip_layer_comments,
+        strip_prompt_comments, PromptLayer,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -1960,5 +2019,32 @@ white shirt, /* red dress, */ purple hair,
             strip_prompt_comments("1girl // /* x\nsolo"),
             "1girl\nsolo"
         );
+    }
+
+    #[test]
+    fn strip_layer_comments_removes_comments_from_layer_contents() {
+        let mut layers = vec![
+            PromptLayer {
+                id: "a".into(),
+                name: "L1".into(),
+                content: "// secret note\n1girl".into(),
+                enabled: true,
+                locked: false,
+                collapsed: true,
+                textarea_height: None,
+            },
+            PromptLayer {
+                id: "b".into(),
+                name: "L2".into(),
+                content: "solo /* note */".into(),
+                enabled: true,
+                locked: false,
+                collapsed: true,
+                textarea_height: None,
+            },
+        ];
+        strip_layer_comments(&mut layers);
+        assert_eq!(layers[0].content, "1girl");
+        assert_eq!(layers[1].content, "solo");
     }
 }

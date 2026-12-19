@@ -45,6 +45,40 @@ interface Props {
 
 const MAX_UNDO = 20;
 
+// Padding input keeps a local text draft while typing; the value is only
+// snapped to a multiple of 64 on blur/Enter, so multi-digit values can
+// actually be typed.
+function PadSideInput({
+  value,
+  onCommit,
+}: {
+  value: number;
+  onCommit: (v: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = (text: string) => {
+    const n = Number(text);
+    onCommit(Number.isFinite(n) ? n : 0);
+    setDraft(null);
+  };
+  return (
+    <input
+      type="number"
+      min={0}
+      max={512}
+      step={64}
+      value={draft ?? value}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={(e) => commit(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") commit((e.target as HTMLInputElement).value);
+        else if (e.key === "Escape") setDraft(null);
+      }}
+      className="w-12 bg-transparent text-right font-mono text-zinc-100 outline-none"
+    />
+  );
+}
+
 export function InpaintCanvas({
   t,
   imageSrc,
@@ -236,7 +270,7 @@ export function InpaintCanvas({
       }
       setHasStrokes(painted);
 
-      const hasMask = expanded || painted;
+      const hasMask = expanded || painted || inv;
       if (!hasMask) {
         onExportChangeRef.current({
           imageDataUrl: imageSrc,
@@ -967,14 +1001,9 @@ export function InpaintCanvas({
                   className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#151822] px-2 py-0.5 text-zinc-300"
                 >
                   <span className="text-zinc-400">{labelMap[side]}</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={512}
-                    step={64}
+                  <PadSideInput
                     value={padding[side]}
-                    onChange={(e) => setPadSide(side, Number(e.target.value) || 0)}
-                    className="w-12 bg-transparent text-right font-mono text-zinc-100 outline-none"
+                    onCommit={(v) => setPadSide(side, v)}
                   />
                   <span className="text-xs text-zinc-500">px</span>
                 </label>

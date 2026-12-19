@@ -9,12 +9,13 @@ use crate::detailer::{
 use crate::engine::{ensure_engine_circular_mode, is_server_alive, EngineState};
 use crate::pipeline::{
     build_lora_json, fetch_resolved_models, resolve_seed, run_full_generation_sync,
-    save_png_and_meta, strip_prompt_comments, GenerateRequest, GenerationMeta, HiresOptions,
+    save_png_and_meta, strip_layer_comments, strip_prompt_comments, GenerateRequest,
+    GenerationMeta, HiresOptions,
     LoraSelection,
 };
 use base64::Engine as _;
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -873,12 +874,18 @@ async fn handle_tool_call(
             let meta = GenerationMeta {
                 prompt,
                 negative_prompt,
-                prompt_layers: existing_meta
-                    .as_ref()
-                    .and_then(|m| m.prompt_layers.clone()),
-                negative_prompt_layers: existing_meta
-                    .as_ref()
-                    .and_then(|m| m.negative_prompt_layers.clone()),
+                prompt_layers: existing_meta.as_ref().and_then(|m| {
+                    m.prompt_layers.clone().map(|mut ls| {
+                        strip_layer_comments(&mut ls);
+                        ls
+                    })
+                }),
+                negative_prompt_layers: existing_meta.as_ref().and_then(|m| {
+                    m.negative_prompt_layers.clone().map(|mut ls| {
+                        strip_layer_comments(&mut ls);
+                        ls
+                    })
+                }),
                 prompt_layer_joiner: existing_meta
                     .as_ref()
                     .and_then(|m| m.prompt_layer_joiner.clone()),
@@ -1170,7 +1177,26 @@ async fn handle_http(
         Method::DELETE => Ok(empty_response(StatusCode::OK, cors)),
         Method::GET => Ok(empty_response(StatusCode::METHOD_NOT_ALLOWED, cors)),
         Method::POST => {
-            let body_bytes = req.into_body().collect().await?.to_bytes();
+            // Cap request bodies so a runaway local client cannot exhaust
+            // memory by streaming an unbounded payload.
+            const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+            let body_bytes = match Limited::new(req.into_body(), MAX_BODY_BYTES)
+                .collect()
+                .await
+            {
+                Ok(collected) => collected.to_bytes(),
+                Err(_) => {
+                    return Ok(json_response(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "id": null,
+                            "error": { "code": -32000, "message": "Request body too large" }
+                        }),
+                        cors,
+                    ));
+                }
+            };
             let parsed: Value = match serde_json::from_slice(&body_bytes) {
                 Ok(v) => v,
                 Err(e) => {
