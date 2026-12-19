@@ -774,6 +774,46 @@ export default function App() {
     () => mergePromptLayers(negativeLayers, layerJoiner, true),
     [negativeLayers, layerJoiner]
   );
+
+  // Refine mode edits the selected image's own prompt layers, detailer
+  // models, and detailer prompts. Keep them separate from the create
+  // workspace document so switching to Refine never overwrites a draft.
+  const [refinePositiveLayers, setRefinePositiveLayers] = useState<
+    PromptLayer[]
+  >(() => clonePromptLayers(positiveLayers));
+  const [refineNegativeLayers, setRefineNegativeLayers] = useState<
+    PromptLayer[]
+  >(() => clonePromptLayers(negativeLayers));
+  const [refineLayerJoiner, setRefineLayerJoiner] =
+    useState<PromptLayerJoiner>(layerJoiner);
+  const [refineFaceModel, setRefineFaceModel] = useState("");
+  const [refineHandModel, setRefineHandModel] = useState("");
+  const [refineFacePromptOverride, setRefineFacePromptOverride] = useState("");
+  const [refineFacePromptLayerIds, setRefineFacePromptLayerIds] = useState<
+    string[]
+  >([]);
+  const [refineHandPromptOverride, setRefineHandPromptOverride] = useState("");
+  const [refineHandPromptLayerIds, setRefineHandPromptLayerIds] = useState<
+    string[]
+  >([]);
+  const resolvedRefineFaceModel =
+    refineFaceModel &&
+    installedFaceModels.some((m) => m.id === refineFaceModel)
+      ? refineFaceModel
+      : installedFaceModels[0]?.id ?? "";
+  const resolvedRefineHandModel =
+    refineHandModel &&
+    installedHandModels.some((m) => m.id === refineHandModel)
+      ? refineHandModel
+      : installedHandModels[0]?.id ?? "";
+  const refineFinalPrompt = useMemo(
+    () => mergePromptLayers(refinePositiveLayers, refineLayerJoiner, true),
+    [refinePositiveLayers, refineLayerJoiner]
+  );
+  const refineFinalNegativePrompt = useMemo(
+    () => mergePromptLayers(refineNegativeLayers, refineLayerJoiner, true),
+    [refineNegativeLayers, refineLayerJoiner]
+  );
   const [width, setWidth] = useState(832);
   const [height, setHeight] = useState(1216);
   const [steps, setSteps] = useState(24);
@@ -2653,12 +2693,12 @@ export default function App() {
             ...(m ? (m.faceFix ?? DEFAULT_FACE_FIX) : faceFix),
             enabled: true,
             denoisingStrength: faceFix.denoisingStrength,
-            model: faceFix.model ?? null,
+            model: resolvedRefineFaceModel || null,
             promptOverride: resolveDetailerPrompt(
-              faceFix.promptOverride,
-              faceFix.promptLayerIds,
-              positiveLayers,
-              layerJoiner
+              refineFacePromptOverride,
+              refineFacePromptLayerIds,
+              refinePositiveLayers,
+              refineLayerJoiner
             ),
           }
         : null,
@@ -2667,12 +2707,12 @@ export default function App() {
             ...(m ? (m.handFix ?? DEFAULT_HAND_FIX) : handFix),
             enabled: true,
             denoisingStrength: handFix.denoisingStrength,
-            model: handFix.model ?? null,
+            model: resolvedRefineHandModel || null,
             promptOverride: resolveDetailerPrompt(
-              handFix.promptOverride,
-              handFix.promptLayerIds,
-              positiveLayers,
-              layerJoiner
+              refineHandPromptOverride,
+              refineHandPromptLayerIds,
+              refinePositiveLayers,
+              refineLayerJoiner
             ),
           }
         : null,
@@ -2685,9 +2725,9 @@ export default function App() {
   const browsingDuringBusy = isBusy && browseWhileBusy;
   const showLivePreview = Boolean(livePreviewSrc) && !browsingDuringBusy;
 
-  // Refine mode shows (and runs with) the selected image's own prompt/layers:
-  // hydrate the editor once per image so the Prompt tab starts from its
-  // metadata instead of whatever document was active before.
+  // Refine mode shows (and runs with) the selected image's own prompt/layers
+  // and detailer overrides: hydrate refine-only state once per image so the
+  // Prompt tab starts from its metadata without touching the create document.
   const refinePromptHydratedRef = useRef<string | null>(null);
   useEffect(() => {
     if (mode !== "refine") return;
@@ -2696,8 +2736,19 @@ export default function App() {
     if (refinePromptHydratedRef.current === item.filePath) return;
     refinePromptHydratedRef.current = item.filePath;
     const m = item.meta;
-    if (!m) return;
-    setPositiveLayers(
+    if (!m) {
+      setRefinePositiveLayers(clonePromptLayers(positiveLayers));
+      setRefineNegativeLayers(clonePromptLayers(negativeLayers));
+      setRefineLayerJoiner(layerJoiner);
+      setRefineFaceModel("");
+      setRefineHandModel("");
+      setRefineFacePromptOverride("");
+      setRefineFacePromptLayerIds([]);
+      setRefineHandPromptOverride("");
+      setRefineHandPromptLayerIds([]);
+      return;
+    }
+    setRefinePositiveLayers(
       normalizePromptLayers(
         m.promptLayers,
         m.prompt ?? "",
@@ -2705,7 +2756,7 @@ export default function App() {
         (n) => `${t.promptLayersNewName} ${n}`
       )
     );
-    setNegativeLayers(
+    setRefineNegativeLayers(
       normalizePromptLayers(
         m.negativePromptLayers,
         m.negativePrompt ?? "",
@@ -2713,7 +2764,13 @@ export default function App() {
         (n) => `${t.promptLayersNewName} ${n}`
       )
     );
-    setLayerJoiner(normalizeJoiner(m.promptLayerJoiner));
+    setRefineLayerJoiner(normalizeJoiner(m.promptLayerJoiner));
+    setRefineFaceModel(m.faceFix?.model ?? "");
+    setRefineHandModel(m.handFix?.model ?? "");
+    setRefineFacePromptOverride(m.faceFix?.promptOverride ?? "");
+    setRefineFacePromptLayerIds([]);
+    setRefineHandPromptOverride(m.handFix?.promptOverride ?? "");
+    setRefineHandPromptLayerIds([]);
   }, [mode, activeItem?.filePath, t]);
 
   // Crop preview belongs to one image + one checkbox set; drop it otherwise.
@@ -2734,6 +2791,8 @@ export default function App() {
     handFix.enabled,
     faceFix.model,
     handFix.model,
+    refineFaceModel,
+    refineHandModel,
     showLivePreview,
   ]);
 
@@ -2790,17 +2849,17 @@ export default function App() {
         modelLabel: m?.modelLabel ?? currentModel.label,
         modelSlots: m?.modelSlots ?? effectiveSlots,
         prompt:
-          finalPrompt.trim() ||
+          refineFinalPrompt.trim() ||
           (m ? m.prompt : "") ||
           "masterpiece, best quality, detailed",
-        negativePrompt: finalNegativePrompt.trim()
-          ? finalNegativePrompt
+        negativePrompt: refineFinalNegativePrompt.trim()
+          ? refineFinalNegativePrompt
           : m
           ? m.negativePrompt ?? ""
-          : finalNegativePrompt,
-        promptLayers: clonePromptLayers(positiveLayers),
-        negativePromptLayers: clonePromptLayers(negativeLayers),
-        promptLayerJoiner: layerJoiner,
+          : refineFinalNegativePrompt,
+        promptLayers: clonePromptLayers(refinePositiveLayers),
+        negativePromptLayers: clonePromptLayers(refineNegativeLayers),
+        promptLayerJoiner: refineLayerJoiner,
         cfgScale: m?.cfgScale ?? cfgScale,
         samplingMethod: m?.samplingMethod ?? samplingMethod,
         scheduler: m?.scheduler ?? scheduler,
@@ -5547,6 +5606,24 @@ export default function App() {
   // keep the footer count only where that strip is hidden (Gallery / Refine).
   const showFooterQueue =
     genQueue.length > 0 && (mode === "gallery" || mode === "refine");
+  // Prompt tab edits the refine image's own layers in Refine mode and the
+  // workspace document layers in every other mode.
+  const promptPanelPositiveLayers =
+    mode === "refine" ? refinePositiveLayers : positiveLayers;
+  const promptPanelNegativeLayers =
+    mode === "refine" ? refineNegativeLayers : negativeLayers;
+  const promptPanelLayerJoiner =
+    mode === "refine" ? refineLayerJoiner : layerJoiner;
+  const promptPanelFinalPrompt =
+    mode === "refine" ? refineFinalPrompt : finalPrompt;
+  const promptPanelFinalNegativePrompt =
+    mode === "refine" ? refineFinalNegativePrompt : finalNegativePrompt;
+  const setPromptPanelPositiveLayers =
+    mode === "refine" ? setRefinePositiveLayers : setPositiveLayers;
+  const setPromptPanelNegativeLayers =
+    mode === "refine" ? setRefineNegativeLayers : setNegativeLayers;
+  const setPromptPanelLayerJoiner =
+    mode === "refine" ? setRefineLayerJoiner : setLayerJoiner;
 
   const eyeButtonRef = useRef<HTMLButtonElement | null>(null);
   const mergedPreviewEyeButton = (
@@ -6341,9 +6418,9 @@ export default function App() {
                               <button
                                 key={opt.id}
                                 type="button"
-                                onClick={() => setLayerJoiner(opt.id)}
+                                onClick={() => setPromptPanelLayerJoiner(opt.id)}
                                 className={`rounded px-1.5 py-0.5 text-2xs transition ${
-                                  layerJoiner === opt.id
+                                  promptPanelLayerJoiner === opt.id
                                     ? "bg-white/10 text-zinc-100"
                                     : "text-zinc-500 hover:text-zinc-300"
                                 }`}
@@ -6357,15 +6434,15 @@ export default function App() {
                         </div>
                         <div className="overflow-hidden rounded-lg border border-white/8 bg-[#0f1116]">
                         <div className="px-2.5 py-2 font-mono text-2xs leading-relaxed break-words whitespace-pre-wrap text-indigo-200/90">
-                          {finalPrompt || (
+                          {promptPanelFinalPrompt || (
                             <span className="text-zinc-600">—</span>
                           )}
-                          {finalNegativePrompt && (
+                          {promptPanelFinalNegativePrompt && (
                             <div className="mt-1.5 border-t border-dashed border-white/8 pt-1.5 text-zinc-400">
                               <div className="mb-1 font-sans text-2xs text-zinc-500">
                                 {t.promptLayersNegativeDefault}
                               </div>
-                              {finalNegativePrompt}
+                              {promptPanelFinalNegativePrompt}
                             </div>
                           )}
                         </div>
@@ -6377,8 +6454,8 @@ export default function App() {
                       label={
                         mode === "inpaint" ? t.inpaintPromptLabel : t.promptLabel
                       }
-                      layers={positiveLayers}
-                      onChange={setPositiveLayers}
+                      layers={promptPanelPositiveLayers}
+                      onChange={setPromptPanelPositiveLayers}
                       placeholder={
                         mode === "inpaint"
                           ? t.promptPlaceholderInpaint
@@ -6481,8 +6558,8 @@ export default function App() {
                     />
                     <PromptLayersEditor
                       label={t.promptLayersNegativeDefault}
-                      layers={negativeLayers}
-                      onChange={setNegativeLayers}
+                      layers={promptPanelNegativeLayers}
+                      onChange={setPromptPanelNegativeLayers}
                       placeholder={t.negativePlaceholder}
                       labels={layerLabels}
                       textareaRef={negativeTextareaRef}
@@ -7865,15 +7942,8 @@ export default function App() {
                     {refineFace &&
                       (installedFaceModels.length > 0 ? (
                         <select
-                          value={
-                            faceFix.model &&
-                            installedFaceModels.some((m) => m.id === faceFix.model)
-                              ? faceFix.model
-                              : installedFaceModels[0].id
-                          }
-                          onChange={(e) =>
-                            setFaceFix((p) => ({ ...p, model: e.target.value }))
-                          }
+                          value={resolvedRefineFaceModel}
+                          onChange={(e) => setRefineFaceModel(e.target.value)}
                           className="mt-2 w-full rounded-md border border-white/10 bg-[#141720] px-2 py-1 text-xs text-zinc-100"
                         >
                           {installedFaceModels.map((m) => (
@@ -7889,15 +7959,11 @@ export default function App() {
                       ))}
                     {refineFace && (
                       <DetailerPromptInput
-                        layers={positiveLayers}
-                        layerIds={faceFix.promptLayerIds ?? []}
-                        onChangeLayerIds={(ids) =>
-                          setFaceFix((p) => ({ ...p, promptLayerIds: ids }))
-                        }
-                        value={faceFix.promptOverride}
-                        onChangeValue={(v) =>
-                          setFaceFix((p) => ({ ...p, promptOverride: v }))
-                        }
+                        layers={refinePositiveLayers}
+                        layerIds={refineFacePromptLayerIds}
+                        onChangeLayerIds={setRefineFacePromptLayerIds}
+                        value={refineFacePromptOverride}
+                        onChangeValue={setRefineFacePromptOverride}
                         placeholder={t.optionalFacePrompt}
                         labels={{
                           addLayer: t.detailerAddLayer,
@@ -7927,15 +7993,8 @@ export default function App() {
                     {refineHand &&
                       (installedHandModels.length > 0 ? (
                         <select
-                          value={
-                            handFix.model &&
-                            installedHandModels.some((m) => m.id === handFix.model)
-                              ? handFix.model
-                              : installedHandModels[0].id
-                          }
-                          onChange={(e) =>
-                            setHandFix((p) => ({ ...p, model: e.target.value }))
-                          }
+                          value={resolvedRefineHandModel}
+                          onChange={(e) => setRefineHandModel(e.target.value)}
                           className="mt-2 w-full rounded-md border border-white/10 bg-[#141720] px-2 py-1 text-xs text-zinc-100"
                         >
                           {installedHandModels.map((m) => (
@@ -7951,15 +8010,11 @@ export default function App() {
                       ))}
                     {refineHand && (
                       <DetailerPromptInput
-                        layers={positiveLayers}
-                        layerIds={handFix.promptLayerIds ?? []}
-                        onChangeLayerIds={(ids) =>
-                          setHandFix((p) => ({ ...p, promptLayerIds: ids }))
-                        }
-                        value={handFix.promptOverride}
-                        onChangeValue={(v) =>
-                          setHandFix((p) => ({ ...p, promptOverride: v }))
-                        }
+                        layers={refinePositiveLayers}
+                        layerIds={refineHandPromptLayerIds}
+                        onChangeLayerIds={setRefineHandPromptLayerIds}
+                        value={refineHandPromptOverride}
+                        onChangeValue={setRefineHandPromptOverride}
                         placeholder={t.optionalHandPrompt}
                         labels={{
                           addLayer: t.detailerAddLayer,
