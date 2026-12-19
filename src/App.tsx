@@ -16,6 +16,7 @@ import {
   Dices,
   Download,
   Eye,
+  EyeOff,
   FileText,
   FolderOpen,
   Grid2x2,
@@ -671,12 +672,12 @@ export default function App() {
     ),
   ]);
   const [layerJoiner, setLayerJoiner] = useState<PromptLayerJoiner>("comma");
-  const [showMergedPreview, setShowMergedPreview] = useState(true);
+  const [mergedPreviewOnly, setMergedPreviewOnly] = useState(false);
   const toggleMergedPreview = useCallback(() => {
-    const next = !showMergedPreview;
-    setShowMergedPreview(next);
-    persistUiPrefs({ showMergedPreview: next });
-  }, [showMergedPreview, persistUiPrefs]);
+    const next = !mergedPreviewOnly;
+    setMergedPreviewOnly(next);
+    persistUiPrefs({ mergedPreviewOnly: next });
+  }, [mergedPreviewOnly, persistUiPrefs]);
   const [activeLayerSection, setActiveLayerSection] = useState<
     "positive" | "negative"
   >("positive");
@@ -1580,11 +1581,6 @@ export default function App() {
             legacyPatch.filmstripCollapsed = rawFilmstrip === "true";
             hasLegacyPatch = true;
           }
-          const rawMerged = takeLegacy("sngtoo.showMergedPreview");
-          if (rawMerged !== null) {
-            legacyPatch.showMergedPreview = rawMerged !== "false";
-            hasLegacyPatch = true;
-          }
           const rawLoraLeft = takeLegacy("sngtoo.loraBrowser.leftOpen");
           if (rawLoraLeft !== null) {
             legacyPatch.loraBrowserLeftOpen = rawLoraLeft === "1";
@@ -1615,7 +1611,7 @@ export default function App() {
         setVaeTiling(Boolean(mergedConfig.vaeTiling));
         setRecentFiles(mergedConfig.recentFiles ?? []);
         setFilmstripCollapsed(Boolean(mergedConfig.filmstripCollapsed));
-        setShowMergedPreview(mergedConfig.showMergedPreview !== false);
+        setMergedPreviewOnly(mergedConfig.mergedPreviewOnly === true);
         if (
           typeof mergedConfig.sidebarWidth === "number" &&
           Number.isFinite(mergedConfig.sidebarWidth) &&
@@ -4757,6 +4753,27 @@ export default function App() {
   const showFooterQueue =
     genQueue.length > 0 && (mode === "gallery" || mode === "refine");
 
+  const mergedPreviewEyeButton = (
+    <button
+      type="button"
+      onClick={toggleMergedPreview}
+      aria-pressed={mergedPreviewOnly}
+      aria-label={t.promptLayersMergedPreview}
+      title={t.promptLayersMergedPreview}
+      className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition ${
+        mergedPreviewOnly
+          ? "border border-indigo-400/40 bg-indigo-500/15 text-indigo-300"
+          : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+      }`}
+    >
+      {mergedPreviewOnly ? (
+        <EyeOff className="h-3.5 w-3.5" />
+      ) : (
+        <Eye className="h-3.5 w-3.5" />
+      )}
+    </button>
+  );
+
   return (
     <div
       className="flex h-screen flex-col bg-[#0c0d11] text-[#e6e8ec]"
@@ -5466,6 +5483,60 @@ export default function App() {
                 mode === "inpaint") && (
                 <>
                   <div className="space-y-3.5">
+                    {mergedPreviewOnly ? (
+                      <div className="overflow-hidden rounded-lg border border-white/8 bg-[#0f1116]">
+                        <div className="flex items-center gap-1.5 px-2.5 pt-2 pb-1.5">
+                          <span className="text-xs font-medium tracking-wide text-zinc-400">
+                            {mode === "inpaint"
+                              ? t.inpaintPromptLabel
+                              : t.promptLabel}
+                          </span>
+                          <span className="flex-1" />
+                          <div className="inline-flex rounded-md border border-white/8 bg-[#0c0d11] p-0.5">
+                            {(
+                              [
+                                {
+                                  id: "comma",
+                                  label: t.promptLayersJoinerComma,
+                                },
+                                {
+                                  id: "newline",
+                                  label: t.promptLayersJoinerNewline,
+                                },
+                              ] as const
+                            ).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => setLayerJoiner(opt.id)}
+                                className={`rounded px-1.5 py-0.5 text-2xs transition ${
+                                  layerJoiner === opt.id
+                                    ? "bg-white/10 text-zinc-100"
+                                    : "text-zinc-500 hover:text-zinc-300"
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                          {mergedPreviewEyeButton}
+                        </div>
+                        <div className="px-2.5 pb-2.5 font-mono text-2xs leading-relaxed break-words whitespace-pre-wrap text-indigo-200/90">
+                          {finalPrompt || (
+                            <span className="text-zinc-600">—</span>
+                          )}
+                          {finalNegativePrompt && (
+                            <div className="mt-1.5 border-t border-dashed border-white/8 pt-1.5 text-zinc-400">
+                              <div className="mb-1 font-sans text-2xs text-zinc-500">
+                                {t.promptLayersNegativeDefault}
+                              </div>
+                              {finalNegativePrompt}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <>
                     <PromptLayersEditor
                       label={
                         mode === "inpaint" ? t.inpaintPromptLabel : t.promptLabel
@@ -5486,6 +5557,7 @@ export default function App() {
                       onActivate={() => setActiveLayerSection("positive")}
                       onOpenContextMenu={openContextMenu}
                       onFeedback={showApplyFeedback}
+                      headerActionsExtra={mergedPreviewEyeButton}
                       headerLeftExtra={
                         <div
                           ref={promptHelpRef}
@@ -5584,65 +5656,8 @@ export default function App() {
                       onOpenContextMenu={openContextMenu}
                       onFeedback={showApplyFeedback}
                     />
-                    <div className="overflow-hidden rounded-lg border border-white/8 bg-[#0c0d11]">
-                      <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-zinc-400">
-                        <button
-                          type="button"
-                          onClick={toggleMergedPreview}
-                          aria-expanded={showMergedPreview}
-                          className="inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 transition hover:text-zinc-200"
-                        >
-                          <Eye className="h-3 w-3 text-indigo-400" />
-                          {t.promptLayersMergedPreview}
-                        </button>
-                        <span className="flex-1" />
-                        <div className="inline-flex rounded-md border border-white/8 bg-[#0c0d11] p-0.5">
-                          {(
-                            [
-                              { id: "comma", label: t.promptLayersJoinerComma },
-                              { id: "newline", label: t.promptLayersJoinerNewline },
-                            ] as const
-                          ).map((opt) => (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => setLayerJoiner(opt.id)}
-                              className={`rounded px-1.5 py-0.5 text-2xs transition ${
-                                layerJoiner === opt.id
-                                  ? "bg-white/10 text-zinc-100"
-                                  : "text-zinc-500 hover:text-zinc-300"
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          ))}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={toggleMergedPreview}
-                          aria-label={t.promptLayersMergedPreview}
-                          className="rounded p-0.5 text-zinc-500 transition hover:text-zinc-200"
-                        >
-                          {showMergedPreview ? (
-                            <ChevronDown className="h-3 w-3" />
-                          ) : (
-                            <ChevronRight className="h-3 w-3" />
-                          )}
-                        </button>
-                      </div>
-                      {showMergedPreview && (
-                        <div className="border-t border-white/6 px-2.5 py-2 font-mono text-2xs leading-relaxed break-words whitespace-pre-wrap text-indigo-200/90">
-                          {finalPrompt || (
-                            <span className="text-zinc-600">—</span>
-                          )}
-                          {finalNegativePrompt && (
-                            <div className="mt-1.5 border-t border-dashed border-white/8 pt-1.5 text-zinc-400">
-                              {finalNegativePrompt}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
+                      </>
+                    )}
                   </div>
 
                   {mode === "inpaint" && (

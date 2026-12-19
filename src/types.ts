@@ -90,7 +90,7 @@ export interface AppConfig {
   recentFiles?: string[];
   sidebarWidth?: number;
   filmstripCollapsed?: boolean;
-  showMergedPreview?: boolean;
+  mergedPreviewOnly?: boolean;
   loraBrowserLeftOpen?: boolean;
   loraBrowserRightOpen?: boolean;
   previewMode?: string;
@@ -100,7 +100,7 @@ export interface UiPrefsPatch {
   recentFiles?: string[];
   sidebarWidth?: number;
   filmstripCollapsed?: boolean;
-  showMergedPreview?: boolean;
+  mergedPreviewOnly?: boolean;
   loraBrowserLeftOpen?: boolean;
   loraBrowserRightOpen?: boolean;
   previewMode?: string;

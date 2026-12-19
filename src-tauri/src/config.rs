@@ -119,9 +119,9 @@ pub struct AppConfig {
     /// Whether the gallery filmstrip is collapsed.
     #[serde(default)]
     pub filmstrip_collapsed: bool,
-    /// Whether the merged prompt preview is expanded.
-    #[serde(default = "default_true")]
-    pub show_merged_preview: bool,
+    /// Whether the prompt editors are hidden in merged-preview-only mode.
+    #[serde(default)]
+    pub merged_preview_only: bool,
     /// LoRA browser left filter panel visibility.
     #[serde(default = "default_true")]
     pub lora_browser_left_open: bool,
@@ -256,7 +256,7 @@ impl AppConfig {
             recent_files: Vec::new(),
             sidebar_width: default_sidebar_width(),
             filmstrip_collapsed: false,
-            show_merged_preview: true,
+            merged_preview_only: false,
             lora_browser_left_open: true,
             lora_browser_right_open: true,
             preview_mode: default_preview_mode(),
