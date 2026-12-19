@@ -1,6 +1,6 @@
 [package]
 name = "sngtoo"
-version = "0.7.2"
+version = "0.8.0"
 description = "Sngtoo — Lightweight desktop studio & local MCP server for stable-diffusion.cpp"
 authors = ["puetsua"]
 license = "MIT"
