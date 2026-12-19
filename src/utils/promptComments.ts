@@ -80,8 +80,10 @@ export function stripPromptComments(raw: string): string {
 }
 
 /**
- * Toggles `// ` line comments on the current line or selected lines inside a
- * textarea (used for Ctrl+/ shortcut).
+ * Toggles line comments on the current line or selected lines inside a
+ * textarea (used for Ctrl+/ shortcut). Both `//` and full-line `#`
+ * comments (see stripPromptComments) count as commented, so toggling a
+ * `# ...` line uncomments it instead of producing `// # ...`.
  */
 export function toggleLineComments(
   value: string,
@@ -97,15 +99,19 @@ export function toggleLineComments(
 
   const block = value.slice(lineStart, lineEnd);
   const lines = block.split("\n");
+  const isCommented = (l: string): boolean => {
+    const t = l.trimStart();
+    return t.startsWith("//") || t.startsWith("#");
+  };
   const nonEmpty = lines.filter((l) => l.trim().length > 0);
-  const allCommented =
-    nonEmpty.length > 0 && nonEmpty.every((l) => l.trimStart().startsWith("//"));
+  const allCommented = nonEmpty.length > 0 && nonEmpty.every(isCommented);
 
   const updated = lines.map((line) => {
+    if (line.trim().length === 0) return line;
     if (allCommented) {
-      return line.replace(/^(\s*)\/\/\s?/, "$1");
+      return line.replace(/^(\s*)(?:\/\/|#)\s?/, "$1");
     }
-    return line.trim().length === 0 ? line : `// ${line}`;
+    return isCommented(line) ? line : `// ${line}`;
   });
 
   const replacement = updated.join("\n");
