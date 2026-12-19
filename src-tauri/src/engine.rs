@@ -200,13 +200,25 @@ pub async fn ensure_engine_circular_mode(
     requested_mode: &str,
 ) -> Result<(), String> {
     let target = normalize_circular_mode(requested_mode);
-    let needs_restart = {
-        let g = engine.lock().await;
-        g.state != "ready" || g.circular_mode != target
-    };
-    if needs_restart {
-        start_engine_with_circular(engine, cfg, client, target).await?;
+    // If the engine is already starting (with any mode), wait for it to
+    // settle instead of killing it and restarting a second time.
+    let mut waited = 0;
+    loop {
+        let (state_str, mode) = {
+            let g = engine.lock().await;
+            (g.state.clone(), g.circular_mode.clone())
+        };
+        if state_str == "ready" && mode == target {
+            return Ok(());
+        }
+        if state_str == "starting" && waited < 120 {
+            waited += 1;
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            continue;
+        }
+        break;
     }
+    start_engine_with_circular(engine, cfg, client, target).await?;
     Ok(())
 }
 
