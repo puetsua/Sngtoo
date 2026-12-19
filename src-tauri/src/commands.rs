@@ -479,6 +479,7 @@ pub async fn submit_generation(
     req.prompt = strip_prompt_comments(&req.prompt);
     req.negative_prompt = strip_prompt_comments(&req.negative_prompt);
     strip_request_layer_comments(&mut req);
+    req.batch_count = req.batch_count.clamp(1, 8);
     if let Some(ref mut ff) = req.face_fix {
         ff.prompt_override = strip_prompt_comments(&ff.prompt_override);
     }

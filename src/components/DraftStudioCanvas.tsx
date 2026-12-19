@@ -350,6 +350,30 @@ export function DraftStudioCanvas({
   const exportW = Math.max(512, Math.min(1280, targetWidth || 832));
   const exportH = Math.max(512, Math.min(1280, targetHeight || 1216));
 
+  // Derive dimensions whenever the uploaded image changes, including
+  // gallery-loaded, tab-switched, or session-restored images (which never
+  // pass through handleFile below).
+  useEffect(() => {
+    if (!uploadedDataUrl) {
+      setImgMeta(null);
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (!cancelled && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        setImgMeta({ w: img.naturalWidth, h: img.naturalHeight });
+      }
+    };
+    img.onerror = () => {
+      if (!cancelled) setImgMeta(null);
+    };
+    img.src = uploadedDataUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [uploadedDataUrl]);
+
   // Handle image file loading
   const handleFile = useCallback(
     (file: File) => {

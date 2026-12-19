@@ -2983,6 +2983,25 @@ export default function App() {
         );
         const nextLayerJoiner = normalizeJoiner(d.promptLayerJoiner);
 
+        // Loaded documents may contain fractional/out-of-range numbers
+        // (hand-edited files); coerce to the integer ranges the engine
+        // and UI expect instead of failing at IPC deserialization.
+        const clampInt = (
+          v: unknown,
+          fallback: number,
+          min: number,
+          max: number,
+        ): number =>
+          typeof v === "number" && Number.isFinite(v)
+            ? Math.min(max, Math.max(min, Math.round(v)))
+            : fallback;
+        const clampDim = (v: unknown, fallback: number): number => {
+          const snapped = Math.round(clampInt(v, fallback, 256, 2048) / 64) * 64;
+          return Math.min(2048, Math.max(256, snapped));
+        };
+        const finiteOr = (v: unknown, fallback: number): number =>
+          typeof v === "number" && Number.isFinite(v) ? v : fallback;
+
         const nextSnap: EditorSnapshot = {
           selectedModelKey: resolvedModelKey,
           slotOverrides: isPlainObject(d.slotOverrides)
@@ -3001,15 +3020,10 @@ export default function App() {
           positiveLayers: nextPositiveLayers,
           negativeLayers: nextNegativeLayers,
           layerJoiner: nextLayerJoiner,
-          width:
-            typeof d.width === "number" && d.width >= 64 ? d.width : cur.width,
-          height:
-            typeof d.height === "number" && d.height >= 64
-              ? d.height
-              : cur.height,
-          steps:
-            typeof d.steps === "number" && d.steps >= 1 ? d.steps : cur.steps,
-          cfgScale: typeof d.cfgScale === "number" ? d.cfgScale : cur.cfgScale,
+          width: clampDim(d.width, cur.width),
+          height: clampDim(d.height, cur.height),
+          steps: clampInt(d.steps, cur.steps, 1, 100),
+          cfgScale: finiteOr(d.cfgScale, cur.cfgScale),
           samplingMethod:
             typeof d.samplingMethod === "string" && d.samplingMethod
               ? d.samplingMethod
@@ -3018,12 +3032,12 @@ export default function App() {
             typeof d.scheduler === "string" && d.scheduler
               ? d.scheduler
               : cur.scheduler,
-          clipSkip: typeof d.clipSkip === "number" ? d.clipSkip : cur.clipSkip,
-          seed: typeof d.seed === "number" ? d.seed : -1,
-          batchCount:
-            typeof d.batchCount === "number" && d.batchCount >= 1
-              ? d.batchCount
-              : 1,
+          clipSkip: clampInt(d.clipSkip, cur.clipSkip, -1, 4),
+          seed:
+            typeof d.seed === "number" && Number.isFinite(d.seed)
+              ? Math.round(d.seed)
+              : -1,
+          batchCount: clampInt(d.batchCount, 1, 1, 8),
           previewMode: normalizePreviewMode(d.previewMode, cur.previewMode),
           hires: nextHires,
           faceFix: nextFaceFix,
@@ -3032,10 +3046,7 @@ export default function App() {
           vaeTiling:
             typeof d.vaeTiling === "boolean" ? d.vaeTiling : cur.vaeTiling,
           circularMode: rawCircular,
-          strength:
-            typeof d.img2imgStrength === "number"
-              ? d.img2imgStrength
-              : cur.strength,
+          strength: finiteOr(d.img2imgStrength, cur.strength),
           useInitImage:
             typeof d.useInitImage === "boolean"
               ? d.useInitImage
@@ -3052,26 +3063,19 @@ export default function App() {
             typeof d.controlType === "string" && d.controlType
               ? d.controlType
               : cur.controlType,
-          controlStrength:
-            typeof d.controlStrength === "number"
-              ? d.controlStrength
-              : cur.controlStrength,
+          controlStrength: finiteOr(d.controlStrength, cur.controlStrength),
           controlPreprocessor: rawPrep,
-          cannyLow: typeof d.cannyLow === "number" ? d.cannyLow : cur.cannyLow,
-          cannyHigh:
-            typeof d.cannyHigh === "number" ? d.cannyHigh : cur.cannyHigh,
-          inpaintStrength:
-            typeof d.inpaintStrength === "number"
-              ? d.inpaintStrength
-              : cur.inpaintStrength,
+          cannyLow: clampInt(d.cannyLow, cur.cannyLow, 0, 255),
+          cannyHigh: clampInt(d.cannyHigh, cur.cannyHigh, 0, 255),
+          inpaintStrength: finiteOr(d.inpaintStrength, cur.inpaintStrength),
           inpaintInvertMask:
             typeof d.inpaintInvertMask === "boolean"
               ? d.inpaintInvertMask
               : cur.inpaintInvertMask,
-          inpaintMaskFeather:
-            typeof d.inpaintMaskFeather === "number"
-              ? d.inpaintMaskFeather
-              : cur.inpaintMaskFeather,
+          inpaintMaskFeather: finiteOr(
+            d.inpaintMaskFeather,
+            cur.inpaintMaskFeather,
+          ),
         };
 
         let docMode: WorkspaceMode = modeRef.current;
@@ -7424,16 +7428,34 @@ export default function App() {
                 </button>
                 <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-3 py-2">
                   {gallery.map((item) => {
+                    // In Inpaint mode the highlight tracks the image actually
+                    // loaded on the canvas, not the gallery selection.
+                    const inpaintLoaded =
+                      mode === "inpaint" &&
+                      inpaintBaseSrc !== null &&
+                      inpaintBaseSrc === convertFileSrc(item.filePath);
                     const selected =
-                      (browsingDuringBusy || !previewB64) &&
-                      activeItem?.id === item.id;
+                      mode === "inpaint"
+                        ? inpaintLoaded
+                        : (browsingDuringBusy || !previewB64) &&
+                          activeItem?.id === item.id;
                     return (
                       <button
                         key={item.id}
                         type="button"
                         aria-pressed={selected}
-                        title={selected ? t.clearPreview : item.fileName}
+                        title={
+                          mode === "inpaint" || !selected
+                            ? item.fileName
+                            : t.clearPreview
+                        }
                         onClick={() => {
+                          if (mode === "inpaint") {
+                            if (inpaintLoaded) return;
+                            setActiveItem(item);
+                            openInInpaint(item);
+                            return;
+                          }
                           if (selected) {
                             setActiveItem(null);
                             setBrowseWhileBusy(false);
@@ -7443,7 +7465,6 @@ export default function App() {
                           setActiveItem(item);
                           setBrowseWhileBusy(isBusy);
                           if (!isBusy) setPreviewB64(null);
-                          if (mode === "inpaint") openInInpaint(item);
                         }}
                         className={`relative h-[68px] w-[68px] shrink-0 overflow-hidden rounded-lg border transition ${
                           selected

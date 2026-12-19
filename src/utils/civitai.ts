@@ -13,27 +13,39 @@ function runNext() {
   if (job) job();
 }
 
-export function getCachedCivitai(path: string): CivitaiInfo | null | undefined {
-  return cache.get(path);
+export function getCachedCivitai(
+  path: string,
+  cacheKey: string = path,
+): CivitaiInfo | null | undefined {
+  return cache.get(cacheKey);
 }
 
-export function fetchCivitaiInfo(path: string): Promise<CivitaiInfo | null> {
-  if (cache.has(path)) return Promise.resolve(cache.get(path) ?? null);
-  const existing = pending.get(path);
+export function clearCivitaiCache() {
+  cache.clear();
+}
+
+export function fetchCivitaiInfo(
+  path: string,
+  cacheKey: string = path,
+): Promise<CivitaiInfo | null> {
+  if (cache.has(cacheKey)) return Promise.resolve(cache.get(cacheKey) ?? null);
+  const existing = pending.get(cacheKey);
   if (existing) return existing;
 
   let resolveFn: (value: CivitaiInfo | null) => void = () => {};
   const promise = new Promise<CivitaiInfo | null>((resolve) => {
     resolveFn = resolve;
   });
-  pending.set(path, promise);
+  pending.set(cacheKey, promise);
 
   const run = () => {
     active++;
     api
       .getLoraCivitaiInfo(path)
       .then((info) => {
-        cache.set(path, info);
+        // Null (disabled / not found) is not cached: re-enabling Civitai
+        // or replacing the file must be able to refetch.
+        if (info) cache.set(cacheKey, info);
         resolveFn(info);
       })
       .catch(() => {
@@ -41,7 +53,7 @@ export function fetchCivitaiInfo(path: string): Promise<CivitaiInfo | null> {
         resolveFn(null);
       })
       .finally(() => {
-        pending.delete(path);
+        pending.delete(cacheKey);
         active--;
         runNext();
       });
