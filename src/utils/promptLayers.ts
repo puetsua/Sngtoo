@@ -17,7 +17,6 @@ export function createPromptLayer(
     name,
     content,
     enabled: true,
-    locked: false,
     collapsed: true,
     ...patch,
   };
@@ -71,7 +70,6 @@ export function normalizePromptLayers(
             : unnamedLayerName(out.length + 1),
         content: typeof item.content === "string" ? item.content : "",
         enabled: item.enabled !== false,
-        locked: item.locked === true,
         collapsed: item.collapsed !== false,
         ...(textareaHeight !== undefined ? { textareaHeight } : {}),
       });

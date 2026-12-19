@@ -103,8 +103,6 @@ export interface TranslationDict {
   promptLayersCopySuffix: string;
   promptLayersDuplicate: string;
   promptLayersDelete: string;
-  promptLayersLock: string;
-  promptLayersUnlock: string;
   promptLayersEmpty: string;
   promptLayersNamePlaceholder: string;
   promptLayersMergedPreview: string;
@@ -112,7 +110,6 @@ export interface TranslationDict {
   promptLayersJoinerNewline: string;
   promptLayersPositiveDefault: string;
   promptLayersNegativeDefault: string;
-  promptLayersLockedHint: string;
   promptLayersDrag: string;
   inpaintStrength: string;
   inpaintStrengthHint: string;
@@ -516,8 +513,6 @@ const en: TranslationDict = {
   promptLayersCopySuffix: "copy",
   promptLayersDuplicate: "Duplicate layer",
   promptLayersDelete: "Delete layer",
-  promptLayersLock: "Lock layer",
-  promptLayersUnlock: "Unlock layer",
   promptLayersEmpty: "Empty",
   promptLayersNamePlaceholder: "Layer name",
   promptLayersMergedPreview: "Merged preview",
@@ -525,7 +520,6 @@ const en: TranslationDict = {
   promptLayersJoinerNewline: "Newline",
   promptLayersPositiveDefault: "Prompt",
   promptLayersNegativeDefault: "Negative prompt",
-  promptLayersLockedHint: "Locked layers are read-only. Unlock to edit.",
   promptLayersDrag: "Drag to reorder",
   inpaintStrength: "Inpaint Strength",
   inpaintStrengthHint: "Higher values replace masked content more freely; 0.55–0.75 preserves lighting & structure.",
@@ -916,8 +910,6 @@ const zhTW: TranslationDict = {
   promptLayersCopySuffix: "複本",
   promptLayersDuplicate: "複製圖層",
   promptLayersDelete: "刪除圖層",
-  promptLayersLock: "鎖定圖層",
-  promptLayersUnlock: "解鎖圖層",
   promptLayersEmpty: "空白",
   promptLayersNamePlaceholder: "圖層名稱",
   promptLayersMergedPreview: "合併預覽",
@@ -925,7 +917,6 @@ const zhTW: TranslationDict = {
   promptLayersJoinerNewline: "換行",
   promptLayersPositiveDefault: "提示詞",
   promptLayersNegativeDefault: "負向提示詞",
-  promptLayersLockedHint: "圖層已鎖定，解鎖後才能編輯。",
   promptLayersDrag: "拖曳排序",
   inpaintStrength: "重繪強度",
   inpaintStrengthHint: "數值越高改動越大；0.55–0.75 可較自然地保留周圍光影與結構。",
@@ -1316,8 +1307,6 @@ const ja: TranslationDict = {
   promptLayersCopySuffix: "コピー",
   promptLayersDuplicate: "レイヤーを複製",
   promptLayersDelete: "レイヤーを削除",
-  promptLayersLock: "レイヤーをロック",
-  promptLayersUnlock: "ロック解除",
   promptLayersEmpty: "空",
   promptLayersNamePlaceholder: "レイヤー名",
   promptLayersMergedPreview: "結合プレビュー",
@@ -1325,7 +1314,6 @@ const ja: TranslationDict = {
   promptLayersJoinerNewline: "改行",
   promptLayersPositiveDefault: "プロンプト",
   promptLayersNegativeDefault: "ネガティブプロンプト",
-  promptLayersLockedHint: "ロック中のレイヤーは読み取り専用です。",
   promptLayersDrag: "ドラッグで並び替え",
   inpaintStrength: "修正強度",
   inpaintStrengthHint: "高いほど自由に描き換えます。0.55–0.75 で周囲の光を保ちやすくなります。",

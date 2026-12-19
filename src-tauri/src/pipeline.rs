@@ -59,8 +59,6 @@ pub struct PromptLayer {
     pub content: String,
     #[serde(default = "default_layer_enabled")]
     pub enabled: bool,
-    #[serde(default)]
-    pub locked: bool,
     #[serde(default = "default_layer_collapsed")]
     pub collapsed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2029,7 +2027,6 @@ white shirt, /* red dress, */ purple hair,
                 name: "L1".into(),
                 content: "// secret note\n1girl".into(),
                 enabled: true,
-                locked: false,
                 collapsed: true,
                 textarea_height: None,
             },
@@ -2038,7 +2035,6 @@ white shirt, /* red dress, */ purple hair,
                 name: "L2".into(),
                 content: "solo /* note */".into(),
                 enabled: true,
-                locked: false,
                 collapsed: true,
                 textarea_height: None,
             },

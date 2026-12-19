@@ -5,7 +5,6 @@ export interface PromptLayer {
   name: string;
   content: string;
   enabled: boolean;
-  locked: boolean;
   collapsed: boolean;
   /** User-resized textarea height in px; omitted means auto-size to content. */
   textareaHeight?: number;
