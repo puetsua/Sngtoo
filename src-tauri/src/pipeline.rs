@@ -1194,6 +1194,8 @@ pub async fn fetch_resolved_models(
                 || lower.contains("anything_v")
                 || lower.contains("dreamshaper_8")
                 || lower.contains("dreamshaper-8")
+                || lower.contains("dreamshaper-v8")
+                || lower.contains("dreamshaper_v8")
                 || lower.contains("counterfeit");
             if is_sd35 {
                 let recipe = if lower.contains("medium") {

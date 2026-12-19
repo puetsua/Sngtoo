@@ -682,6 +682,8 @@ pub async fn poll_job(
                             }
                         }
                     }
+                } else {
+                    save_errors.push(format!("Image {idx}: missing image data"));
                 }
             }
         }

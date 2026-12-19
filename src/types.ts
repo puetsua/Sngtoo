@@ -794,9 +794,12 @@ export function buildSmartModels(catalog: CatalogResponse): {
   for (const f of checkpoints) {
     const lower = f.name.toLowerCase();
     const label = f.name.replace(/\.(safetensors|gguf|ckpt)$/i, "");
-    const isSd35 = /sd3[._-]?5\b|stable[-_ ]?diffusion[-_ ]?3[._-]?5/i.test(lower);
+    const isSd35 =
+      /sd3[._-]?5(?=$|[^0-9a-z])|stable[-_ ]?diffusion[-_ ]?3[._-]?5(?=$|[^0-9a-z])/i.test(
+        lower,
+      );
     const isSd3 = (/sd3([._-]|\b)|sd3[_-]?medium/i.test(lower)) && !isSd35;
-    const isSd1 = /sd1[._]?5|v1[-_]?5|anything[-_]?v?[345]|counterfeit|dreamshaper[-_]?8/i.test(lower);
+    const isSd1 = /sd1[._]?5|v1[-_]?5|anything[-_]?v?[345]|counterfeit|dreamshaper[-_]?v?8/i.test(lower);
     if (isSd35) {
       const slots: Record<string, string> = { model: f.id };
       if (taeSd3) slots.tae = taeSd3;

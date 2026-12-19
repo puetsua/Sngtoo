@@ -1092,6 +1092,37 @@ export default function App() {
       ls.some((l) => defs.has(l.name))
         ? ls.map((l) => (defs.has(l.name) ? { ...l, name } : l))
         : ls;
+    // Also rename defaults in inactive tabs' stored snapshots.
+    for (const tab of tabsRef.current) {
+      if (tab.id === activeTabIdRef.current || !tab.history) continue;
+      let changed = false;
+      const renameSnap = (snap: EditorSnapshot) => {
+        const p = rename(
+          snap.positiveLayers,
+          posDefaults,
+          t.promptLayersPositiveDefault,
+        );
+        const n = rename(
+          snap.negativeLayers,
+          negDefaults,
+          t.promptLayersNegativeDefault,
+        );
+        if (p === snap.positiveLayers && n === snap.negativeLayers) return;
+        snap.positiveLayers = p;
+        snap.negativeLayers = n;
+        changed = true;
+      };
+      renameSnap(tab.history.present);
+      tab.history.past.forEach(renameSnap);
+      tab.history.future.forEach(renameSnap);
+      if (changed) {
+        const oldKey = tab.history.presentKey;
+        const newKey = JSON.stringify(tab.history.present);
+        tab.history.presentKey = newKey;
+        if (tab.savedKey === oldKey) tab.savedKey = newKey;
+        if (tab.currentKey === oldKey) tab.currentKey = newKey;
+      }
+    }
     const nextPos = rename(
       positiveLayers,
       posDefaults,
@@ -3731,6 +3762,21 @@ export default function App() {
     mode,
     createTab,
     persistSession,
+    // Attachment-only edits (no snapshot change) must also persist.
+    draftSourceMode,
+    uploadedDraftUrl,
+    draftCanvasDataUrl,
+    sketchDataUrl,
+    controlUseSeparate,
+    separateControlUrl,
+    processedControlUrl,
+    refImages,
+    inpaintBaseSrc,
+    inpaintBaseDataUrl,
+    inpaintMaskDataUrl,
+    inpaintPadding,
+    inpaintHasExpansion,
+    inpaintExportDims,
   ]);
 
   const getUnsavedTabIds = useCallback((): string[] => {
@@ -3746,6 +3792,20 @@ export default function App() {
       })
       .map((tab) => tab.id);
   }, []);
+
+  // Dialog buttons destroy the window directly (bypassing close-requested),
+  // so they must flush the session file themselves first.
+  const quitAfterWritingSession = useCallback(async () => {
+    try {
+      if (sessionRestoreDoneRef.current && !sessionPersistBlockedRef.current) {
+        await api.writeSession(buildPersistedSession());
+      }
+    } catch {
+      // ignore save errors on close
+    }
+    closeWindowConfirmedRef.current = true;
+    await getCurrentWindow().destroy();
+  }, [buildPersistedSession]);
 
   useEffect(() => {
     const win = getCurrentWindow();
@@ -3915,7 +3975,8 @@ export default function App() {
         showUpdateModal ||
         lightboxOpen ||
         Boolean(promptViewerItem) ||
-        Boolean(closeConfirmTabId);
+        Boolean(closeConfirmTabId) ||
+        closeWindowConfirm;
 
       if (mod && e.key === "Enter") {
         if (modalOpen) return;
@@ -7929,8 +7990,7 @@ export default function App() {
                 disabled={savingDoc}
                 onClick={() => {
                   setCloseWindowConfirm(false);
-                  closeWindowConfirmedRef.current = true;
-                  void getCurrentWindow().destroy();
+                  void quitAfterWritingSession();
                 }}
                 className="rounded-md px-3 py-1.5 text-xs text-red-300 transition hover:bg-red-500/20 hover:text-red-200 disabled:opacity-50"
               >
@@ -7946,8 +8006,7 @@ export default function App() {
                       if (!ok) return;
                     }
                     setCloseWindowConfirm(false);
-                    closeWindowConfirmedRef.current = true;
-                    await getCurrentWindow().destroy();
+                    await quitAfterWritingSession();
                   })();
                 }}
                 className="rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-400 disabled:opacity-50"
