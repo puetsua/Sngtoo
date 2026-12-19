@@ -3745,6 +3745,11 @@ export default function App() {
       }
       if (restored.length === 0) return;
       const activeNow = getActiveTab();
+      // The untouched boot tab can look "edited" here: catalog defaults are
+      // applied before the debounced history commit rebases savedKey, so
+      // compare against history.presentKey and ignore the boot-settle window
+      // (bootBaselinePendingRef) — otherwise restore appends restored tabs
+      // after the initial untitled tab instead of replacing it.
       const hasActiveEdits =
         tabsRef.current.length > 1 ||
         (activeNow
@@ -3753,7 +3758,9 @@ export default function App() {
               activeNow.history &&
                 (activeNow.history.past.length > 0 ||
                   activeNow.history.future.length > 0 ||
-                  latestSnapshotKeyRef.current !== activeNow.savedKey)
+                  (!bootBaselinePendingRef.current &&
+                    latestSnapshotKeyRef.current !==
+                      activeNow.history.presentKey))
             )
           : false);
       const chosen =
