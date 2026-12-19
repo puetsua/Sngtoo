@@ -1088,6 +1088,7 @@ function LoraCard({
         type="button"
         aria-pressed={!entry.missing && !!selected}
         aria-label={entry.name}
+        title={entry.name}
         onClick={onCardClick}
         className="absolute inset-0 z-0 cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-300"
       />
@@ -1161,6 +1162,7 @@ function LoraListRow({
         type="button"
         aria-pressed={!entry.missing && !!selected}
         aria-label={entry.name}
+        title={entry.name}
         onClick={onCardClick}
         className="absolute inset-0 z-0 cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-300"
       />
