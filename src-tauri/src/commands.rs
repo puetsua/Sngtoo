@@ -16,7 +16,7 @@ use crate::pipeline::{
     build_img_gen_payload, build_lora_json, resolve_seed, sanitize_generate_request,
     save_png_and_meta, strip_layer_comments, strip_prompt_comments,
     strip_request_layer_comments, GalleryItem, GenerateRequest, GenerationMeta,
-    LoraSelection,
+    LoraSelection, PromptLayer,
 };
 use base64::Engine as _;
 use chrono::Local;
@@ -82,6 +82,12 @@ pub struct RefineRequest {
     pub model_slots: HashMap<String, String>,
     pub prompt: String,
     pub negative_prompt: String,
+    #[serde(default)]
+    pub prompt_layers: Option<Vec<PromptLayer>>,
+    #[serde(default)]
+    pub negative_prompt_layers: Option<Vec<PromptLayer>>,
+    #[serde(default)]
+    pub prompt_layer_joiner: Option<String>,
     pub cfg_scale: f32,
     pub sampling_method: String,
     pub scheduler: String,
@@ -832,6 +838,12 @@ pub async fn refine_image(
     if let Some(ref mut hf) = req.hand_fix {
         hf.prompt_override = strip_prompt_comments(&hf.prompt_override);
     }
+    if let Some(ref mut layers) = req.prompt_layers {
+        strip_layer_comments(layers);
+    }
+    if let Some(ref mut layers) = req.negative_prompt_layers {
+        strip_layer_comments(layers);
+    }
     let base = engine_base_url(&state).await?;
     let cfg = state.config.lock().await.clone();
 
@@ -863,7 +875,9 @@ pub async fn refine_image(
 
     let mut faces_fixed = 0usize;
     let mut hands_fixed = 0usize;
-    let on_progress = |p: DetailerCropProgress| {
+    let progress_path = req.file_path.clone();
+    let on_progress = |mut p: DetailerCropProgress| {
+        p.file_path = progress_path.clone();
         let _ = app.emit("detailer-progress", p);
     };
 
@@ -977,21 +991,27 @@ pub async fn refine_image(
     let meta = GenerationMeta {
         prompt: req.prompt,
         negative_prompt: req.negative_prompt,
-        prompt_layers: existing_meta.as_ref().and_then(|m| {
-            m.prompt_layers.clone().map(|mut ls| {
-                strip_layer_comments(&mut ls);
-                ls
+        prompt_layers: req.prompt_layers.or_else(|| {
+            existing_meta.as_ref().and_then(|m| {
+                m.prompt_layers.clone().map(|mut ls| {
+                    strip_layer_comments(&mut ls);
+                    ls
+                })
             })
         }),
-        negative_prompt_layers: existing_meta.as_ref().and_then(|m| {
-            m.negative_prompt_layers.clone().map(|mut ls| {
-                strip_layer_comments(&mut ls);
-                ls
+        negative_prompt_layers: req.negative_prompt_layers.or_else(|| {
+            existing_meta.as_ref().and_then(|m| {
+                m.negative_prompt_layers.clone().map(|mut ls| {
+                    strip_layer_comments(&mut ls);
+                    ls
+                })
             })
         }),
-        prompt_layer_joiner: existing_meta
-            .as_ref()
-            .and_then(|m| m.prompt_layer_joiner.clone()),
+        prompt_layer_joiner: req.prompt_layer_joiner.or_else(|| {
+            existing_meta
+                .as_ref()
+                .and_then(|m| m.prompt_layer_joiner.clone())
+        }),
         recipe: req.recipe,
         model_label: req.model_label,
         model_slots: req.model_slots,

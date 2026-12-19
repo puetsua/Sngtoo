@@ -910,6 +910,7 @@ export default function App() {
   // Crop currently being refined (from the detailer-progress event); the
   // top-left thumbnail shows only this one while it is processing.
   const [activeCrop, setActiveCrop] = useState<{
+    filePath: string | null;
     kind: "face" | "hand";
     x: number;
     y: number;
@@ -1885,6 +1886,7 @@ export default function App() {
         return;
       }
       setActiveCrop({
+        filePath: p.filePath ?? null,
         kind: p.kind,
         x: p.x,
         y: p.y,
@@ -2129,6 +2131,7 @@ export default function App() {
               try {
                 for (const item of finalItems) {
                   const m = item.meta;
+                  if (!browseWhileBusyRef.current) setActiveItem(item);
                   const refRes = await api.refineImage({
                     filePath: item.filePath,
                     recipe: m?.recipe ?? fb.recipeId,
@@ -2682,6 +2685,37 @@ export default function App() {
   const browsingDuringBusy = isBusy && browseWhileBusy;
   const showLivePreview = Boolean(livePreviewSrc) && !browsingDuringBusy;
 
+  // Refine mode shows (and runs with) the selected image's own prompt/layers:
+  // hydrate the editor once per image so the Prompt tab starts from its
+  // metadata instead of whatever document was active before.
+  const refinePromptHydratedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (mode !== "refine") return;
+    const item = activeItem;
+    if (!item) return;
+    if (refinePromptHydratedRef.current === item.filePath) return;
+    refinePromptHydratedRef.current = item.filePath;
+    const m = item.meta;
+    if (!m) return;
+    setPositiveLayers(
+      normalizePromptLayers(
+        m.promptLayers,
+        m.prompt ?? "",
+        t.promptLayersPositiveDefault,
+        (n) => `${t.promptLayersNewName} ${n}`
+      )
+    );
+    setNegativeLayers(
+      normalizePromptLayers(
+        m.negativePromptLayers,
+        m.negativePrompt ?? "",
+        t.promptLayersNegativeDefault,
+        (n) => `${t.promptLayersNewName} ${n}`
+      )
+    );
+    setLayerJoiner(normalizeJoiner(m.promptLayerJoiner));
+  }, [mode, activeItem?.filePath, t]);
+
   // Crop preview belongs to one image + one checkbox set; drop it otherwise.
   // Bumping the request counter also invalidates any in-flight detection,
   // so a late response can't land on the newly selected image. A live
@@ -2698,6 +2732,8 @@ export default function App() {
     refineHand,
     faceFix.enabled,
     handFix.enabled,
+    faceFix.model,
+    handFix.model,
     showLivePreview,
   ]);
 
@@ -2762,6 +2798,9 @@ export default function App() {
           : m
           ? m.negativePrompt ?? ""
           : finalNegativePrompt,
+        promptLayers: clonePromptLayers(positiveLayers),
+        negativePromptLayers: clonePromptLayers(negativeLayers),
+        promptLayerJoiner: layerJoiner,
         cfgScale: m?.cfgScale ?? cfgScale,
         samplingMethod: m?.samplingMethod ?? samplingMethod,
         scheduler: m?.scheduler ?? scheduler,
@@ -5137,12 +5176,22 @@ export default function App() {
     openContextMenu(x, y, items);
   };
 
+  // Only draw the in-flight crop on the image it belongs to (e.g. skip it
+  // while a batch refines a different item or the user browses elsewhere).
+  const displayedImagePath = detailerCrops?.filePath ?? activeItem?.filePath ?? null;
+  const activeCropOnDisplayed =
+    !!activeCrop &&
+    (showLivePreview ||
+      !activeCrop.filePath ||
+      !displayedImagePath ||
+      activeCrop.filePath === displayedImagePath);
+
   // Displayed-image rect inside the object-contain stage, for aligning
   // the detailer crop overlay with the rendered image content.
   const cropOverlayBoxes =
     previewStageSize.w > 0 &&
     previewStageSize.h > 0 &&
-    (detailerCrops || activeCrop)
+    (detailerCrops || (activeCrop && activeCropOnDisplayed))
       ? (() => {
           const geoW = detailerCrops?.width ?? activeCrop!.width;
           const geoH = detailerCrops?.height ?? activeCrop!.height;
@@ -5152,6 +5201,7 @@ export default function App() {
           // detection response lands (or if preview was never detected).
           if (
             activeCrop &&
+            activeCropOnDisplayed &&
             !list.some(
               (c) =>
                 c.kind === activeCrop.kind &&
@@ -5281,10 +5331,12 @@ export default function App() {
       )}
       {(mode === "create" || mode === "refine") &&
         activeCrop &&
+        activeCropOnDisplayed &&
         !browsingDuringBusy &&
         (() => {
           const c = activeCrop;
-          const srcPath = activeItem?.filePath ?? detailerCrops?.filePath ?? null;
+          const srcPath =
+            c.filePath ?? activeItem?.filePath ?? detailerCrops?.filePath ?? null;
           if (!srcPath) return null;
           const thumbSize = 168;
           const scale = thumbSize / c.size;
@@ -6228,8 +6280,8 @@ export default function App() {
               <div className="grid grid-cols-2 gap-1 border-b border-white/8 p-2">
                 {(
                   [
-                    { id: "refine", label: t.modeRefine },
                     { id: "prompt", label: t.tabPrompt },
+                    { id: "refine", label: t.modeRefine },
                   ] as const
                 ).map((tab) => {
                   const active = refineTab === tab.id;
@@ -8763,6 +8815,33 @@ export default function App() {
 
         {/* Right: All runtime & generation statuses */}
         <div className="flex min-w-0 items-center justify-end gap-2.5">
+          {/* Busy stage fallback when the preview HUD isn't mounted
+              (inpaint/gallery); create/refine show it on the preview pill. */}
+          {previewBusyStatus && mode !== "create" && mode !== "refine" && (
+            <>
+              <span
+                data-footer-status
+                className={`inline-flex shrink-0 items-center gap-1.5 ${
+                  previewBusyStatus.isMcp ? "text-violet-300" : "text-indigo-300"
+                }`}
+              >
+                {previewBusyStatus.isMcp ? (
+                  <Bot className="h-3 w-3 animate-pulse text-violet-300" />
+                ) : (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                )}
+                <span>{previewBusyStatus.label}</span>
+                {previewBusyStatus.showBar && (
+                  <span className="font-mono tabular-nums">
+                    {previewBusyStatus.step}/{previewBusyStatus.total} (
+                    {previewBusyStatus.pct}%)
+                  </span>
+                )}
+              </span>
+              <span className="h-3 w-px shrink-0 bg-white/10" />
+            </>
+          )}
+
           {/* Update download progress */}
           {!isBusy &&
             (updateStatus === "downloading" || updateStatus === "installing") && (

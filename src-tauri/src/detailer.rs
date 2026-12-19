@@ -51,10 +51,13 @@ pub struct DetailerModelInfo {
     pub seg: bool,
     pub installed: bool,
     pub url: String,
+    /// Extra model file that must also be installed for this entry to work.
+    pub requires: Option<String>,
 }
 
 pub const FACE_DEFAULT_MODEL: &str = "face_yolov8n.onnx";
 pub const HAND_DEFAULT_MODEL: &str = "hand_yolov8n.onnx";
+pub const HAND_SEG_MODEL: &str = "hand_seg_y26m.onnx";
 
 pub fn detailer_model_catalog(detectors_dir: &Path) -> Vec<DetailerModelInfo> {
     let defs: [(&str, &str, &str, bool, &str); 4] = [
@@ -73,7 +76,7 @@ pub fn detailer_model_catalog(detectors_dir: &Path) -> Vec<DetailerModelInfo> {
             "",
         ),
         (
-            "hand_seg_y26m.onnx",
+            HAND_SEG_MODEL,
             "hand",
             "Hand Seg YOLO26m",
             true,
@@ -88,36 +91,67 @@ pub fn detailer_model_catalog(detectors_dir: &Path) -> Vec<DetailerModelInfo> {
         ),
     ];
     defs.iter()
-        .map(|(file, kind, name, seg, url)| DetailerModelInfo {
-            id: file.to_string(),
-            kind: kind.to_string(),
-            name: name.to_string(),
-            file: file.to_string(),
-            seg: *seg,
-            installed: detectors_dir.join(file).exists(),
-            url: url.to_string(),
+        .map(|(file, kind, name, seg, url)| {
+            let requires = if *file == HAND_SEG_MODEL {
+                Some(HAND_DEFAULT_MODEL)
+            } else {
+                None
+            };
+            let installed = detectors_dir.join(file).exists()
+                && requires
+                    .map(|r| detectors_dir.join(r).exists())
+                    .unwrap_or(true);
+            DetailerModelInfo {
+                id: file.to_string(),
+                kind: kind.to_string(),
+                name: name.to_string(),
+                file: file.to_string(),
+                seg: *seg,
+                installed,
+                url: url.to_string(),
+                requires: requires.map(str::to_string),
+            }
         })
         .collect()
 }
 
 /// Model file chosen for a detailer kind, falling back to the bbox detector.
+/// Only plain `.onnx` filenames are accepted so a document or request can't
+/// point outside the detectors folder.
 pub fn resolve_model_file(kind: &str, opts: &DetailerOptions) -> String {
-    opts.model
+    let fallback = if kind == "face" {
+        FACE_DEFAULT_MODEL.to_string()
+    } else {
+        HAND_DEFAULT_MODEL.to_string()
+    };
+    let Some(raw) = opts
+        .model
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| {
-            if kind == "face" {
-                FACE_DEFAULT_MODEL.to_string()
-            } else {
-                HAND_DEFAULT_MODEL.to_string()
-            }
-        })
+    else {
+        return fallback;
+    };
+    let plain = !raw.contains('/')
+        && !raw.contains('\\')
+        && !raw.contains("..")
+        && Path::new(raw).file_name().and_then(|s| s.to_str()) == Some(raw);
+    if plain && raw.to_ascii_lowercase().ends_with(".onnx") {
+        raw.to_string()
+    } else {
+        fallback
+    }
 }
 
 pub fn is_seg_model_file(file: &str) -> bool {
-    file.to_ascii_lowercase().contains("seg")
+    Path::new(file)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|stem| {
+            stem.split(['_', '-'])
+                .any(|part| part.eq_ignore_ascii_case("seg"))
+        })
+        .unwrap_or(false)
 }
 
 fn default_conf() -> f32 {
@@ -598,6 +632,11 @@ fn detect_hand_seg_crops(
     let conf = opts.confidence.clamp(0.1, 0.95);
     let max_det = opts.max_detections.clamp(1, 6);
     let locator_path = det_dir.join(HAND_DEFAULT_MODEL);
+    if !locator_path.exists() {
+        return Err(format!(
+            "Hand segmentation requires {HAND_DEFAULT_MODEL} in the detectors folder as its locator."
+        ));
+    }
     let boxes = detect_boxes(img, &locator_path, conf, max_det)?;
     if boxes.is_empty() {
         return Ok(Vec::new());
@@ -1055,6 +1094,9 @@ async fn run_crop_img2img(
 #[serde(rename_all = "camelCase")]
 pub struct DetailerCropProgress {
     pub active: bool,
+    /// Source image being refined (filled in by the command emitting progress).
+    #[serde(default)]
+    pub file_path: String,
     pub kind: String,
     pub x: u32,
     pub y: u32,
@@ -1114,6 +1156,7 @@ pub async fn run_detailer_pass(
         if let Some(cb) = on_progress {
             cb(DetailerCropProgress {
                 active: true,
+                file_path: String::new(),
                 kind: kind.to_string(),
                 x: crop.x,
                 y: crop.y,
@@ -1162,6 +1205,7 @@ pub async fn run_detailer_pass(
     if let Some(cb) = on_progress {
         cb(DetailerCropProgress {
             active: false,
+            file_path: String::new(),
             kind: kind.to_string(),
             x: 0,
             y: 0,

@@ -701,6 +701,12 @@ export function SettingsModal({
                           <div className="mt-0.5 truncate text-xs text-zinc-500">
                             {m.kind === "face" ? t.faceFix : t.handFix} ·{" "}
                             <span className="font-mono">{m.file}</span>
+                            {m.requires && (
+                              <>
+                                {" + "}
+                                <span className="font-mono">{m.requires}</span>
+                              </>
+                            )}
                           </div>
                         </div>
                         {m.installed ? (

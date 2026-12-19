@@ -278,6 +278,7 @@ export interface DetailerModelInfo {
   seg: boolean;
   installed: boolean;
   url: string;
+  requires?: string | null;
 }
 
 export interface DetailerModelsResponse {
@@ -365,6 +366,9 @@ export interface RefineRequest {
   modelSlots: Record<string, string>;
   prompt: string;
   negativePrompt: string;
+  promptLayers?: PromptLayer[];
+  negativePromptLayers?: PromptLayer[];
+  promptLayerJoiner?: PromptLayerJoiner;
   cfgScale: number;
   samplingMethod: string;
   scheduler: string;
@@ -393,6 +397,7 @@ export interface DetailerCrop {
 
 export interface DetailerCropProgress {
   active: boolean;
+  filePath?: string | null;
   kind: "face" | "hand";
   x: number;
   y: number;

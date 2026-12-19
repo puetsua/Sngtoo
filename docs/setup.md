@@ -10,10 +10,10 @@ Sngtoo/engine/
 
 ## Optional: Face & Hand Fix detectors
 
-Place the ONNX weights in `engine/detectors/`. The face/hand fix panels let you
-pick any installed model (only downloaded models are listed); missing ones can
-be downloaded from **Settings → Paths → Detailer Models** or placed in the
-folder manually:
+Place the ONNX weights in `engine/detectors/`. The face/hand fix panels list
+the installed models from the built-in catalog (custom ONNX files are not
+scanned); catalog entries can be downloaded from **Settings → Paths →
+Detailer Models** or placed in the folder manually:
 
 - `engine/detectors/face_yolov8n.onnx` — face detection (bbox)
 - `engine/detectors/hand_yolov8n.onnx` — hand detection (bbox)
