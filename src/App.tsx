@@ -1576,6 +1576,9 @@ export default function App() {
               hasLegacyPatch = true;
             }
           }
+          // Old merged-preview pref is superseded by mergedPreviewOnly;
+          // just clean up the legacy key.
+          takeLegacy("sngtoo.showMergedPreview");
           const rawFilmstrip = takeLegacy("sngtoo.filmstripCollapsed");
           if (rawFilmstrip !== null) {
             legacyPatch.filmstripCollapsed = rawFilmstrip === "true";
@@ -2549,6 +2552,8 @@ export default function App() {
     tab.attachments = cloneAttachments(attachmentsRef.current);
   }, []);
 
+  const pendingCursorRestoreRef = useRef(false);
+
   const restoreTabUi = useCallback((tab: DocumentTab) => {
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -2556,11 +2561,24 @@ export default function App() {
         if (sidebarScrollRef.current) {
           sidebarScrollRef.current.scrollTop = tab.sidebarScrollTop;
         }
+        if (!promptTextareaRef.current && !negativeTextareaRef.current) {
+          // Editors unmounted (merged-preview-only); retry on return.
+          pendingCursorRestoreRef.current = true;
+          return;
+        }
         restoreCursorState(promptTextareaRef.current, tab.promptCursor);
         restoreCursorState(negativeTextareaRef.current, tab.negativeCursor);
       });
     });
   }, []);
+
+  useEffect(() => {
+    if (mergedPreviewOnly) return;
+    if (!pendingCursorRestoreRef.current) return;
+    pendingCursorRestoreRef.current = false;
+    const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+    if (tab) restoreTabUi(tab);
+  }, [mergedPreviewOnly, restoreTabUi]);
 
   const flushActiveHistory = useCallback(() => {
     if (historyTimerRef.current !== null) {
@@ -4753,10 +4771,18 @@ export default function App() {
   const showFooterQueue =
     genQueue.length > 0 && (mode === "gallery" || mode === "refine");
 
+  const eyeButtonRef = useRef<HTMLButtonElement | null>(null);
   const mergedPreviewEyeButton = (
     <button
       type="button"
-      onClick={toggleMergedPreview}
+      ref={eyeButtonRef}
+      onClick={() => {
+        if (!mergedPreviewOnly) setShowPromptHelp(false);
+        toggleMergedPreview();
+        // The button remounts at a different tree position per branch;
+        // keep keyboard focus on it instead of dropping to <body>.
+        requestAnimationFrame(() => eyeButtonRef.current?.focus());
+      }}
       aria-pressed={mergedPreviewOnly}
       aria-label={t.promptLayersMergedPreview}
       title={t.promptLayersMergedPreview}
