@@ -559,55 +559,90 @@ fn match_seq_template(
     rest: &str,
     captured: Option<u64>,
 ) -> Option<u64> {
-    match parts.split_first() {
+    // Memoize failed (part, offset, captured) states: consecutive wildcards
+    // would otherwise re-try every split combination for every file scanned.
+    let mut failed = std::collections::HashSet::new();
+    match_seq_template_at(parts, 0, rest, 0, captured, &mut failed)
+}
+
+fn match_seq_template_at(
+    parts: &[SeqTemplatePart],
+    part_idx: usize,
+    stem: &str,
+    offset: usize,
+    captured: Option<u64>,
+    failed: &mut std::collections::HashSet<(usize, usize, Option<u64>)>,
+) -> Option<u64> {
+    let key = (part_idx, offset, captured);
+    if failed.contains(&key) {
+        return None;
+    }
+    let rest = &stem[offset..];
+    let result = match parts.get(part_idx) {
         None => {
-            if rest.is_empty() {
+            // Accept a trailing `_<suffix>` appended by the save loop
+            // (batch index / refine tags) when the template does not end
+            // in a wildcard, so suffixed files still count for the sequence.
+            if rest.is_empty() || (rest.starts_with('_') && rest.len() > 1) {
                 captured
             } else {
                 None
             }
         }
-        Some((SeqTemplatePart::Literal(lit), tail)) => rest
+        Some(SeqTemplatePart::Literal(lit)) => rest
             .strip_prefix(lit.as_str())
-            .and_then(|remaining| match_seq_template(tail, remaining, captured)),
-        Some((SeqTemplatePart::Wildcard, tail)) => {
+            .and_then(|_| {
+                match_seq_template_at(parts, part_idx + 1, stem, offset + lit.len(), captured, failed)
+            }),
+        Some(SeqTemplatePart::Wildcard) => {
+            let mut found = None;
             for len in 0..=rest.len() {
                 if !rest.is_char_boundary(len) {
                     continue;
                 }
-                let (_, remaining) = rest.split_at(len);
-                if let Some(found) = match_seq_template(tail, remaining, captured) {
-                    return Some(found);
+                if let Some(value) =
+                    match_seq_template_at(parts, part_idx + 1, stem, offset + len, captured, failed)
+                {
+                    found = Some(value);
+                    break;
                 }
             }
-            None
+            found
         }
-        Some((SeqTemplatePart::Seq(width), tail)) => {
+        Some(SeqTemplatePart::Seq(width)) => {
             let min_digits = (*width).max(1);
-            let digit_len = rest
-                .bytes()
-                .take_while(|b| b.is_ascii_digit())
-                .count();
-            if digit_len < min_digits {
-                return None;
-            }
-            for len in min_digits..=digit_len {
-                let (digits, remaining) = rest.split_at(len);
-                let Ok(value) = digits.parse::<u64>() else {
-                    continue;
-                };
-                if let Some(prev) = captured {
-                    if prev != value {
+            let digit_len = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+            let mut found = None;
+            if digit_len >= min_digits {
+                for len in min_digits..=digit_len {
+                    let Ok(value) = rest[..len].parse::<u64>() else {
                         continue;
+                    };
+                    if let Some(prev) = captured {
+                        if prev != value {
+                            continue;
+                        }
+                    }
+                    if let Some(seq) = match_seq_template_at(
+                        parts,
+                        part_idx + 1,
+                        stem,
+                        offset + len,
+                        Some(value),
+                        failed,
+                    ) {
+                        found = Some(seq);
+                        break;
                     }
                 }
-                if let Some(found) = match_seq_template(tail, remaining, Some(value)) {
-                    return Some(found);
-                }
             }
-            None
+            found
         }
+    };
+    if result.is_none() {
+        failed.insert(key);
     }
+    result
 }
 
 fn next_sequence_for_template(dir: &std::path::Path, file_tpl: &str) -> u64 {
@@ -678,11 +713,17 @@ pub fn save_png_and_meta(
 
     // Split normalized path segments safely (prevent escaping output_dir)
     let normalized = pre.replace('\\', "/");
-    let raw_parts: Vec<String> = normalized
+    let mut raw_parts: Vec<String> = normalized
         .split('/')
-        .map(sanitize_template_segment)
+        .map(sanitize_segment)
         .filter(|s| !s.is_empty() && s != "." && s != "..")
         .collect();
+    // Restore the {seq:Nd} colon on the filename segment only: directory
+    // segments are never seq-expanded, and a literal ':' in a Windows
+    // directory name would make create_dir_all fail.
+    if let Some(last) = raw_parts.last_mut() {
+        *last = last.replace("{seq_", "{seq:");
+    }
 
     let (dir_parts, file_tpl) = if raw_parts.is_empty() {
         (vec![date_str.clone()], format!("{{seq:5d}}_{seed}"))
@@ -1792,6 +1833,54 @@ mod tests {
         let suffixed = save_png_and_meta(&output_dir, "{seq:5d}_{seed}", b"new2", None, "1")
             .expect("suffixed save should succeed");
         assert_eq!(suffixed.file_name, "00009_0_1.png");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_png_and_meta_sequence_counts_suffixed_files_for_seq_ending_template() {
+        let dir = test_output_dir("seq_suffixed");
+        let output_dir = dir.to_string_lossy().to_string();
+        // Template ends with the seq token, but saved files carry the
+        // appended batch suffix; those must still advance the sequence.
+        std::fs::write(dir.join("0_00005_1.png"), b"old").unwrap();
+        std::fs::write(dir.join("0_00002.png"), b"old").unwrap();
+
+        let next = save_png_and_meta(&output_dir, "{seed}_{seq:5d}", b"new", None, "1")
+            .expect("save should succeed");
+        assert_eq!(next.file_name, "0_00006_1.png");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_png_and_meta_seq_token_in_dir_part_does_not_break_save() {
+        let dir = test_output_dir("seq_in_dir");
+        let output_dir = dir.to_string_lossy().to_string();
+
+        // A ':' restored into a directory segment would fail create_dir_all
+        // on Windows; only the filename segment may keep the seq colon.
+        let item = save_png_and_meta(&output_dir, "{seq:5d}/{seed}", b"new", None, "0")
+            .expect("save should succeed");
+        assert_eq!(item.file_name, "0.png");
+        assert!(dir.join("{seq_5d}").join("0.png").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_png_and_meta_sequence_with_consecutive_wildcard_tokens() {
+        let dir = test_output_dir("seq_consecutive_wildcards");
+        let output_dir = dir.to_string_lossy().to_string();
+        std::fs::write(dir.join("20260101120000_00009.png"), b"old").unwrap();
+
+        let next = save_png_and_meta(&output_dir, "{date}{time}_{seq:5d}", b"new", None, "0")
+            .expect("save should succeed");
+        assert!(
+            next.file_name.ends_with("_00010.png"),
+            "unexpected file_name: {}",
+            next.file_name
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
