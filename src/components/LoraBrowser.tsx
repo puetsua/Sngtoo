@@ -1015,7 +1015,7 @@ function StarButton({
         onStar();
       }}
       title={entry.favorite ? "★" : "☆"}
-      className={`absolute top-1.5 right-1.5 z-10 grid h-6 w-6 place-items-center rounded-md bg-black/50 backdrop-blur-sm hover:bg-black/75 ${
+      className={`pointer-events-auto absolute top-1.5 right-1.5 z-10 grid h-6 w-6 place-items-center rounded-md bg-black/50 backdrop-blur-sm hover:bg-black/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 ${
         entry.favorite ? "text-amber-300" : "text-zinc-200"
       }`}
     >
@@ -1033,7 +1033,7 @@ function TriggerOverlay({
 }) {
   if (entry.missing || entry.triggers.length === 0) return null;
   return (
-    <div className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap gap-1 bg-gradient-to-t from-black/85 to-transparent px-1.5 pt-6 pb-1.5 opacity-0 transition group-hover:opacity-100">
+    <div className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap gap-1 bg-gradient-to-t from-black/85 to-transparent px-1.5 pt-6 pb-1.5 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
       {entry.triggers.slice(0, 3).map((tr) => (
         <button
           key={tr}
@@ -1042,7 +1042,7 @@ function TriggerOverlay({
             e.stopPropagation();
             onTrigger(tr);
           }}
-          className="rounded border border-pink-400/35 bg-pink-900/60 px-1 font-mono text-2xs text-pink-200 backdrop-blur-sm hover:bg-pink-800/70"
+          className="pointer-events-auto rounded border border-pink-400/35 bg-pink-900/60 px-1 font-mono text-2xs text-pink-200 backdrop-blur-sm hover:bg-pink-800/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-300"
         >
           + {tr}
         </button>
@@ -1051,6 +1051,10 @@ function TriggerOverlay({
   );
 }
 
+// Cards contain nested buttons (star, triggers), so the card itself is a
+// "stretched" native button layered behind the content; the interactive
+// children render above it with pointer-events re-enabled. Native button
+// semantics give correct Enter/Space (keyup) activation for free.
 function LoraCard({
   entry,
   t,
@@ -1072,8 +1076,7 @@ function LoraCard({
 }) {
   return (
     <div
-      onClick={onCardClick}
-      className={`group cursor-pointer rounded-lg border p-1 transition ${
+      className={`group relative rounded-lg border p-1 transition ${
         selected
           ? "border-indigo-300 bg-indigo-500/20 ring-2 ring-indigo-400/70 shadow-[0_0_0_4px_rgba(99,102,241,0.22),0_10px_24px_-8px_rgba(79,70,229,0.75)]"
           : "border-transparent bg-white/[0.025] hover:bg-white/[0.06]"
@@ -1081,6 +1084,15 @@ function LoraCard({
         entry.missing ? "opacity-80" : ""
       }`}
     >
+      <button
+        type="button"
+        aria-pressed={!entry.missing && !!selected}
+        aria-label={entry.name}
+        title={entry.name}
+        onClick={onCardClick}
+        className="absolute inset-0 z-0 cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-300"
+      />
+      <div className="pointer-events-none relative">
       <LoraThumb entry={entry} selected={!!selected} civitaiEnabled={civitaiEnabled}>
         <StarButton entry={entry} onStar={onStar} />
         <span
@@ -1116,6 +1128,7 @@ function LoraCard({
           <span className="shrink-0">{formatBytes(entry.sizeBytes)}</span>
         </div>
       </div>
+      </div>
     </div>
   );
 }
@@ -1139,13 +1152,21 @@ function LoraListRow({
 }) {
   return (
     <div
-      onClick={onCardClick}
-      className={`flex cursor-pointer items-center gap-3 rounded-lg border p-1.5 transition ${
+      className={`relative flex items-center gap-3 rounded-lg border p-1.5 transition ${
         selected
           ? "border-indigo-300 bg-indigo-500/20 ring-2 ring-indigo-400/70 shadow-[0_0_0_3px_rgba(99,102,241,0.22)]"
           : "border-transparent bg-white/[0.025] hover:bg-white/[0.06]"
       } ${active && !selected ? "ring-1 ring-white/20" : ""}`}
     >
+      <button
+        type="button"
+        aria-pressed={!entry.missing && !!selected}
+        aria-label={entry.name}
+        title={entry.name}
+        onClick={onCardClick}
+        className="absolute inset-0 z-0 cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-300"
+      />
+      <div className="pointer-events-none relative flex flex-1 items-center gap-3">
       <div className="relative w-11 shrink-0">
         <LoraThumb
           entry={entry}
@@ -1182,6 +1203,7 @@ function LoraListRow({
             {entry.missing ? t.loraMissing : baseLabel(entry.baseModel, t)}
           </span>
         </div>
+      </div>
       </div>
     </div>
   );
