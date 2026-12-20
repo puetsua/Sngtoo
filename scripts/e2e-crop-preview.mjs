@@ -141,15 +141,24 @@ try {
     throw new Error(`timeout waiting for ${name}`);
   };
 
-  // 1. App mounted, IPC present.
+  // 1. App mounted, IPC present. With restore enabled the app may show the
+  // welcome restore skeleton first and enter the workspace on its own; with
+  // restore disabled or no session it stays on the normal welcome screen.
   await poll(
     "app mounted",
-    `return !!window.__TAURI_INTERNALS__?.invoke && (document.body.innerText.includes('文生圖') || document.body.innerText.includes('新增檔案'));`,
+    `return !!window.__TAURI_INTERNALS__?.invoke && (document.body.innerText.includes('文生圖') || document.body.innerText.includes('新增檔案') || document.body.innerText.includes('正在還原上次的工作...'));`,
   );
-  // The app always starts on the welcome screen; enter a fresh workspace.
+  await poll(
+    "welcome or workspace ready",
+    `(() => { const txt = document.body.innerText; return (txt.includes('文生圖') && !!document.querySelector('[role=tab]')) || (document.querySelector('[data-restore-loading]') === null && txt.includes('新增檔案')); })()`,
+    30000,
+  );
+  // Only the normal welcome screen needs a fresh workspace created.
   await exec(`(() => {
+    if (document.querySelector('[role=tab]')) return true;
     const b = [...document.querySelectorAll('button')].find(x => x.textContent.includes('新增檔案'));
-    if (b) b.click();
+    if (!b || b.disabled) return false;
+    b.click();
     return true;
   })()`);
   await poll(

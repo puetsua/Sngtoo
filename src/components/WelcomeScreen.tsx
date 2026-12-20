@@ -19,6 +19,7 @@ export function WelcomeScreen({
   recentFiles,
   busy,
   loading,
+  loadingLabel,
   onNewFile,
   onOpenFile,
   onOpenRecent,
@@ -27,6 +28,7 @@ export function WelcomeScreen({
   recentFiles: WelcomeRecentFile[];
   busy: boolean;
   loading: boolean;
+  loadingLabel?: string;
   onNewFile: () => void;
   onOpenFile: () => void;
   onOpenRecent: (path: string) => void;
@@ -70,7 +72,7 @@ export function WelcomeScreen({
                 className="flex h-[42px] items-center justify-center gap-2 text-base font-medium tracking-[0.01em] text-zinc-200"
               >
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-300" />
-                <span>{t.restoringSession}</span>
+                <span>{loadingLabel ?? t.restoringSession}</span>
               </div>
               <div className="mt-[31px] w-full" aria-hidden="true">
                 <div className="mb-[13px] h-3 w-[90px] rounded bg-white/[0.07]" />

@@ -152,12 +152,14 @@ try {
       tabs: document.querySelectorAll('[role=tab]').length,
       hasUntitled: txt.includes('未命名.sngtoo'),
       hasModeRail: txt.includes('文生圖'),
+      restoreLoading: !!document.querySelector('[data-restore-loading]'),
       recent: rows.map(r => ({ name: r.querySelector('span > span')?.textContent?.trim() ?? '', title: r.title })),
       menu: ${menuBarLabels},
     };
   })()`);
   check("launch shows welcome screen without tabs", launchState.tabs === 0, JSON.stringify({ tabs: launchState.tabs }));
   check("no untitled document or mode rail is created", !launchState.hasUntitled && !launchState.hasModeRail);
+  check("restore loading state is not shown when restore is disabled", launchState.restoreLoading === false);
   check("welcome lists recent .sngtoo files", launchState.recent.length >= 1 && launchState.recent.every((r) => r.title.toLowerCase().endsWith(".sngtoo")), JSON.stringify(launchState.recent.slice(0, 2)));
   check("welcome menu bar only shows File and Settings", JSON.stringify(launchState.menu) === JSON.stringify(["檔案", "設定"]), JSON.stringify(launchState.menu));
 

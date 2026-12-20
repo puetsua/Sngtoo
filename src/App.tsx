@@ -724,10 +724,14 @@ export default function App() {
   sessionRestoreDoneRef.current = sessionRestoreDone;
   const sessionRestoreAbandonedRef = useRef(false);
   const sessionPersistBlockedRef = useRef(false);
+  const preserveAbandonedSessionRef = useRef(false);
+  const catalogDefaultsPendingRef = useRef(false);
+  const [restoreExpected, setRestoreExpected] = useState(false);
   const [restoreTimedOut, setRestoreTimedOut] = useState(false);
   const restoreTimedOutRef = useRef(false);
   restoreTimedOutRef.current = restoreTimedOut;
-  const restoreLoading = !sessionRestoreDone && !restoreTimedOut;
+  const restoreLoading =
+    restoreExpected && !sessionRestoreDone && !restoreTimedOut;
   const restoreLoadingRef = useRef(false);
   restoreLoadingRef.current = restoreLoading;
   // Opening a document from the welcome screen waits until config, catalog, and
@@ -745,6 +749,7 @@ export default function App() {
   const abandonSessionRestore = useCallback(() => {
     if (sessionRestoreAbandonedRef.current) return;
     sessionRestoreAbandonedRef.current = true;
+    preserveAbandonedSessionRef.current = true;
     pendingSessionRef.current = null;
     sessionRestoreDoneRef.current = true;
     setSessionRestoreDone(true);
@@ -752,6 +757,7 @@ export default function App() {
   const [pendingWelcomeAction, setPendingWelcomeAction] =
     useState<PendingWelcomeAction | null>(null);
   const welcomeBusy = pendingWelcomeAction !== null;
+  const welcomeBusyWaiting = welcomeBusy && !bootDataReady;
   const [preprocessorStatus, setPreprocessorStatus] = useState<{
     rmbg: boolean;
     depth: boolean;
@@ -1275,6 +1281,7 @@ export default function App() {
   const docPath = activeTabMeta?.path ?? null;
   const isWelcome = activeTabMeta === null;
   const welcomeRestoring = isWelcome && restoreLoading;
+  const welcomeLoading = welcomeRestoring || welcomeBusyWaiting;
   const welcomeRecentFiles = useMemo(
     () =>
       recentFiles.map((path) => ({
@@ -1727,51 +1734,62 @@ export default function App() {
 
   const loadCatalogAndGallery = useCallback(async () => {
     try {
-      const cat = await api.getCatalog();
-      setCatalogLoadFailed(false);
-      setCatalog(cat);
-      setPreprocessorStatus(cat.preprocessorsReady);
-      setLoadedModelStatus(cat.modelStatus ?? null);
-      try {
-        const gal = await api.listGallery();
-        setGallery(gal);
-        setActiveItem((prev) =>
-          prev ? gal.find((g) => g.id === prev.id) ?? null : null
-        );
-      } catch {
-        // Gallery refresh lands on the next engine-ready transition;
-        // a gallery hiccup must not block the catalog (model list).
-      }
-
-      const { upscalers, controlNets } = buildSmartModels(cat);
+      const [cat, gal] = await Promise.all([
+        api.getCatalog(),
+        // Gallery refresh lands on the next engine-ready transition; a gallery
+        // hiccup must not block the catalog (model list).
+        api.listGallery().catch(() => null),
+      ]);
+      const { models, upscalers, controlNets } = buildSmartModels(cat);
       const curSnap = latestSnapshotRef.current;
 
-      if (controlNets.length > 0) {
-        if (
-          !curSnap.controlNetId ||
-          !controlNets.some((c) => c.id === curSnap.controlNetId)
-        ) {
-          const union = controlNets.find((c) => c.isUnion);
-          setControlNetId((union ?? controlNets[0]).id);
-        }
-      }
+      const preferredModel =
+        models.length > 0 &&
+        !models.some((m) => m.key === curSnap.selectedModelKey)
+          ? models.find((m) => m.family === "anima") ??
+            models.find((m) => m.family === "sdxl") ??
+            models[0]
+          : null;
+      const nextControlNetId =
+        controlNets.length > 0 &&
+        (!curSnap.controlNetId ||
+          !controlNets.some((c) => c.id === curSnap.controlNetId))
+          ? (controlNets.find((c) => c.isUnion) ?? controlNets[0]).id
+          : null;
       const animeSharp = upscalers.find(
         (u) => u.model && u.name.toLowerCase().includes("animesharp")
       );
       const firstModelUp = animeSharp ?? upscalers.find((u) => u.model);
+
+      // Commit catalog-dependent defaults in the same render as setCatalog so
+      // they never arrive as a separate "edit" after a tab has already opened.
+      catalogDefaultsPendingRef.current = true;
+      setCatalogLoadFailed(false);
+      setCatalog(cat);
+      setPreprocessorStatus(cat.preprocessorsReady);
+      setLoadedModelStatus(cat.modelStatus ?? null);
+      if (gal) {
+        const nextGallery = gal;
+        setGallery(nextGallery);
+        setActiveItem((prev) =>
+          prev ? nextGallery.find((g) => g.id === prev.id) ?? null : null
+        );
+      }
+      if (preferredModel) selectModel(preferredModel);
+      if (nextControlNetId) setControlNetId(nextControlNetId);
       if (firstModelUp) {
+        const upscalerName = firstModelUp.name;
         setHires((prev) =>
           prev.upscaler === "Latent"
-            ? { ...prev, upscaler: firstModelUp.name }
+            ? { ...prev, upscaler: upscalerName }
             : prev
         );
       }
-
     } catch (e) {
       setCatalogLoadFailed(true);
       pushError(String(e));
     }
-  }, []);
+  }, [selectModel]);
 
   // Boot
   useEffect(() => {
@@ -3030,6 +3048,7 @@ export default function App() {
   latestSnapshotKeyRef.current = currentSnapshotKey;
 
   const syncHistoryFlags = useCallback((activeKey?: string) => {
+    if (tabsRef.current.length > 0) preserveAbandonedSessionRef.current = false;
     const activeId = activeTabIdRef.current;
     const metas: DocumentTabMeta[] = tabsRef.current.map((tab) => {
       const isActive = tab.id === activeId;
@@ -3264,6 +3283,8 @@ export default function App() {
   useEffect(() => {
     const snap = cloneSnapshot(currentSnapshot);
     const key = currentSnapshotKey;
+    const catalogDefaultsApplied = catalogDefaultsPendingRef.current;
+    if (catalogDefaultsApplied) catalogDefaultsPendingRef.current = false;
     const tab = getActiveTab();
     if (!tab) return;
 
@@ -3281,10 +3302,32 @@ export default function App() {
     }
 
     const h = tab.history;
+    const previousKey = tab.currentKey;
     tab.currentKey = key;
 
     if (isApplyingHistoryRef.current) {
       isApplyingHistoryRef.current = false;
+      syncHistoryFlags(key);
+      return;
+    }
+
+    if (
+      catalogDefaultsApplied &&
+      previousKey === h.presentKey &&
+      tab.savedKey === h.presentKey &&
+      h.past.length === 0 &&
+      h.future.length === 0
+    ) {
+      // Catalog defaults landed on an untouched, cleanly opened tab: rebase
+      // the baseline instead of marking it dirty with undo history.
+      if (historyTimerRef.current !== null) {
+        window.clearTimeout(historyTimerRef.current);
+        historyTimerRef.current = null;
+      }
+      h.present = snap;
+      h.presentKey = key;
+      tab.savedKey = key;
+      tab.currentKey = key;
       syncHistoryFlags(key);
       return;
     }
@@ -3299,6 +3342,7 @@ export default function App() {
     }
 
     // User made a new edit: clear redo stack immediately and update dirty/undo flags
+    sessionPersistBlockedRef.current = false;
     h.future = [];
     syncHistoryFlags(key);
 
@@ -3893,9 +3937,6 @@ export default function App() {
   const handleOpenDocument = useCallback(async () => {
     if (docDialogOpenRef.current) return;
     if (restoreLoadingRef.current) return;
-    if (!sessionRestoreDoneRef.current && restoreTimedOutRef.current) {
-      abandonSessionRestore();
-    }
     setOpenMenu(null);
     docDialogOpenRef.current = true;
     try {
@@ -3911,7 +3952,7 @@ export default function App() {
     } finally {
       docDialogOpenRef.current = false;
     }
-  }, [abandonSessionRestore, config?.outputDir, getActiveTab, openSngtooFromPath]);
+  }, [config?.outputDir, getActiveTab, openSngtooFromPath]);
 
   // Replay a welcome-screen action queued while config/catalog were still booting.
   useEffect(() => {
@@ -4256,12 +4297,12 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (sessionRestoreDone) return;
+    if (!restoreLoading) return;
     const timer = window.setTimeout(() => {
       setRestoreTimedOut(true);
     }, RESTORE_LOADING_TIMEOUT_MS);
     return () => window.clearTimeout(timer);
-  }, [sessionRestoreDone]);
+  }, [restoreLoading]);
 
   useEffect(() => {
     let alive = true;
@@ -4310,6 +4351,7 @@ export default function App() {
       setSessionRestoreDone(true);
       return;
     }
+    setRestoreExpected(true);
     if (!bootDataReady) return;
     sessionRestoreStartedRef.current = true;
     pendingSessionRef.current = null;
@@ -4369,10 +4411,15 @@ export default function App() {
     };
   }, []);
 
-  const persistSession = useCallback(() => {
-    if (sessionPersistBlockedRef.current) return;
-    void api.writeSession(buildPersistedSession()).catch(() => {});
+  const persistSessionNow = useCallback(async () => {
+    if (!sessionRestoreDoneRef.current || sessionPersistBlockedRef.current) return;
+    if (tabsRef.current.length === 0 && preserveAbandonedSessionRef.current) return;
+    await api.writeSession(buildPersistedSession());
   }, [buildPersistedSession]);
+
+  const persistSession = useCallback(() => {
+    void persistSessionNow().catch(() => {});
+  }, [persistSessionNow]);
 
   useEffect(() => {
     if (!sessionRestoreDone) return;
@@ -4421,15 +4468,13 @@ export default function App() {
   // so they must flush the session file themselves first.
   const quitNow = useCallback(async () => {
     try {
-      if (sessionRestoreDoneRef.current && !sessionPersistBlockedRef.current) {
-        await api.writeSession(buildPersistedSession());
-      }
+      await persistSessionNow();
     } catch {
       // ignore save errors on close
     }
     closeWindowConfirmedRef.current = true;
     await getCurrentWindow().destroy();
-  }, [buildPersistedSession]);
+  }, [persistSessionNow]);
 
   useEffect(() => {
     const win = getCurrentWindow();
@@ -4449,9 +4494,7 @@ export default function App() {
         }
         closing = true;
         try {
-          if (sessionRestoreDoneRef.current && !sessionPersistBlockedRef.current) {
-            await api.writeSession(buildPersistedSession());
-          }
+          await persistSessionNow();
         } catch {
           // ignore save errors on close
         }
@@ -4466,19 +4509,38 @@ export default function App() {
       disposed = true;
       unlisten?.();
     };
-  }, [buildPersistedSession, getUnsavedTabIds]);
+  }, [getUnsavedTabIds, persistSessionNow]);
 
   // Open .sngtoo files passed via OS launch argument or a second instance
   useEffect(() => {
-    if (!catalog || !bootSettled || pendingLaunchFiles.length === 0) return;
+    if (!catalog || pendingLaunchFiles.length === 0) return;
+    if (!bootSettled) {
+      if (!sessionRestoreDoneRef.current && restoreTimedOutRef.current) {
+        abandonSessionRestore();
+      }
+      return;
+    }
     const [launchPath, ...rest] = pendingLaunchFiles;
     setPendingLaunchFiles(rest);
     void openSngtooFromPath(launchPath);
-  }, [catalog, bootSettled, pendingLaunchFiles, openSngtooFromPath]);
+  }, [
+    abandonSessionRestore,
+    catalog,
+    bootSettled,
+    restoreTimedOut,
+    pendingLaunchFiles,
+    openSngtooFromPath,
+  ]);
 
   // Open a dropped .sngtoo document once the catalog is ready for model lookup
   useEffect(() => {
-    if (!catalog || !bootSettled || !pendingDroppedDocument) return;
+    if (!catalog || !pendingDroppedDocument) return;
+    if (!bootSettled) {
+      if (!sessionRestoreDoneRef.current && restoreTimedOutRef.current) {
+        abandonSessionRestore();
+      }
+      return;
+    }
     const pending = pendingDroppedDocument;
     setPendingDroppedDocument(null);
     openSngtooDocument({
@@ -4486,7 +4548,14 @@ export default function App() {
       fileName: pending.fileName,
       data: pending.data,
     });
-  }, [catalog, bootSettled, pendingDroppedDocument, openSngtooDocument]);
+  }, [
+    abandonSessionRestore,
+    catalog,
+    bootSettled,
+    restoreTimedOut,
+    pendingDroppedDocument,
+    openSngtooDocument,
+  ]);
 
   // A second app launch forwards its .sngtoo argument to this instance.
   useEffect(() => {
@@ -6056,7 +6125,7 @@ export default function App() {
               <button
                 type="button"
                 role="menuitem"
-                disabled={welcomeRestoring}
+                disabled={welcomeLoading}
                 onClick={handleNewDocument}
                 className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-xs whitespace-nowrap text-zinc-200 hover:bg-indigo-500/20 hover:text-white disabled:opacity-50"
               >
@@ -6066,7 +6135,7 @@ export default function App() {
               <button
                 type="button"
                 role="menuitem"
-                disabled={welcomeRestoring}
+                disabled={welcomeLoading}
                 onClick={() => void handleOpenDocument()}
                 className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-xs whitespace-nowrap text-zinc-200 hover:bg-indigo-500/20 hover:text-white disabled:opacity-50"
               >
@@ -6121,7 +6190,7 @@ export default function App() {
                       type="button"
                       role="menuitem"
                       title={p}
-                      disabled={welcomeRestoring}
+                      disabled={welcomeLoading}
                       onClick={() => void openSngtooFromPath(p)}
                       className="flex w-full items-center rounded-md px-2.5 py-1 text-left text-xs text-zinc-300 hover:bg-white/8 hover:text-white disabled:opacity-50"
                     >
@@ -6213,7 +6282,8 @@ export default function App() {
           t={t}
           recentFiles={welcomeRecentFiles}
           busy={welcomeBusy}
-          loading={welcomeRestoring}
+          loading={welcomeLoading}
+          loadingLabel={welcomeBusyWaiting ? t.engineBooting : undefined}
           onNewFile={handleNewDocument}
           onOpenFile={() => void handleOpenDocument()}
           onOpenRecent={(path) => void openSngtooFromPath(path)}
