@@ -141,10 +141,29 @@ try {
     throw new Error(`timeout waiting for ${name}`);
   };
 
-  // 1. App mounted, IPC present.
+  // 1. App mounted, IPC present. With restore enabled the app may show the
+  // welcome restore skeleton first and enter the workspace on its own; with
+  // restore disabled or no session it stays on the normal welcome screen.
   await poll(
     "app mounted",
-    `return !!window.__TAURI_INTERNALS__?.invoke && document.body.innerText.includes('文生圖');`,
+    `return !!window.__TAURI_INTERNALS__?.invoke && (document.body.innerText.includes('文生圖') || document.body.innerText.includes('新增檔案') || document.body.innerText.includes('正在還原上次的工作...'));`,
+  );
+  await poll(
+    "welcome or workspace ready",
+    `(() => { const txt = document.body.innerText; return (txt.includes('文生圖') && !!document.querySelector('[role=tab]')) || (document.querySelector('[data-restore-loading]') === null && txt.includes('新增檔案')); })()`,
+    30000,
+  );
+  // Only the normal welcome screen needs a fresh workspace created.
+  await exec(`(() => {
+    if (document.querySelector('[role=tab]')) return true;
+    const b = [...document.querySelectorAll('button')].find(x => x.textContent.includes('新增檔案'));
+    if (!b || b.disabled) return false;
+    b.click();
+    return true;
+  })()`);
+  await poll(
+    "workspace ready",
+    `return document.body.innerText.includes('文生圖') && !!document.querySelector('[role=tab]');`,
   );
   check("app mounted, Tauri IPC present", true);
 
@@ -215,6 +234,11 @@ try {
   const ensureChecked = (labelText) =>
     exec(`(() => {
       const label = [...document.querySelectorAll('label')].find(l => l.textContent.includes(${JSON.stringify(labelText)}));
+      const sw = label?.querySelector('[role=switch]');
+      if (sw) {
+        if (sw.getAttribute('aria-checked') !== 'true') sw.click();
+        return true;
+      }
       const input = label?.querySelector('input[type=checkbox]');
       if (!input) return false;
       if (!input.checked) input.click();
