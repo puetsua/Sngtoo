@@ -5923,7 +5923,6 @@ export default function App() {
     ? itemMetaBar
     : null;
   const metaBarIsItem = Boolean(itemMetaBar) && metaBar === itemMetaBar;
-  const metaBarShowsGenerating = isBusy && !browseWhileBusy;
   // The sidebar already shows the queue strip in non-refine workbenches;
   // keep the footer count only where that strip is hidden (Gallery / Refine).
   const showFooterQueue =
@@ -8693,12 +8692,6 @@ export default function App() {
                 <span className="font-medium text-zinc-200">
                   {metaBar.modelLabel}
                 </span>
-                {metaBarShowsGenerating && (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded bg-indigo-500/20 px-1.5 text-xs text-indigo-200">
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    {t.generatingBadge}
-                  </span>
-                )}
                 <span className="text-zinc-600">·</span>
                 <span>
                   {metaBar.width}×{metaBar.height}
@@ -8712,21 +8705,21 @@ export default function App() {
                 <span className="font-mono">seed {metaBar.seed}</span>
                 {metaBar.hiresScale !== null && (
                   <span className="rounded bg-indigo-500/20 px-1.5 text-xs text-indigo-200">
-                    Hires {metaBar.hiresScale.toFixed(2)}×
+                    {t.hiresFix} {metaBar.hiresScale.toFixed(2)}×
                   </span>
                 )}
                 {(metaBar.facesFixed > 0 || metaBar.faceOn) && (
                   <span className="rounded bg-emerald-500/20 px-1.5 text-xs text-emerald-200">
                     {metaBar.facesFixed > 0
-                      ? `Face×${metaBar.facesFixed}`
-                      : "Face"}
+                      ? `${t.faceFix}×${metaBar.facesFixed}`
+                      : t.faceFix}
                   </span>
                 )}
                 {(metaBar.handsFixed > 0 || metaBar.handOn) && (
                   <span className="rounded bg-amber-500/20 px-1.5 text-xs text-amber-200">
                     {metaBar.handsFixed > 0
-                      ? `Hand×${metaBar.handsFixed}`
-                      : "Hand"}
+                      ? `${t.handFix}×${metaBar.handsFixed}`
+                      : t.handFix}
                   </span>
                 )}
                 {metaBar.vaeTiling && (
