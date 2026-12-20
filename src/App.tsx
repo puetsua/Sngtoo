@@ -77,6 +77,7 @@ import { ImageLightbox } from "./components/ImageLightbox";
 import { McpModal } from "./components/McpModal";
 import { LoraWeightInput } from "./components/LoraWeightInput";
 import { LoraBrowser } from "./components/LoraBrowser";
+import { Switch } from "./components/Switch";
 import { fetchCivitaiInfo } from "./utils/civitai";
 import {
   SettingsModal,
@@ -7931,12 +7932,11 @@ export default function App() {
                         <ScanFace className="h-4 w-4 text-emerald-400" />
                         {t.fixFacesYolo}
                       </span>
-                      <input
-                        type="checkbox"
+                      <Switch
                         checked={refineFace}
+                        onChange={setRefineFace}
+                        label={t.fixFacesYolo}
                         disabled={installedFaceModels.length === 0}
-                        onChange={(e) => setRefineFace(e.target.checked)}
-                        className="accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
                       />
                     </label>
                     {refineFace &&
@@ -7957,6 +7957,30 @@ export default function App() {
                           {t.detailerNoModels}
                         </div>
                       ))}
+                    {refineFace && (
+                      <div className="mt-2.5 border-t border-white/8 pt-2.5">
+                        <div className="mb-1 flex justify-between text-xs">
+                          <span className="text-zinc-400">{t.detailDenoise}</span>
+                          <span className="font-mono text-zinc-200">
+                            {faceFix.denoisingStrength.toFixed(2)}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.2}
+                          max={0.65}
+                          step={0.02}
+                          value={faceFix.denoisingStrength}
+                          onChange={(e) =>
+                            setFaceFix((p) => ({
+                              ...p,
+                              denoisingStrength: Number(e.target.value),
+                            }))
+                          }
+                          className="h-1 w-full cursor-pointer"
+                        />
+                      </div>
+                    )}
                     {refineFace && (
                       <DetailerPromptInput
                         layers={refinePositiveLayers}
@@ -7982,12 +8006,11 @@ export default function App() {
                         <Hand className="h-4 w-4 text-amber-400" />
                         {t.fixHandsYolo}
                       </span>
-                      <input
-                        type="checkbox"
+                      <Switch
                         checked={refineHand}
+                        onChange={setRefineHand}
+                        label={t.fixHandsYolo}
                         disabled={installedHandModels.length === 0}
-                        onChange={(e) => setRefineHand(e.target.checked)}
-                        className="accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
                       />
                     </label>
                     {refineHand &&
@@ -8008,6 +8031,30 @@ export default function App() {
                           {t.detailerNoModels}
                         </div>
                       ))}
+                    {refineHand && (
+                      <div className="mt-2.5 border-t border-white/8 pt-2.5">
+                        <div className="mb-1 flex justify-between text-xs">
+                          <span className="text-zinc-400">{t.detailDenoise}</span>
+                          <span className="font-mono text-zinc-200">
+                            {handFix.denoisingStrength.toFixed(2)}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.2}
+                          max={0.65}
+                          step={0.02}
+                          value={handFix.denoisingStrength}
+                          onChange={(e) =>
+                            setHandFix((p) => ({
+                              ...p,
+                              denoisingStrength: Number(e.target.value),
+                            }))
+                          }
+                          className="h-1 w-full cursor-pointer"
+                        />
+                      </div>
+                    )}
                     {refineHand && (
                       <DetailerPromptInput
                         layers={refinePositiveLayers}
@@ -8044,33 +8091,6 @@ export default function App() {
                       ))}
                     </select>
                   </div>
-
-                  {(refineFace || refineHand) && (
-                    <div className="rounded-lg border border-white/8 bg-[#0c0d11] p-3">
-                      <div className="mb-1 flex justify-between text-xs">
-                        <span className="text-zinc-400">{t.detailDenoise}</span>
-                        <span className="font-mono text-zinc-200">
-                          {faceFix.denoisingStrength.toFixed(2)}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.2}
-                        max={0.65}
-                        step={0.02}
-                        value={faceFix.denoisingStrength}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          setFaceFix((p) => ({ ...p, denoisingStrength: v }));
-                          setHandFix((p) => ({
-                            ...p,
-                            denoisingStrength: Math.min(0.65, v + 0.04),
-                          }));
-                        }}
-                        className="h-1 w-full cursor-pointer"
-                      />
-                    </div>
-                  )}
 
                 </div>
               )}
