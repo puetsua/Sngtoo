@@ -933,9 +933,10 @@ export default function App() {
   const [handFix, setHandFix] = useState<DetailerOptions>({
     ...DEFAULT_HAND_FIX,
   });
-  // Stale enabled flags must not trigger refine/detection without a model.
-  const refineFaceActive = faceFix.enabled && installedFaceModels.length > 0;
-  const refineHandActive = handFix.enabled && installedHandModels.length > 0;
+  // Stale enabled flags must not show as active or trigger refine/detection
+  // without an installed model.
+  const faceFixActive = faceFix.enabled && installedFaceModels.length > 0;
+  const handFixActive = handFix.enabled && installedHandModels.length > 0;
 
   // Refine Workbench state
   const [refineUpscaler, setRefineUpscaler] = useState("None");
@@ -2535,7 +2536,7 @@ export default function App() {
         : null;
 
     const cleanFaceFix: DetailerOptions | null =
-      !isInpaint && faceFix.enabled && catalog?.detectorsReady?.face
+      !isInpaint && faceFixActive && catalog?.detectorsReady?.face
         ? {
             ...faceFix,
             promptOverride: stripPromptComments(
@@ -2549,7 +2550,7 @@ export default function App() {
           }
         : null;
     const cleanHandFix: DetailerOptions | null =
-      !isInpaint && handFix.enabled && catalog?.detectorsReady?.hand
+      !isInpaint && handFixActive && catalog?.detectorsReady?.hand
         ? {
             ...handFix,
             promptOverride: stripPromptComments(
@@ -2687,7 +2688,7 @@ export default function App() {
   const buildRefineDetailerOpts = () => {
     const m = activeItem?.meta;
     return {
-      faceFix: refineFaceActive
+      faceFix: faceFixActive
         ? {
             ...(m ? (m.faceFix ?? DEFAULT_FACE_FIX) : faceFix),
             enabled: true,
@@ -2702,7 +2703,7 @@ export default function App() {
             ),
           }
         : null,
-      handFix: refineHandActive
+      handFix: handFixActive
         ? {
             ...(m ? (m.handFix ?? DEFAULT_HAND_FIX) : handFix),
             enabled: true,
@@ -2786,10 +2787,8 @@ export default function App() {
   }, [
     mode,
     activeItem?.filePath,
-    faceFix.enabled,
-    handFix.enabled,
-    refineFaceActive,
-    refineHandActive,
+    faceFixActive,
+    handFixActive,
     faceFix.model,
     handFix.model,
     refineFaceModel,
@@ -2818,8 +2817,8 @@ export default function App() {
       mode === "refine"
         ? buildRefineDetailerOpts()
         : {
-            faceFix: faceFix.enabled ? faceFix : null,
-            handFix: handFix.enabled ? handFix : null,
+            faceFix: faceFixActive ? faceFix : null,
+            handFix: handFixActive ? handFix : null,
           };
     if (!opts.faceFix && !opts.handFix) return;
     await runDetectCrops(activeItem.filePath, opts.faceFix, opts.handFix);
@@ -2836,7 +2835,7 @@ export default function App() {
     ) {
       return;
     }
-    if (!refineFaceActive && !refineHandActive && refineUpscaler === "None") {
+    if (!faceFixActive && !handFixActive && refineUpscaler === "None") {
       pushError("Enable Face Fix, Hand Fix, or pick an Upscaler.");
       return;
     }
@@ -2876,10 +2875,10 @@ export default function App() {
       setPreviewB64(null);
       if (!browseWhileBusyRef.current) setActiveItem(res.item);
       const summary = [
-        refineFaceActive
+        faceFixActive
           ? `${res.facesFixed} face${res.facesFixed === 1 ? "" : "s"}`
           : "",
-        refineHandActive
+        handFixActive
           ? `${res.handsFixed} hand${res.handsFixed === 1 ? "" : "s"}`
           : "",
         res.upscaled ? `upscaled (${refineUpscaler})` : "",
@@ -4945,7 +4944,7 @@ export default function App() {
   }, [parsedCatalog.models]);
 
   const activeEnhanceCount =
-    (hires.enabled ? 1 : 0) + (faceFix.enabled ? 1 : 0) + (handFix.enabled ? 1 : 0);
+    (hires.enabled ? 1 : 0) + (faceFixActive ? 1 : 0) + (handFixActive ? 1 : 0);
 
   useEffect(() => {
     if (serverStatus.state !== "ready") {
@@ -5580,11 +5579,11 @@ export default function App() {
     facesFixed: 0,
     faceOn: mcpRunning
       ? Boolean(mcpActivity?.faceFix)
-      : !inpaintMetaMode && faceFix.enabled,
+      : !inpaintMetaMode && faceFixActive,
     handsFixed: 0,
     handOn: mcpRunning
       ? Boolean(mcpActivity?.handFix)
-      : !inpaintMetaMode && handFix.enabled,
+      : !inpaintMetaMode && handFixActive,
     vaeTiling,
     circularMode: inpaintMetaMode ? "none" : circularMode,
     controlType: mode === "img2img" && controlEnabled ? controlType : null,
@@ -7876,8 +7875,8 @@ export default function App() {
               {(mode === "create" || mode === "img2img") &&
                 (selectedLoras.length > 0 ||
                   hires.enabled ||
-                  faceFix.enabled ||
-                  handFix.enabled ||
+                  faceFixActive ||
+                  handFixActive ||
                   vaeTiling ||
                   circularMode !== "none" ||
                   (mode === "img2img" &&
@@ -7911,12 +7910,12 @@ export default function App() {
                         {t.hiresFix} {hires.scale.toFixed(2)}×
                       </span>
                     )}
-                    {faceFix.enabled && (
+                    {faceFixActive && (
                       <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-xs text-emerald-200">
                         {t.faceFix}
                       </span>
                     )}
-                    {handFix.enabled && (
+                    {handFixActive && (
                       <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-xs text-amber-200">
                         {t.handFix}
                       </span>
@@ -8012,7 +8011,7 @@ export default function App() {
                     cropsBusy ||
                     refineBusy ||
                     isBusy ||
-                    !(refineFaceActive || refineHandActive)
+                    !(faceFixActive || handFixActive)
                   }
                   className={`flex w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
                     detailerCrops
