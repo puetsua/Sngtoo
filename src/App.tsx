@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -963,6 +970,17 @@ export default function App() {
     height: number;
     maskPng: string | null;
   } | null>(null);
+  // Refine-mode hover spotlight: index into the crop overlay plus a snapshot
+  // of what was on screen when it was hovered, so stale spotlights vanish
+  // as soon as the image or crop list changes.
+  const [hoveredCrop, setHoveredCrop] = useState<{
+    index: number;
+    mode: WorkspaceMode;
+    filePath: string | null;
+    live: boolean;
+    crops: DetectDetailerCropsResponse | null;
+    active: typeof activeCrop;
+  } | null>(null);
 
   // Refine-mode "preview crops" detection run. The request counter drops
   // responses that land after the image or face/hand selection changed
@@ -974,6 +992,7 @@ export default function App() {
       handFix: DetailerOptions | null,
     ) => {
       if (!faceFix && !handFix) return;
+      setHoveredCrop(null);
       const reqId = ++detailerCropsReqRef.current;
       setCropsBusy(true);
       try {
@@ -2784,6 +2803,7 @@ export default function App() {
     detailerCropsReqRef.current += 1;
     setDetailerCrops(null);
     setCropsBusy(false);
+    setHoveredCrop(null);
   }, [
     mode,
     activeItem?.filePath,
@@ -2795,6 +2815,12 @@ export default function App() {
     refineHandModel,
     showLivePreview,
   ]);
+
+  // Clear hover state whenever the crop list or active crop changes so a
+  // previously hovered box cannot reappear without new pointer movement.
+  useEffect(() => {
+    setHoveredCrop(null);
+  }, [detailerCrops, activeCrop, cropsBusy]);
 
   useEffect(() => {
     const el = previewStageRef.current;
@@ -5251,15 +5277,36 @@ export default function App() {
 
   // Displayed-image rect inside the object-contain stage, for aligning
   // the detailer crop overlay with the rendered image content.
-  const cropOverlayBoxes =
+  const cropOverlayLayout =
     previewStageSize.w > 0 &&
     previewStageSize.h > 0 &&
     (detailerCrops || (activeCrop && activeCropOnDisplayed))
       ? (() => {
           const geoW = detailerCrops?.width ?? activeCrop!.width;
           const geoH = detailerCrops?.height ?? activeCrop!.height;
-          const list: { kind: "face" | "hand"; x: number; y: number; size: number }[] =
-            detailerCrops ? [...detailerCrops.crops] : [];
+          const list: {
+            kind: "face" | "hand";
+            x: number;
+            y: number;
+            size: number;
+            boxX: number;
+            boxY: number;
+            boxW: number;
+            boxH: number;
+            maskPng: string | null;
+          }[] = detailerCrops
+            ? detailerCrops.crops.map((c) => ({
+                kind: c.kind,
+                x: c.x,
+                y: c.y,
+                size: c.size,
+                boxX: c.boxX,
+                boxY: c.boxY,
+                boxW: c.boxW,
+                boxH: c.boxH,
+                maskPng: c.maskPng ?? null,
+              }))
+            : [];
           // Draw the crop currently being refined even before the full
           // detection response lands (or if preview was never detected).
           if (
@@ -5278,6 +5325,11 @@ export default function App() {
               x: activeCrop.x,
               y: activeCrop.y,
               size: activeCrop.size,
+              boxX: activeCrop.boxX,
+              boxY: activeCrop.boxY,
+              boxW: activeCrop.boxW,
+              boxH: activeCrop.boxH,
+              maskPng: activeCrop.maskPng,
             });
           }
           const aspect = geoW / geoH;
@@ -5288,15 +5340,93 @@ export default function App() {
           const dispH = dispW / aspect;
           const offX = (previewStageSize.w - dispW) / 2;
           const offY = (previewStageSize.h - dispH) / 2;
-          return list.map((c) => ({
-            kind: c.kind,
-            left: offX + (c.x / geoW) * dispW,
-            top: offY + (c.y / geoH) * dispH,
-            width: (c.size / geoW) * dispW,
-            height: (c.size / geoH) * dispH,
-          }));
+          return {
+            imageRect: {
+              left: offX,
+              top: offY,
+              width: dispW,
+              height: dispH,
+            },
+            boxes: list.map((c) => ({
+              ...c,
+              left: offX + (c.x / geoW) * dispW,
+              top: offY + (c.y / geoH) * dispH,
+              width: (c.size / geoW) * dispW,
+              height: (c.size / geoH) * dispH,
+            })),
+          };
         })()
       : null;
+  const cropOverlayBoxes = cropOverlayLayout?.boxes ?? null;
+
+  const displayedFilePath = activeItem?.filePath ?? null;
+  const hoveredCropBox =
+    mode === "refine" &&
+    !cropsBusy &&
+    hoveredCrop &&
+    hoveredCrop.mode === mode &&
+    hoveredCrop.filePath === displayedFilePath &&
+    hoveredCrop.live === showLivePreview &&
+    hoveredCrop.crops === detailerCrops &&
+    hoveredCrop.active === activeCrop &&
+    cropOverlayLayout
+      ? cropOverlayLayout.boxes[hoveredCrop.index] ?? null
+      : null;
+
+  const handlePreviewPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (
+      e.pointerType !== "mouse" ||
+      mode !== "refine" ||
+      cropsBusy ||
+      !cropOverlayBoxes?.length
+    ) {
+      setHoveredCrop((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    let next: number | null = null;
+    // Later boxes paint on top, so the last hit wins on overlap.
+    for (let i = cropOverlayBoxes.length - 1; i >= 0; i--) {
+      const b = cropOverlayBoxes[i];
+      if (
+        px >= b.left &&
+        px <= b.left + b.width &&
+        py >= b.top &&
+        py <= b.top + b.height
+      ) {
+        next = i;
+        break;
+      }
+    }
+    setHoveredCrop((prev) =>
+      next === null
+        ? prev === null
+          ? prev
+          : null
+        : prev &&
+          prev.index === next &&
+          prev.mode === mode &&
+          prev.filePath === displayedFilePath &&
+          prev.live === showLivePreview &&
+          prev.crops === detailerCrops &&
+          prev.active === activeCrop
+        ? prev
+        : {
+            index: next,
+            mode,
+            filePath: displayedFilePath,
+            live: showLivePreview,
+            crops: detailerCrops,
+            active: activeCrop,
+          },
+    );
+  };
+
+  const handlePreviewPointerLeave = () => {
+    setHoveredCrop((prev) => (prev === null ? prev : null));
+  };
 
   // Busy status shown on the preview stage (same pill style as the crop
   // detection chip).
@@ -5317,35 +5447,223 @@ export default function App() {
     return { isMcp, step, total, pct, showBar, label };
   })();
 
+  // Hover spotlight for refine crop boxes: darken the displayed image except
+  // the hovered crop's real mask (or soft detector-box falloff for bbox-only
+  // detectors). Confined to the object-contain image rect; no pointer capture.
+  const renderCropSpotlight = () => {
+    if (!hoveredCropBox || !cropOverlayLayout) return null;
+    const b = hoveredCropBox;
+    const { imageRect } = cropOverlayLayout;
+    const dim = 0.7;
+    const cropLeft = b.left - imageRect.left;
+    const cropTop = b.top - imageRect.top;
+    const imageSrc = showLivePreview
+      ? (() => {
+          const p = livePreviewSrc || "";
+          return p.startsWith("data:") ? p : `data:image/png;base64,${p}`;
+        })()
+      : activeItem
+      ? convertFileSrc(activeItem.filePath)
+      : null;
+    const maskUrl = b.maskPng
+      ? `url(data:image/png;base64,${b.maskPng})`
+      : null;
+    const bx = Math.max(
+      0,
+      Math.min(b.width, (b.boxX - b.x) * (b.width / b.size)),
+    );
+    const by = Math.max(
+      0,
+      Math.min(b.height, (b.boxY - b.y) * (b.height / b.size)),
+    );
+    const br = Math.max(
+      0,
+      Math.min(b.width, (b.boxX + b.boxW - b.x) * (b.width / b.size)),
+    );
+    const bb = Math.max(
+      0,
+      Math.min(b.height, (b.boxY + b.boxH - b.y) * (b.height / b.size)),
+    );
+    return (
+      <div
+        data-crop-spotlight={b.kind}
+        data-crop-spotlight-mode={maskUrl ? "mask" : "bbox"}
+        aria-hidden
+        className="pointer-events-none absolute overflow-hidden"
+        style={{
+          left: imageRect.left,
+          top: imageRect.top,
+          width: imageRect.width,
+          height: imageRect.height,
+        }}
+      >
+        {maskUrl ? (
+          <>
+            <div
+              className="absolute inset-0 bg-black"
+              style={{ opacity: dim }}
+            />
+            {imageSrc && (
+              <div
+                className="absolute overflow-hidden"
+                style={{
+                  left: cropLeft,
+                  top: cropTop,
+                  width: b.width,
+                  height: b.height,
+                  WebkitMaskImage: maskUrl,
+                  maskImage: maskUrl,
+                  WebkitMaskSize: "100% 100%",
+                  maskSize: "100% 100%",
+                  WebkitMaskRepeat: "no-repeat",
+                  maskRepeat: "no-repeat",
+                }}
+              >
+                <img
+                  src={imageSrc}
+                  alt=""
+                  draggable={false}
+                  className="pointer-events-none absolute max-w-none select-none"
+                  style={{
+                    left: -cropLeft,
+                    top: -cropTop,
+                    width: imageRect.width,
+                    height: imageRect.height,
+                  }}
+                />
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            {/* Bbox-only detector: keep the detection box clear and fade the
+                rest out with the same four-edge falloff as the HUD thumbnail. */}
+            <div
+              className="absolute bg-black"
+              style={{
+                left: 0,
+                top: 0,
+                width: imageRect.width,
+                height: cropTop,
+                opacity: dim,
+              }}
+            />
+            <div
+              className="absolute bg-black"
+              style={{
+                left: 0,
+                top: cropTop + b.height,
+                width: imageRect.width,
+                height: Math.max(0, imageRect.height - cropTop - b.height),
+                opacity: dim,
+              }}
+            />
+            <div
+              className="absolute bg-black"
+              style={{
+                left: 0,
+                top: cropTop,
+                width: cropLeft,
+                height: b.height,
+                opacity: dim,
+              }}
+            />
+            <div
+              className="absolute bg-black"
+              style={{
+                left: cropLeft + b.width,
+                top: cropTop,
+                width: Math.max(0, imageRect.width - cropLeft - b.width),
+                height: b.height,
+                opacity: dim,
+              }}
+            />
+            <div
+              className="absolute"
+              style={{
+                left: cropLeft,
+                top: cropTop,
+                width: b.width,
+                height: b.height,
+              }}
+            >
+              <div
+                className="absolute top-0 right-0 left-0"
+                style={{
+                  height: Math.max(0, by),
+                  background: `linear-gradient(to bottom, rgba(0,0,0,${dim}), rgba(0,0,0,0))`,
+                }}
+              />
+              <div
+                className="absolute right-0 bottom-0 left-0"
+                style={{
+                  height: Math.max(0, b.height - bb),
+                  background: `linear-gradient(to top, rgba(0,0,0,${dim}), rgba(0,0,0,0))`,
+                }}
+              />
+              <div
+                className="absolute top-0 bottom-0 left-0"
+                style={{
+                  width: Math.max(0, bx),
+                  background: `linear-gradient(to right, rgba(0,0,0,${dim}), rgba(0,0,0,0))`,
+                }}
+              />
+              <div
+                className="absolute top-0 right-0 bottom-0"
+                style={{
+                  width: Math.max(0, b.width - br),
+                  background: `linear-gradient(to left, rgba(0,0,0,${dim}), rgba(0,0,0,0))`,
+                }}
+              />
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
+
   // Crop overlay shared by the saved-image and live-preview stages:
   // dashed boxes in create/refine.
   const renderCropOverlay = () => (
     <>
+      {renderCropSpotlight()}
       {(mode === "refine" || mode === "create") &&
-        cropOverlayBoxes?.map((b, i) => (
-          <div
-            key={i}
-            className={`pointer-events-none absolute border-2 border-dashed ${
-              b.kind === "face"
-                ? "border-emerald-400 bg-emerald-400/10"
-                : "border-amber-400 bg-amber-400/10"
-            }`}
-            style={{
-              left: b.left,
-              top: b.top,
-              width: b.width,
-              height: b.height,
-            }}
-          >
-            <span
-              className={`absolute top-0 left-0 px-1 py-px text-[9px] font-bold text-white ${
-                b.kind === "face" ? "bg-emerald-600" : "bg-amber-600"
-              }`}
+        cropOverlayBoxes?.map((b, i) => {
+          const isHovered = hoveredCropBox === b;
+          return (
+            <div
+              key={i}
+              data-crop-box={b.kind}
+              className={`pointer-events-none absolute border-2 border-dashed ${
+                b.kind === "face"
+                  ? "border-emerald-400 bg-emerald-400/10"
+                  : "border-amber-400 bg-amber-400/10"
+              }${isHovered ? " z-10 brightness-125" : ""}`}
+              style={{
+                left: b.left,
+                top: b.top,
+                width: b.width,
+                height: b.height,
+                ...(isHovered
+                  ? {
+                      boxShadow:
+                        b.kind === "face"
+                          ? "0 0 0 1px rgba(52,211,153,0.8), 0 0 18px rgba(52,211,153,0.6)"
+                          : "0 0 0 1px rgba(251,191,36,0.8), 0 0 18px rgba(251,191,36,0.6)",
+                    }
+                  : {}),
+              }}
             >
-              {b.kind}
-            </span>
-          </div>
-        ))}
+              <span
+                className={`absolute top-0 left-0 px-1 py-px text-[9px] font-bold text-white ${
+                  b.kind === "face" ? "bg-emerald-600" : "bg-amber-600"
+                }`}
+              >
+                {b.kind}
+              </span>
+            </div>
+          );
+        })}
     </>
   );
 
@@ -8264,6 +8582,8 @@ export default function App() {
               {showLivePreview ? (
                 <div
                   ref={previewStageRef}
+                  onPointerMove={handlePreviewPointerMove}
+                  onPointerLeave={handlePreviewPointerLeave}
                   className="group relative flex h-full w-full items-center justify-center"
                 >
                   <img
@@ -8302,6 +8622,8 @@ export default function App() {
               ) : activeItem ? (
                 <div
                   ref={previewStageRef}
+                  onPointerMove={handlePreviewPointerMove}
+                  onPointerLeave={handlePreviewPointerLeave}
                   className="group relative flex h-full w-full items-center justify-center"
                 >
                   <img

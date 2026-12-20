@@ -6,15 +6,17 @@
 //   - vite dev server serving the frontend on :1420 (`npm run dev`)
 //   - debug app binary at src-tauri/target/debug/sngtoo.exe
 //     (or set SNGTOO_E2E_APP to another build)
-//   - at least one PNG under outputs/ (used as the detection fixture); the
-//     newest PNG must contain a detectable face or hand, since the UI flow
-//     selects the newest gallery item
+//   - a detection fixture PNG with a detectable face or hand (pass it as an
+//     argument, or it falls back to the newest PNG under outputs/), plus at
+//     least one other gallery image for the image-switch clearing check
+//   - installed detailer models: face_seg_y11n, face_yolov8n, hand_seg_y26m,
+//     hand_yolov8n
 //   - app UI language zh-TW (selectors match zh-TW labels)
 //   - no other Sngtoo instance running (single-instance plugin)
 // Usage: node scripts/e2e-crop-preview.mjs [fixturePng] [screenshotOut]
 import { execSync, spawn } from "node:child_process";
 import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -44,6 +46,7 @@ if (!fixture || !existsSync(fixture)) {
   console.error("FAIL fixture — no PNG under outputs/ and no argument given");
   process.exit(1);
 }
+const fixtureStem = basename(fixture).replace(/\.[^.]+$/, "");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -131,7 +134,7 @@ try {
   const poll = async (name, script, timeoutMs = 30000) => {
     const t0 = Date.now();
     while (Date.now() - t0 < timeoutMs) {
-      const v = await exec(script);
+      const v = await (typeof script === "function" ? script() : exec(script));
       if (v) return v;
       await sleep(500);
     }
@@ -173,6 +176,20 @@ try {
     })()`);
     if (!ok) throw new Error(`button not found: ${text}`);
   };
+  const selectFixtureImage = () =>
+    exec(`(() => {
+      const stem = ${JSON.stringify(fixtureStem)};
+      const imgs = [...document.querySelectorAll('img')].filter(img => {
+        const r = img.getBoundingClientRect();
+        return r.width >= 40 && r.height >= 40 && r.top > window.innerHeight * 0.75 && r.bottom <= window.innerHeight + 4;
+      });
+      const target = imgs.find(img => (img.alt || '').includes(stem));
+      if (!target) return false;
+      const btn = target.closest('button');
+      if (btn && btn.getAttribute('aria-pressed') === 'true') return true;
+      (btn ?? target).click();
+      return true;
+    })()`);
   const selectRecentImage = () =>
     exec(`(() => {
       const imgs = [...document.querySelectorAll('img')].filter(img => {
@@ -189,18 +206,22 @@ try {
       (btn ?? target).click();
       return true;
     })()`);
+  const selectTestImage = async () =>
+    (await selectFixtureImage()) || (await selectRecentImage());
   const clickTab = async (text) => {
     await clickByText(text);
     await sleep(500);
   };
-  const ensureFaceChecked = () =>
+  const ensureChecked = (labelText) =>
     exec(`(() => {
-      const label = [...document.querySelectorAll('label')].find(l => l.textContent.includes('臉部修復'));
+      const label = [...document.querySelectorAll('label')].find(l => l.textContent.includes(${JSON.stringify(labelText)}));
       const input = label?.querySelector('input[type=checkbox]');
       if (!input) return false;
       if (!input.checked) input.click();
       return input.checked;
     })()`);
+  const ensureFaceChecked = () => ensureChecked("臉部修復");
+  const ensureHandChecked = () => ensureChecked("手部修復");
   const overlayState = `(() => {
     const boxes = [...document.querySelectorAll('div')].filter(d => d.className.includes('border-dashed') && d.querySelector(':scope > span'));
     const tags = boxes.map(d => d.querySelector(':scope > span').textContent.trim());
@@ -363,6 +384,7 @@ try {
   await clickTab("文生圖");
   await clickTab("增強");
   await ensureFaceChecked();
+  await ensureHandChecked();
   const modelSelects = await exec(
     `return [...document.querySelectorAll('select')].map(s => ({ value: s.value, options: [...s.options].map(o => o.value) })).filter(s => s.options.some(v => v.includes('face_') || v.includes('hand_')));`,
   );
@@ -438,7 +460,7 @@ try {
     `return [...document.querySelectorAll('button')].some(x => x.textContent.includes('預覽裁切範圍'));`,
   );
   check("create mode: no manual preview button (auto-only)", hasCreatePreviewBtn === false);
-  await selectRecentImage();
+  await selectTestImage();
   await sleep(1500);
   {
     const idle = await exec(
@@ -478,7 +500,8 @@ try {
     JSON.stringify({ refinePromptTab, refinePromptShown, backToRefine }),
   );
   await ensureFaceChecked();
-  await poll("recent refine image selected", selectRecentImage, 30000).catch(() => {});
+  await ensureHandChecked();
+  await poll("recent refine image selected", selectTestImage, 30000);
   await poll("refine preview button enabled", previewEnabled, 300000);
   await clickByText("預覽裁切範圍");
   try {
@@ -493,6 +516,535 @@ try {
     );
   } catch (e) {
     check("refine mode: overlay boxes rendered, no hide button", false, String(e));
+  }
+
+  // 4b. Issue #104: hover spotlight on refine crop boxes. This drives the
+  // saved-image stage; the live-preview stage mounts the same renderCropOverlay
+  // spotlight and pointer handlers, and reaching it with refine boxes requires
+  // an in-flight live generation (only exercised by the opt-in live flow).
+  try {
+    const capturePng = async (outPath) => {
+      const shot = await send("capture_native_screenshot", { format: "png" });
+      const dataUrl =
+        typeof shot.data?.dataUrl === "string"
+          ? shot.data.dataUrl
+          : typeof shot.data === "string"
+            ? shot.data
+            : "";
+      const b64 = dataUrl.includes(",") ? dataUrl.split(",").slice(1).join(",") : dataUrl;
+      if (shot.success && b64.length > 1000) {
+        writeFileSync(outPath, Buffer.from(b64, "base64"));
+        return true;
+      }
+      return false;
+    };
+    const readOverlayInfo = () =>
+      exec(`(() => {
+        const first = document.querySelector('[data-crop-box]');
+        if (!first) return null;
+        const stage = first.parentElement;
+        const sr = stage.getBoundingClientRect();
+        const mainImg = stage.querySelector('img.cursor-zoom-in') ?? stage.querySelector('img');
+        return {
+          stage: { left: sr.left, top: sr.top, width: sr.width, height: sr.height, right: sr.right, bottom: sr.bottom },
+          img: mainImg ? { naturalWidth: mainImg.naturalWidth, naturalHeight: mainImg.naturalHeight, src: mainImg.src } : null,
+          boxes: [...stage.querySelectorAll('[data-crop-box]')].map(el => {
+            const r = el.getBoundingClientRect();
+            return { kind: el.getAttribute('data-crop-box'), left: r.left, top: r.top, width: r.width, height: r.height };
+          }),
+        };
+      })()`);
+    const dispatchStagePointer = (type, x, y) =>
+      exec(`(() => {
+        const stage = document.querySelector('[data-crop-box]')?.parentElement;
+        if (!stage) return false;
+        stage.dispatchEvent(new PointerEvent(${JSON.stringify(type)}, {
+          bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1,
+          clientX: ${Number(x)}, clientY: ${Number(y)},
+        }));
+        return true;
+      })()`);
+    const dispatchStagePointerOut = () =>
+      exec(`(() => {
+        const stage = document.querySelector('[data-crop-box]')?.parentElement;
+        if (!stage) return false;
+        stage.dispatchEvent(new PointerEvent('pointerout', {
+          bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1,
+          clientX: 0, clientY: 0, relatedTarget: document.body,
+        }));
+        return true;
+      })()`);
+    const readSpotlight = () =>
+      exec(`(() => {
+        const spots = [...document.querySelectorAll('[data-crop-spotlight]')];
+        const boxes = [...document.querySelectorAll('[data-crop-box]')].map(el => {
+          const r = el.getBoundingClientRect();
+          return { kind: el.getAttribute('data-crop-box'), left: r.left, top: r.top, width: r.width, height: r.height, shadow: el.style.boxShadow || '', bright: el.className.includes('brightness-125') };
+        });
+        const buttonCount = document.querySelectorAll('button').length;
+        if (spots.length === 0) return { count: 0, boxes, buttonCount };
+        const s = spots[0];
+        const sr = s.getBoundingClientRect();
+        const dim = s.querySelector(':scope > div.bg-black');
+        const maskEl = [...s.querySelectorAll('div')].find(d => ((d.style.webkitMaskImage || d.style.maskImage || '').includes('data:image/png')));
+        const maskedImg = maskEl?.querySelector('img');
+        const gradients = [...s.querySelectorAll('div')]
+          .filter(d => (d.style.background || '').includes('linear-gradient'))
+          .map(d => {
+            const r = d.getBoundingClientRect();
+            return { width: r.width, height: r.height, background: d.style.background };
+          });
+        const mr = maskEl?.getBoundingClientRect();
+        return {
+          count: spots.length,
+          kind: s.getAttribute('data-crop-spotlight'),
+          mode: s.getAttribute('data-crop-spotlight-mode'),
+          rect: { left: sr.left, top: sr.top, width: sr.width, height: sr.height },
+          opacity: dim ? getComputedStyle(dim).opacity : null,
+          hasMask: !!maskEl,
+          maskRect: mr ? { left: mr.left, top: mr.top, width: mr.width, height: mr.height } : null,
+          maskSize: maskEl ? (maskEl.style.maskSize || maskEl.style.webkitMaskSize || '') : '',
+          maskedSrc: maskedImg?.src ?? null,
+          maskedPointerEvents: maskedImg ? getComputedStyle(maskedImg).pointerEvents : null,
+          gradientCount: gradients.length,
+          gradients,
+          spotlightText: s.innerText.trim(),
+          boxes,
+          buttonCount,
+        };
+      })()`);
+    const waitSpotlight = async (label, timeout = 5000) => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < timeout) {
+        const st = await readSpotlight();
+        if (st && st.count === 1) return st;
+        await sleep(150);
+      }
+      throw new Error(`timeout waiting for ${label}`);
+    };
+    const waitNoSpotlight = async (label, timeout = 5000) => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < timeout) {
+        const st = await readSpotlight();
+        if (st && st.count === 0) return st;
+        await sleep(120);
+      }
+      throw new Error(`timeout waiting for ${label}`);
+    };
+    const findBoxPoint = (boxes, idx) => {
+      const b = boxes[idx];
+      const fractions = [
+        [0.5, 0.5],
+        [0.25, 0.25],
+        [0.75, 0.25],
+        [0.25, 0.75],
+        [0.75, 0.75],
+        [0.5, 0.25],
+        [0.5, 0.75],
+        [0.25, 0.5],
+        [0.75, 0.5],
+      ];
+      for (const [fx, fy] of fractions) {
+        const x = b.left + b.width * fx;
+        const y = b.top + b.height * fy;
+        const under = boxes.some(
+          (o, j) =>
+            j > idx &&
+            x >= o.left &&
+            x <= o.left + o.width &&
+            y >= o.top &&
+            y <= o.top + o.height,
+        );
+        if (!under) return { x, y };
+      }
+      return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+    };
+    const topBoxAt = (boxes, x, y) => {
+      for (let i = boxes.length - 1; i >= 0; i--) {
+        const b = boxes[i];
+        if (
+          x >= b.left &&
+          x <= b.left + b.width &&
+          y >= b.top &&
+          y <= b.top + b.height
+        ) {
+          return i;
+        }
+      }
+      return -1;
+    };
+    const near = (a, b, tol = 1.5) => Math.abs(a - b) <= tol;
+    const exactImageRect = (info) => {
+      const aspect = info.img.naturalWidth / info.img.naturalHeight;
+      const dispW = Math.min(info.stage.width, info.stage.height * aspect);
+      const dispH = dispW / aspect;
+      return {
+        left: info.stage.left + (info.stage.width - dispW) / 2,
+        top: info.stage.top + (info.stage.height - dispH) / 2,
+        width: dispW,
+        height: dispH,
+      };
+    };
+    const setModelValue = (model) =>
+      exec(`(() => {
+        const s = [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === ${JSON.stringify(model)}));
+        if (!s) return false;
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+        setter.call(s, ${JSON.stringify(model)});
+        s.dispatchEvent(new Event('change', { bubbles: true }));
+        return s.value === ${JSON.stringify(model)};
+      })()`);
+
+    const info = await poll("crop boxes geometry", readOverlayInfo, 10000);
+    const kinds = info.boxes.map((b) => b.kind);
+    const hoverKinds = ["face", "hand"].filter((kind) => kinds.includes(kind));
+    check(
+      "refine overlay exposes at least one crop box for hover tests",
+      hoverKinds.length >= 1,
+      JSON.stringify(kinds),
+    );
+    const imageRect = exactImageRect(info);
+    const baseButtons = (await readSpotlight()).buttonCount;
+    let previousKind = null;
+    let firstMaskPoint = null;
+    for (const kind of hoverKinds) {
+      const idx = info.boxes.findIndex((b) => b.kind === kind);
+      const pt = findBoxPoint(info.boxes, idx);
+      const expectedIdx = topBoxAt(info.boxes, pt.x, pt.y);
+      const expectedKind = info.boxes[expectedIdx].kind;
+      await dispatchStagePointer("pointermove", pt.x, pt.y);
+      const st = await waitSpotlight(`spotlight on ${kind} box`);
+      check(
+        `hover ${kind} box shows mask spotlight (kind=${expectedKind})`,
+        st.kind === expectedKind &&
+          st.mode === "mask" &&
+          st.opacity === "0.7" &&
+          st.hasMask &&
+          st.maskedSrc === info.img.src &&
+          st.maskedPointerEvents === "none",
+        JSON.stringify({
+          kind: st.kind,
+          mode: st.mode,
+          opacity: st.opacity,
+          hasMask: st.hasMask,
+          srcMatch: st.maskedSrc === info.img.src,
+          pe: st.maskedPointerEvents,
+        }),
+      );
+      check(
+        `hover ${kind} spotlight is clipped to the object-contain image rect`,
+        near(st.rect.left, imageRect.left) &&
+          near(st.rect.top, imageRect.top) &&
+          near(st.rect.width, imageRect.width) &&
+          near(st.rect.height, imageRect.height),
+        JSON.stringify({ spot: st.rect, imageRect }),
+      );
+      const expBox = st.boxes[expectedIdx];
+      check(
+        `hover ${kind} mask aligns with its crop box`,
+        !!st.maskRect &&
+          st.maskSize === "100% 100%" &&
+          near(st.maskRect.left, expBox.left) &&
+          near(st.maskRect.top, expBox.top) &&
+          near(st.maskRect.width, expBox.width) &&
+          near(st.maskRect.height, expBox.height),
+        JSON.stringify({ maskRect: st.maskRect, maskSize: st.maskSize, box: expBox }),
+      );
+      check(
+        `hover ${kind} highlights only the hovered box`,
+        st.boxes.every((b, i) =>
+          i === expectedIdx
+            ? b.shadow.length > 0 && b.bright
+            : b.shadow.length === 0 && !b.bright,
+        ),
+        JSON.stringify(st.boxes),
+      );
+      check(
+        `hover ${kind} adds no controls or text`,
+        st.buttonCount === baseButtons && st.spotlightText === "",
+        `buttons ${baseButtons}->${st.buttonCount} text=${JSON.stringify(st.spotlightText)}`,
+      );
+      const shotPath = shotOut.replace(/\.png$/i, `-${kind}.png`);
+      const shotOk = await capturePng(shotPath);
+      check(`mask hover ${kind} screenshot captured`, shotOk, shotPath);
+      if (previousKind !== null) {
+        check(
+          "moving between boxes switches the spotlight in place",
+          st.kind === expectedKind && st.count === 1,
+          JSON.stringify({ previousKind, kind: st.kind, expectedKind }),
+        );
+      }
+      if (!firstMaskPoint) {
+        firstMaskPoint = { ...pt, expectedIdx, expectedKind };
+      }
+      previousKind = expectedKind;
+    }
+    if (!firstMaskPoint) {
+      throw new Error("no crop box available for hover spotlight checks");
+    }
+
+    // Empty space inside the stage clears the spotlight; moving off the
+    // boxes does not keep any selection behind.
+    const emptyPt = (() => {
+      const candidates = [
+        [info.stage.left + 3, info.stage.top + 3],
+        [info.stage.right - 3, info.stage.top + 5],
+        [info.stage.left + 3, info.stage.bottom - 5],
+        [info.stage.right - 3, info.stage.bottom - 5],
+        [info.stage.left + info.stage.width / 2, info.stage.top + 3],
+        [info.stage.left + info.stage.width / 2, info.stage.bottom - 5],
+      ];
+      return (
+        candidates.find(([x, y]) =>
+          info.boxes.every(
+            (b) => !(x >= b.left && x <= b.left + b.width && y >= b.top && y <= b.top + b.height),
+          ),
+        ) ?? candidates[0]
+      );
+    })();
+    await dispatchStagePointer("pointermove", emptyPt[0], emptyPt[1]);
+    const emptyState = await waitNoSpotlight("spotlight off boxes");
+    check(
+      "spotlight clears when the pointer moves off the crop boxes",
+      emptyState.count === 0,
+      JSON.stringify(emptyPt),
+    );
+
+    // Pointer leave clears; pointer events are not intercepted (clicking the
+    // box area opens the lightbox); re-detect and image switch clear too.
+    await dispatchStagePointer("pointermove", firstMaskPoint.x, firstMaskPoint.y);
+    await waitSpotlight("spotlight before leave");
+    await dispatchStagePointerOut();
+    const leaveState = await waitNoSpotlight("spotlight after leave");
+    check("spotlight clears when the pointer leaves the stage", leaveState.count === 0);
+
+    await dispatchStagePointer("pointermove", firstMaskPoint.x, firstMaskPoint.y);
+    await waitSpotlight("spotlight before click");
+    const hit = await exec(`(() => {
+      const el = document.elementFromPoint(${firstMaskPoint.x}, ${firstMaskPoint.y});
+      return {
+        isMain: el === document.querySelector('img.cursor-zoom-in'),
+        tag: el?.tagName ?? null,
+        cls: typeof el?.className === 'string' ? el.className.slice(0, 80) : '',
+      };
+    })()`);
+    check("crop box + spotlight do not intercept pointer events", hit.isMain === true, JSON.stringify(hit));
+    await exec(`(() => {
+      const el = document.elementFromPoint(${firstMaskPoint.x}, ${firstMaskPoint.y});
+      if (!el) return false;
+      el.click();
+      return true;
+    })()`);
+    const lightboxOpen = await poll(
+      "lightbox opened from crop box",
+      `return !!document.querySelector('.fixed.inset-0.z-50');`,
+      5000,
+    )
+      .then(() => true)
+      .catch(() => false);
+    check("clicking a crop box area still opens the lightbox", lightboxOpen === true);
+    if (lightboxOpen) {
+      await exec(`(() => {
+        const overlay = document.querySelector('.fixed.inset-0.z-50');
+        const btn = overlay && overlay.querySelector('button[aria-label="Close"]');
+        if (btn) btn.click(); else overlay?.click();
+        return true;
+      })()`);
+      await poll("lightbox closed", `return !document.querySelector('.fixed.inset-0.z-50');`, 5000).catch(() => {});
+    }
+
+    await dispatchStagePointer("pointermove", firstMaskPoint.x, firstMaskPoint.y);
+    await waitSpotlight("spotlight before re-detect");
+    await clickByText("預覽裁切範圍");
+    const redetectImmediate = await readSpotlight();
+    check(
+      "spotlight clears immediately when re-detection starts",
+      redetectImmediate.count === 0,
+      `count=${redetectImmediate.count}`,
+    );
+    const redetectCleared = await waitNoSpotlight("spotlight cleared on re-detect", 15000);
+    check(
+      "spotlight clears when the crop list is re-detected",
+      redetectCleared.count === 0,
+      `count=${redetectCleared.count}`,
+    );
+    await poll("refine overlay after re-detect", overlayState, 30000);
+    await poll("re-detection finished", previewEnabled, 30000);
+
+    await dispatchStagePointer("pointermove", firstMaskPoint.x, firstMaskPoint.y);
+    await waitSpotlight("spotlight before image switch");
+    const otherSelected = await exec(`(() => {
+      const stem = ${JSON.stringify(fixtureStem)};
+      const imgs = [...document.querySelectorAll('img')].filter(img => {
+        const r = img.getBoundingClientRect();
+        return r.width >= 40 && r.height >= 40 && r.top > window.innerHeight * 0.75 && r.bottom <= window.innerHeight + 4;
+      });
+      const target = imgs.find(img => !(img.alt || '').includes(stem) && img.closest('button')?.getAttribute('aria-pressed') !== 'true');
+      if (!target) return false;
+      (target.closest('button') ?? target).click();
+      return true;
+    })()`);
+    if (otherSelected) {
+      await waitNoSpotlight("spotlight cleared on image switch", 10000);
+      check("switching images clears the spotlight", true);
+      await poll("fixture image reselected", selectTestImage, 30000);
+      await sleep(800);
+      await poll("preview button enabled after reselect", previewEnabled, 30000);
+      await clickByText("預覽裁切範圍");
+    } else {
+      check("switching images clears the spotlight", false, "no other gallery image to switch to");
+    }
+    await poll("refine overlay restored", overlayState, 30000);
+
+    // Bbox-only detector fallback (YOLOv8): no maskPng, soft four-edge fade
+    // around the detected box, matching the HUD thumbnail geometry.
+    const faceSet = await setModelValue("face_yolov8n.onnx");
+    await sleep(150);
+    const handSet = await setModelValue("hand_yolov8n.onnx");
+    await sleep(500);
+    check("bbox fallback: detector models selected", faceSet && handSet, JSON.stringify({ faceSet, handSet }));
+    await poll("preview enabled with bbox models", previewEnabled, 30000);
+    await clickByText("預覽裁切範圍");
+    const bboxOverlay = await poll("bbox overlay", overlayState, 30000);
+    check("bbox fallback: overlay rendered with detector models", bboxOverlay.boxes >= 1, JSON.stringify(bboxOverlay));
+
+    // Mirror buildRefineDetailerOpts: detector settings come from the active
+    // item's metadata (falling back to the UI defaults), with the bbox model
+    // selected above.
+    const bboxDefaults = {
+      faceFix: {
+        enabled: true,
+        confidence: 0.35,
+        denoisingStrength: 0.38,
+        steps: 16,
+        padding: 1.55,
+        cropSize: 768,
+        maxDetections: 3,
+        promptOverride: "",
+      },
+      handFix: {
+        enabled: true,
+        confidence: 0.3,
+        denoisingStrength: 0.42,
+        steps: 18,
+        padding: 1.75,
+        cropSize: 768,
+        maxDetections: 4,
+        promptOverride: "",
+      },
+    };
+    await exec(`window.__e2eGallery = undefined;
+      window.__TAURI_INTERNALS__.invoke('list_gallery').then(v => { window.__e2eGallery = v; }).catch(() => { window.__e2eGallery = []; });
+      return true;`);
+    const galleryItems = await poll("gallery items for fixture metadata", `return window.__e2eGallery ?? null;`, 30000);
+    const normalizedFixture = resolve(fixture).replaceAll("\\", "/").toLowerCase();
+    const fixtureItem = (Array.isArray(galleryItems) ? galleryItems : []).find(
+      (g) => resolve(String(g.filePath || ".")).replaceAll("\\", "/").toLowerCase() === normalizedFixture,
+    );
+    const metaFaceFix = fixtureItem?.meta?.faceFix ?? {};
+    const metaHandFix = fixtureItem?.meta?.handFix ?? {};
+    const bboxReq = {
+      filePath: fixture,
+      faceFix: {
+        ...bboxDefaults.faceFix,
+        ...metaFaceFix,
+        enabled: true,
+        model: "face_yolov8n.onnx",
+        promptOverride: "",
+      },
+      handFix: {
+        ...bboxDefaults.handFix,
+        ...metaHandFix,
+        enabled: true,
+        model: "hand_yolov8n.onnx",
+        promptOverride: "",
+      },
+    };
+    await exec(`window.__e2eBBox = undefined;
+      window.__TAURI_INTERNALS__.invoke('detect_detailer_crops_cmd', { req: ${JSON.stringify(bboxReq)} })
+        .then(v => { window.__e2eBBox = v; })
+        .catch(e => { window.__e2eBBox = { error: String(e) }; });
+      return true;`);
+    const bboxBackend = await poll("bbox backend result", `return window.__e2eBBox ?? null;`, 45000);
+    check(
+      "bbox fallback: detector crops have no maskPng",
+      Array.isArray(bboxBackend?.crops) &&
+        bboxBackend.crops.length >= 1 &&
+        bboxBackend.crops.every((c) => !c.maskPng),
+      JSON.stringify((bboxBackend?.crops ?? []).map((c) => ({ kind: c.kind, boxW: c.boxW, mask: c.maskPng ? 1 : 0 }))),
+    );
+
+    const bboxInfo = await poll("bbox overlay geometry", readOverlayInfo, 10000);
+    const bboxIdx = bboxInfo.boxes.findIndex((b) => b.kind === "face");
+    const bIdx = bboxIdx >= 0 ? bboxIdx : 0;
+    const bpt = findBoxPoint(bboxInfo.boxes, bIdx);
+    const bExpectedIdx = topBoxAt(bboxInfo.boxes, bpt.x, bpt.y);
+    const bExpectedKind = bboxInfo.boxes[bExpectedIdx].kind;
+    await dispatchStagePointer("pointermove", bpt.x, bpt.y);
+    const bst = await waitSpotlight("bbox spotlight");
+    check(
+      "bbox fallback: hover shows bbox spotlight without a mask",
+      bst.kind === bExpectedKind &&
+        bst.mode === "bbox" &&
+        !bst.hasMask &&
+        bst.gradientCount === 4,
+      JSON.stringify({ kind: bst.kind, mode: bst.mode, hasMask: bst.hasMask, gradients: bst.gradientCount }),
+    );
+    const bImageRect = exactImageRect(bboxInfo);
+    check(
+      "bbox fallback: spotlight covers the displayed image rect",
+      near(bst.rect.left, bImageRect.left) &&
+        near(bst.rect.top, bImageRect.top) &&
+        near(bst.rect.width, bImageRect.width) &&
+        near(bst.rect.height, bImageRect.height),
+      JSON.stringify({ spot: bst.rect, imageRect: bImageRect }),
+    );
+    check(
+      "bbox fallback: gradients form a soft four-edge falloff",
+      bst.gradients.every((g) => g.background.includes("linear-gradient") && (g.width > 0 || g.height > 0)),
+      JSON.stringify(bst.gradients.map((g) => ({ w: Math.round(g.width), h: Math.round(g.height) }))),
+    );
+    const bboxCrop =
+      (bboxBackend?.crops ?? []).find((c) => c.kind === bExpectedKind) ?? bboxBackend?.crops?.[0];
+    if (bboxCrop) {
+      const expBox = bst.boxes[bExpectedIdx];
+      const scaleX = expBox.width / bboxCrop.size;
+      const scaleY = expBox.height / bboxCrop.size;
+      const bx = Math.max(0, Math.min(expBox.width, (bboxCrop.boxX - bboxCrop.x) * scaleX));
+      const by = Math.max(0, Math.min(expBox.height, (bboxCrop.boxY - bboxCrop.y) * scaleY));
+      const br = Math.max(0, Math.min(expBox.width, (bboxCrop.boxX + bboxCrop.boxW - bboxCrop.x) * scaleX));
+      const bb = Math.max(0, Math.min(expBox.height, (bboxCrop.boxY + bboxCrop.boxH - bboxCrop.y) * scaleY));
+      const [top, bottom, left, right] = bst.gradients;
+      check(
+        "bbox fallback: falloff strips match the detector box geometry",
+        !!top &&
+          !!bottom &&
+          !!left &&
+          !!right &&
+          near(top.height, by) &&
+          near(bottom.height, expBox.height - bb) &&
+          near(left.width, bx) &&
+          near(right.width, expBox.width - br),
+        JSON.stringify({
+          expected: { top: by, bottom: expBox.height - bb, left: bx, right: expBox.width - br },
+          actual: [top?.height, bottom?.height, left?.width, right?.width],
+        }),
+      );
+    }
+    const bboxShotPath = shotOut.replace(/\.png$/i, "-bbox.png");
+    const bboxShotOk = await capturePng(bboxShotPath);
+    check("bbox hover screenshot captured", bboxShotOk, bboxShotPath);
+
+    const faceRestored = await setModelValue("face_seg_y11n.onnx");
+    await sleep(150);
+    const handRestored = await setModelValue("hand_seg_y26m.onnx");
+    await sleep(500);
+    check("detailer models restored to seg defaults", faceRestored && handRestored, JSON.stringify({ faceRestored, handRestored }));
+    await poll("preview enabled after model restore", previewEnabled, 30000);
+    await clickByText("預覽裁切範圍");
+    await poll("mask overlay restored", overlayState, 30000);
+  } catch (e) {
+    check("hover spotlight e2e completed without exception", false, String(e?.message ?? e).slice(0, 500));
   }
 
   // 5. Screenshot evidence via the bridge. In live mode keep the generating
