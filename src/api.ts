@@ -27,9 +27,6 @@ export const api = {
     invoke<ServerStatus>("save_config", { config, restart }),
   updateUiPrefs: (patch: UiPrefsPatch) =>
     invoke<void>("update_ui_prefs", { patch }),
-  readSession: () => invoke<Record<string, unknown> | null>("read_session"),
-  writeSession: (data: unknown) =>
-    invoke<void>("write_session", { data }),
   getServerStatus: () => invoke<ServerStatus>("get_server_status"),
   restartServer: () => invoke<ServerStatus>("restart_server"),
   getModelStatus: () => invoke<ModelStatus>("get_model_status"),

@@ -73,9 +73,6 @@ pub struct AppConfig {
     /// Keep pre-detailer intermediate images when Face/Hand Fix runs automatically.
     #[serde(default)]
     pub save_intermediate_images: bool,
-    /// Reopen the previous session's tabs and drafts on launch.
-    #[serde(default = "default_true")]
-    pub restore_session_on_launch: bool,
     #[serde(default = "default_language")]
     pub language: String,
     /// UI font-size multiplier (1.0 = default).
@@ -237,7 +234,6 @@ impl AppConfig {
             output_dir,
             filename_template: default_filename_template(),
             save_intermediate_images: false,
-            restore_session_on_launch: true,
             language: default_language(),
             ui_scale: default_ui_scale(),
             port: 17860,

@@ -144,7 +144,17 @@ try {
   // 1. App mounted, IPC present.
   await poll(
     "app mounted",
-    `return !!window.__TAURI_INTERNALS__?.invoke && document.body.innerText.includes('文生圖');`,
+    `return !!window.__TAURI_INTERNALS__?.invoke && (document.body.innerText.includes('文生圖') || document.body.innerText.includes('新增檔案'));`,
+  );
+  // The app always starts on the welcome screen; enter a fresh workspace.
+  await exec(`(() => {
+    const b = [...document.querySelectorAll('button')].find(x => x.textContent.includes('新增檔案'));
+    if (b) b.click();
+    return true;
+  })()`);
+  await poll(
+    "workspace ready",
+    `return document.body.innerText.includes('文生圖') && !!document.querySelector('[role=tab]');`,
   );
   check("app mounted, Tauri IPC present", true);
 
@@ -215,6 +225,11 @@ try {
   const ensureChecked = (labelText) =>
     exec(`(() => {
       const label = [...document.querySelectorAll('label')].find(l => l.textContent.includes(${JSON.stringify(labelText)}));
+      const sw = label?.querySelector('[role=switch]');
+      if (sw) {
+        if (sw.getAttribute('aria-checked') !== 'true') sw.click();
+        return true;
+      }
       const input = label?.querySelector('input[type=checkbox]');
       if (!input) return false;
       if (!input.checked) input.click();

@@ -82,6 +82,7 @@ import { ImageLightbox } from "./components/ImageLightbox";
 import { McpModal } from "./components/McpModal";
 import { LoraWeightInput } from "./components/LoraWeightInput";
 import { LoraBrowser } from "./components/LoraBrowser";
+import { WelcomeScreen } from "./components/WelcomeScreen";
 import { fetchCivitaiInfo } from "./utils/civitai";
 import {
   SettingsModal,
@@ -339,21 +340,9 @@ interface ClosedTabEntry {
 
 type PersistedAttachments = Omit<TabAttachments, "inpaintStrokesCanvas">;
 
-interface PersistedSessionTab {
-  path: string | null;
-  fileName?: string | null;
-  mode: WorkspaceMode;
-  createTab?: CreateTab;
-  dirty?: boolean;
-  draft?: EditorSnapshot;
-  attachments?: PersistedAttachments;
-}
-
-interface PersistedSession {
-  version: 1;
-  tabs: PersistedSessionTab[];
-  activeIndex: number;
-}
+type PendingWelcomeAction =
+  | { kind: "new" }
+  | { kind: "openPath"; path: string };
 
 const MAX_EDITOR_HISTORY = 100;
 const HISTORY_DEBOUNCE_MS = 350;
@@ -500,59 +489,6 @@ function normalizeFilePath(path: string): string {
     : normalized;
 }
 
-function isWorkspaceMode(v: unknown): v is WorkspaceMode {
-  return (
-    v === "create" ||
-    v === "img2img" ||
-    v === "inpaint" ||
-    v === "refine" ||
-    v === "gallery"
-  );
-}
-
-function isCreateTab(v: unknown): v is CreateTab {
-  return v === "prompt" || v === "params" || v === "enhance";
-}
-
-function parsePersistedSession(parsed: unknown): PersistedSession | null {
-  try {
-    if (!isPlainObject(parsed) || parsed.version !== 1) return null;
-    if (!Array.isArray(parsed.tabs) || parsed.tabs.length === 0) return null;
-    const tabs: PersistedSessionTab[] = [];
-    for (const item of parsed.tabs) {
-      if (!isPlainObject(item)) continue;
-      const path = typeof item.path === "string" && item.path ? item.path : null;
-      const draft = isPlainObject(item.draft)
-        ? (item.draft as unknown as EditorSnapshot)
-        : undefined;
-      const attachments = isPlainObject(item.attachments)
-        ? (item.attachments as unknown as PersistedAttachments)
-        : undefined;
-      if (!path && !draft) continue;
-      tabs.push({
-        path,
-        fileName: typeof item.fileName === "string" ? item.fileName : null,
-        mode: isWorkspaceMode(item.mode) ? item.mode : "create",
-        createTab: isCreateTab(item.createTab) ? item.createTab : "prompt",
-        dirty: Boolean(item.dirty),
-        draft,
-        attachments,
-      });
-    }
-    if (tabs.length === 0) return null;
-    return {
-      version: 1,
-      tabs,
-      activeIndex:
-        typeof parsed.activeIndex === "number" && Number.isFinite(parsed.activeIndex)
-          ? Math.max(0, Math.floor(parsed.activeIndex))
-          : 0,
-    };
-  } catch {
-    return null;
-  }
-}
-
 function makeTabHistory(snap: EditorSnapshot): TabHistory {
   const cloned = cloneSnapshot(snap);
   const key = JSON.stringify(cloned);
@@ -696,7 +632,7 @@ export default function App() {
   const [refineTab, setRefineTab] = useState<"refine" | "prompt">("refine");
 
   const [config, setConfig] = useState<AppConfig | null>(null);
-  const [configLoadDone, setConfigLoadDone] = useState(false);
+  const [configSettled, setConfigSettled] = useState(false);
   const persistUiPrefs = useCallback((patch: UiPrefsPatch) => {
     setConfig((prev) => (prev ? { ...prev, ...patch } : prev));
     void api.updateUiPrefs(patch).catch(() => {});
@@ -710,6 +646,19 @@ export default function App() {
   });
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
   const [catalogLoadFailed, setCatalogLoadFailed] = useState(false);
+  // Opening a document from the welcome screen waits until config and catalog
+  // defaults have settled, so model resolution and the undo baseline are stable.
+  const bootSettled =
+    configSettled &&
+    (Boolean(catalog) ||
+      catalogLoadFailed ||
+      serverStatus.state === "error" ||
+      serverStatus.state === "stopped");
+  const bootSettledRef = useRef(false);
+  bootSettledRef.current = bootSettled;
+  const [pendingWelcomeAction, setPendingWelcomeAction] =
+    useState<PendingWelcomeAction | null>(null);
+  const welcomeBusy = pendingWelcomeAction !== null;
   const [preprocessorStatus, setPreprocessorStatus] = useState<{
     rmbg: boolean;
     depth: boolean;
@@ -1165,25 +1114,12 @@ export default function App() {
     []
   );
 
-  // Open .sngtoo workspace documents (tabs) & per-tab undo/redo editing history
-  const initialTabRef = useRef<DocumentTab | null>(null);
-  if (!initialTabRef.current) {
-    initialTabRef.current = createDocumentTab();
-  }
-  const initialTab = initialTabRef.current;
-  const tabsRef = useRef<DocumentTab[]>([initialTab]);
-  const activeTabIdRef = useRef<string>(initialTab.id);
-  const [activeTabId, setActiveTabId] = useState<string>(initialTab.id);
-  const [tabs, setTabs] = useState<DocumentTabMeta[]>(() => [
-    {
-      id: initialTab.id,
-      path: null,
-      fileName: null,
-      dirty: false,
-      canUndo: false,
-      canRedo: false,
-    },
-  ]);
+  // Open .sngtoo workspace documents (tabs) & per-tab undo/redo editing history.
+  // An empty tab list means no document is open, so the welcome screen is shown.
+  const tabsRef = useRef<DocumentTab[]>([]);
+  const activeTabIdRef = useRef<string>("");
+  const [activeTabId, setActiveTabId] = useState<string>("");
+  const [tabs, setTabs] = useState<DocumentTabMeta[]>([]);
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
   const draggingTabIdRef = useRef<string | null>(null);
   const setDraggingTab = useCallback((id: string | null) => {
@@ -1198,13 +1134,6 @@ export default function App() {
   const closeWindowConfirmedRef = useRef(false);
   const [savingDoc, setSavingDoc] = useState(false);
   const savingDocRef = useRef(false);
-  const pendingSessionRef = useRef<PersistedSession | null>(null);
-  const [sessionLoadDone, setSessionLoadDone] = useState(false);
-  const sessionRestoreStartedRef = useRef(false);
-  const [sessionRestoreDone, setSessionRestoreDone] = useState(false);
-  const sessionRestoreDoneRef = useRef(false);
-  sessionRestoreDoneRef.current = sessionRestoreDone;
-  const sessionPersistBlockedRef = useRef(false);
   const [recentFiles, setRecentFiles] = useState<string[]>([]);
   const pushRecentFile = useCallback(
     (path: string) => {
@@ -1218,8 +1147,6 @@ export default function App() {
     },
     [recentFiles, persistUiPrefs]
   );
-  const bootBaselinePendingRef = useRef(false);
-  const initialCatalogLoadRef = useRef(true);
   const isApplyingHistoryRef = useRef(false);
   const [historyApplySeq, setHistoryApplySeq] = useState(0);
   const historyTimerRef = useRef<number | null>(null);
@@ -1253,6 +1180,16 @@ export default function App() {
   const sidebarScrollRef = useRef<HTMLDivElement | null>(null);
   const activeTabMeta = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? null;
   const docPath = activeTabMeta?.path ?? null;
+  const isWelcome = activeTabMeta === null;
+  const welcomeRecentFiles = useMemo(
+    () =>
+      recentFiles.map((path) => ({
+        path,
+        fileName: fileNameFromPath(path),
+        directory: parentDirFromPath(path) ?? "",
+      })),
+    [recentFiles]
+  );
   const getActiveTab = useCallback((): DocumentTab | null => {
     const id = activeTabIdRef.current;
     return tabsRef.current.find((tab) => tab.id === id) ?? tabsRef.current[0] ?? null;
@@ -1384,11 +1321,9 @@ export default function App() {
       t.promptLayersNegativeDefault,
     );
     if (nextPos === positiveLayers && nextNeg === negativeLayers) return;
-    const activeDirty = tabs.find((m) => m.id === activeTabId)?.dirty;
-    if (!activeDirty) bootBaselinePendingRef.current = true;
     setPositiveLayers(nextPos);
     setNegativeLayers(nextNeg);
-  }, [lang, t, positiveLayers, negativeLayers, tabs, activeTabId]);
+  }, [lang, t, positiveLayers, negativeLayers]);
 
   // Apply the saved UI text size (re-applied when Settings closes so a
   // cancelled live preview is reverted).
@@ -1716,17 +1651,6 @@ export default function App() {
 
       const { upscalers, controlNets } = buildSmartModels(cat);
       const curSnap = latestSnapshotRef.current;
-      if (initialCatalogLoadRef.current) {
-        initialCatalogLoadRef.current = false;
-        const curHistory = getActiveTab()?.history ?? null;
-        const isUntouchedBoot =
-          !curHistory ||
-          (curHistory.past.length === 0 &&
-            latestSnapshotKeyRef.current === curHistory.presentKey);
-        if (isUntouchedBoot) {
-          bootBaselinePendingRef.current = true;
-        }
-      }
 
       if (controlNets.length > 0) {
         if (
@@ -1753,7 +1677,7 @@ export default function App() {
       setCatalogLoadFailed(true);
       pushError(String(e));
     }
-  }, [getActiveTab]);
+  }, []);
 
   // Boot
   useEffect(() => {
@@ -1768,20 +1692,8 @@ export default function App() {
       .getConfig()
       .then((c) => {
         if (!alive) return;
-        if (!sessionRestoreStartedRef.current) {
-          const activeTab = getActiveTab();
-          const h = activeTab?.history ?? null;
-          if (
-            !activeTab?.path &&
-            (!h ||
-              (h.past.length === 0 &&
-                latestSnapshotKeyRef.current === h.presentKey))
-          ) {
-            bootBaselinePendingRef.current = true;
-          }
-        }
         // One-time migration/cleanup of legacy localStorage keys. New data is
-        // only stored in sngtoo.json / sngtoo.session.json.
+        // only stored in sngtoo.json.
         const legacyPatch: UiPrefsPatch = {};
         let hasLegacyPatch = false;
         const takeLegacy = (key: string): string | null => {
@@ -1864,7 +1776,7 @@ export default function App() {
       })
       .catch(() => {})
       .finally(() => {
-        if (alive) setConfigLoadDone(true);
+        if (alive) setConfigSettled(true);
       });
     void refreshPreprocessorStatus();
     void refreshDetailerModels();
@@ -3184,7 +3096,6 @@ export default function App() {
       }
     }
     isApplyingHistoryRef.current = false;
-    bootBaselinePendingRef.current = false;
     syncHistoryFlags();
   }, [captureTabUi, getActiveTab, syncHistoryFlags]);
 
@@ -3192,7 +3103,6 @@ export default function App() {
     (tab: DocumentTab) => {
       if (!tab.history) return;
       isApplyingHistoryRef.current = true;
-      bootBaselinePendingRef.current = false;
       setMode(tab.mode);
       setCreateTab(tab.createTab);
       applyAttachments(tab.attachments);
@@ -3285,17 +3195,6 @@ export default function App() {
       return;
     }
 
-    // Initial config/catalog boot defaults settle into a clean untouched baseline
-    if (bootBaselinePendingRef.current) {
-      bootBaselinePendingRef.current = false;
-      h.present = snap;
-      h.presentKey = key;
-      tab.savedKey = key;
-      tab.currentKey = key;
-      syncHistoryFlags(key);
-      return;
-    }
-
     if (key === h.presentKey) {
       if (historyTimerRef.current !== null) {
         window.clearTimeout(historyTimerRef.current);
@@ -3306,7 +3205,6 @@ export default function App() {
     }
 
     // User made a new edit: clear redo stack immediately and update dirty/undo flags
-    sessionPersistBlockedRef.current = false;
     h.future = [];
     syncHistoryFlags(key);
 
@@ -3517,6 +3415,10 @@ export default function App() {
 
   const handleNewDocument = useCallback(() => {
     setOpenMenu(null);
+    if (!bootSettledRef.current) {
+      setPendingWelcomeAction({ kind: "new" });
+      return;
+    }
     const nextSnap = buildBlankSnapshot();
     const history = makeTabHistory(nextSnap);
     const tab = createDocumentTab({
@@ -3858,8 +3760,12 @@ export default function App() {
 
   const openSngtooFromPath = useCallback(
     async (path: string) => {
+      setOpenMenu(null);
+      if (!bootSettledRef.current) {
+        setPendingWelcomeAction({ kind: "openPath", path });
+        return;
+      }
       try {
-        setOpenMenu(null);
         const norm = normalizeFilePath(path);
         const existing = tabsRef.current.find(
           (tab) => tab.path && normalizeFilePath(tab.path) === norm
@@ -3899,6 +3805,18 @@ export default function App() {
       docDialogOpenRef.current = false;
     }
   }, [config?.outputDir, getActiveTab, openSngtooFromPath]);
+
+  // Replay a welcome-screen action queued while config/catalog were still booting.
+  useEffect(() => {
+    if (!bootSettled || !pendingWelcomeAction) return;
+    const action = pendingWelcomeAction;
+    setPendingWelcomeAction(null);
+    if (action.kind === "new") {
+      handleNewDocument();
+    } else {
+      void openSngtooFromPath(action.path);
+    }
+  }, [bootSettled, pendingWelcomeAction, handleNewDocument, openSngtooFromPath]);
 
   const saveDocumentTab = useCallback(
     async (tabId: string, saveAs = false): Promise<boolean> => {
@@ -4005,18 +3923,16 @@ export default function App() {
       );
       const remaining = list.filter((item) => item.id !== tabId);
       if (remaining.length === 0) {
-        const history = makeTabHistory(buildBlankSnapshot());
-        const fresh = createDocumentTab({
-          mode: "create",
-          createTab: "prompt",
-          history,
-          savedKey: history.presentKey,
-          currentKey: history.presentKey,
-        });
-        tabsRef.current = [fresh];
-        activeTabIdRef.current = fresh.id;
-        setActiveTabId(fresh.id);
-        loadTabIntoEditor(fresh);
+        // Closing the last tab returns to the welcome screen.
+        tabsRef.current = [];
+        activeTabIdRef.current = "";
+        setActiveTabId("");
+        isApplyingHistoryRef.current = false;
+        setOpenMenu(null);
+        setContextMenu(null);
+        setShowComponents(false);
+        setShowPromptHelp(false);
+        syncHistoryFlags();
         return;
       }
       tabsRef.current = remaining;
@@ -4029,11 +3945,7 @@ export default function App() {
         syncHistoryFlags();
       }
     },
-    [
-      buildBlankSnapshot,
-      loadTabIntoEditor,
-      syncHistoryFlags,
-    ]
+    [loadTabIntoEditor, syncHistoryFlags]
   );
 
   const requestCloseTab = useCallback(
@@ -4123,293 +4035,6 @@ export default function App() {
     t.applyModelMissing,
   ]);
 
-  const restoreSession = useCallback(
-    async (session: PersistedSession) => {
-      const fallback = latestSnapshotRef.current;
-      const restored: { tab: DocumentTab; index: number }[] = [];
-      const restoredPaths = new Set<string>();
-      let missingModelName: string | null = null;
-      const pushRestored = (index: number, tab: DocumentTab) => {
-        if (tab.path) {
-          const norm = normalizeFilePath(tab.path);
-          if (restoredPaths.has(norm)) return;
-          restoredPaths.add(norm);
-        }
-        restored.push({ index, tab });
-      };
-      for (let i = 0; i < session.tabs.length; i++) {
-        const entry = session.tabs[i];
-        const entryMode = isWorkspaceMode(entry.mode) ? entry.mode : "create";
-        const entryCreateTab = isCreateTab(entry.createTab)
-          ? entry.createTab
-          : "prompt";
-        if (entry.draft) {
-          const raw = entry.draft as unknown as Record<string, unknown>;
-          const docLike: Record<string, unknown> = {
-            ...raw,
-            modelKey: raw.selectedModelKey,
-            modelName:
-              typeof raw.selectedModelKey === "string"
-                ? raw.selectedModelKey
-                : undefined,
-            loras: raw.selectedLoras,
-            img2imgStrength: raw.strength,
-            promptLayers: raw.positiveLayers,
-            negativePromptLayers: raw.negativeLayers,
-            promptLayerJoiner: raw.layerJoiner,
-          };
-          const { snapshot, modelMissingName } = buildSnapshotFromDocument(
-            docLike as Partial<SngtooDocument> & Record<string, unknown>,
-            fallback
-          );
-          if (!missingModelName && modelMissingName) {
-            missingModelName = modelMissingName;
-          }
-          const history = makeTabHistory(snapshot);
-          const savedKey = entry.dirty ? RESTORED_DIRTY_KEY : history.presentKey;
-          pushRestored(
-            i,
-            createDocumentTab({
-              path: entry.path ?? null,
-              fileName:
-                entry.fileName ??
-                (entry.path ? fileNameFromPath(entry.path) : null),
-              history,
-              savedKey,
-              currentKey: history.presentKey,
-              mode: entryMode,
-              createTab: entryCreateTab,
-              attachments: fromPersistedAttachments(entry.attachments),
-            })
-          );
-        } else if (entry.path) {
-          try {
-            const loaded = await api.readSngtooFile(entry.path);
-            const { snapshot, modelMissingName } = buildSnapshotFromDocument(
-              loaded.data,
-              fallback
-            );
-            if (!missingModelName && modelMissingName) {
-              missingModelName = modelMissingName;
-            }
-            const history = makeTabHistory(snapshot);
-            pushRestored(
-              i,
-              createDocumentTab({
-                path: loaded.path,
-                fileName: loaded.fileName,
-                history,
-                savedKey: history.presentKey,
-                currentKey: history.presentKey,
-                mode: entryMode,
-                createTab: entryCreateTab,
-                attachments: fromPersistedAttachments(entry.attachments),
-              })
-            );
-          } catch {
-            // Missing or unreadable file: skip this tab on restore.
-          }
-        }
-      }
-      if (restored.length === 0) return;
-      const activeNow = getActiveTab();
-      // The untouched boot tab can look "edited" here: catalog defaults are
-      // applied before the debounced history commit rebases savedKey, so
-      // compare against history.presentKey and ignore the boot-settle window
-      // (bootBaselinePendingRef) — otherwise restore appends restored tabs
-      // after the initial untitled tab instead of replacing it.
-      // Boot defaults arrive in several waves and only the first is absorbed
-      // by bootBaselinePendingRef; later waves look like user edits (dirty +
-      // history past), which made restore keep the boot tab active and
-      // persist that wrong state. A lone initial-tab at first restore is
-      // pristine by definition, so always replace it.
-      const isLoneBootTab =
-        tabsRef.current.length === 1 &&
-        tabsRef.current[0]?.id === initialTabRef.current?.id;
-      const hasActiveEdits =
-        !isLoneBootTab &&
-        (tabsRef.current.length > 1 ||
-        (activeNow
-          ? activeNow.path !== null ||
-            Boolean(
-              activeNow.history &&
-                (activeNow.history.past.length > 0 ||
-                  activeNow.history.future.length > 0 ||
-                  (!bootBaselinePendingRef.current &&
-                    latestSnapshotKeyRef.current !==
-                      activeNow.history.presentKey))
-            )
-          : false));
-      const chosen =
-        restored.find((entry) => entry.index === session.activeIndex) ??
-        restored[0];
-      if (!hasActiveEdits) {
-        bootBaselinePendingRef.current = false;
-        tabsRef.current = restored.map((entry) => entry.tab);
-        activeTabIdRef.current = chosen.tab.id;
-        setActiveTabId(chosen.tab.id);
-        loadTabIntoEditor(chosen.tab);
-      } else {
-        bootBaselinePendingRef.current = false;
-        const existingPaths = new Set(
-          tabsRef.current
-            .filter((tab) => tab.path !== null)
-            .map((tab) => normalizeFilePath(tab.path as string))
-        );
-        const additions = restored.filter((entry) => {
-          if (!entry.tab.path) return true;
-          const norm = normalizeFilePath(entry.tab.path);
-          if (existingPaths.has(norm)) return false;
-          existingPaths.add(norm);
-          return true;
-        });
-        if (additions.length > 0) {
-          tabsRef.current = [
-            ...tabsRef.current,
-            ...additions.map((entry) => entry.tab),
-          ];
-        }
-        syncHistoryFlags();
-      }
-      if (missingModelName) {
-        showApplyFeedback(
-          t.applyModelMissing.replace("{model}", missingModelName),
-          true
-        );
-      }
-    },
-    [
-      buildSnapshotFromDocument,
-      getActiveTab,
-      loadTabIntoEditor,
-      showApplyFeedback,
-      syncHistoryFlags,
-      t.applyModelMissing,
-    ]
-  );
-
-  useEffect(() => {
-    let alive = true;
-    api
-      .readSession()
-      .then(async (raw) => {
-        if (!alive) return;
-        let parsed = parsePersistedSession(raw);
-        // One-time migration/cleanup of the legacy localStorage session.
-        try {
-          const legacy = localStorage.getItem("sngtoo.session");
-          if (legacy !== null) {
-            localStorage.removeItem("sngtoo.session");
-            if (!parsed) {
-              parsed = parsePersistedSession(JSON.parse(legacy));
-              if (parsed) await api.writeSession(parsed);
-            }
-          }
-        } catch {
-          // ignore malformed legacy session
-        }
-        if (alive) pendingSessionRef.current = parsed;
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (alive) setSessionLoadDone(true);
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (
-      !catalog ||
-      !configLoadDone ||
-      !sessionLoadDone ||
-      sessionRestoreStartedRef.current
-    ) {
-      return;
-    }
-    sessionRestoreStartedRef.current = true;
-    const pending = pendingSessionRef.current;
-    pendingSessionRef.current = null;
-    const shouldRestore = config?.restoreSessionOnLaunch !== false;
-    sessionPersistBlockedRef.current = !shouldRestore;
-    void (async () => {
-      try {
-        if (shouldRestore && pending) await restoreSession(pending);
-      } finally {
-        setSessionRestoreDone(true);
-      }
-    })();
-  }, [catalog, configLoadDone, sessionLoadDone, config, restoreSession]);
-
-  const buildPersistedSession = useCallback((): PersistedSession => {
-    const activeId = activeTabIdRef.current;
-    const persistedTabs: PersistedSessionTab[] = tabsRef.current.map((tab) => {
-      const isActive = tab.id === activeId;
-      const currentKey = isActive
-        ? latestSnapshotKeyRef.current
-        : tab.currentKey ?? tab.history?.presentKey ?? null;
-      const dirty = tab.savedKey !== null && currentKey !== tab.savedKey;
-      const snapshot = isActive
-        ? latestSnapshotRef.current
-        : tab.history?.present ?? null;
-      const needsDraft = !tab.path || dirty;
-      return {
-        path: tab.path,
-        fileName: tab.fileName,
-        mode: isActive ? modeRef.current : tab.mode,
-        createTab: isActive ? createTabRef.current : tab.createTab,
-        dirty,
-        ...(needsDraft && snapshot ? { draft: cloneSnapshot(snapshot) } : {}),
-        attachments: toPersistedAttachments(
-          isActive ? attachmentsRef.current : tab.attachments,
-        ),
-      };
-    });
-    return {
-      version: 1,
-      tabs: persistedTabs,
-      activeIndex: Math.max(
-        0,
-        tabsRef.current.findIndex((tab) => tab.id === activeId)
-      ),
-    };
-  }, []);
-
-  const persistSession = useCallback(() => {
-    if (sessionPersistBlockedRef.current) return;
-    void api.writeSession(buildPersistedSession()).catch(() => {});
-  }, [buildPersistedSession]);
-
-  useEffect(() => {
-    if (!sessionRestoreDone) return;
-    const timer = window.setTimeout(() => persistSession(), 300);
-    return () => window.clearTimeout(timer);
-  }, [
-    sessionRestoreDone,
-    currentSnapshotKey,
-    activeTabId,
-    tabs,
-    mode,
-    createTab,
-    persistSession,
-    // Attachment-only edits (no snapshot change) must also persist.
-    draftSourceMode,
-    uploadedDraftUrl,
-    draftCanvasDataUrl,
-    sketchDataUrl,
-    controlUseSeparate,
-    separateControlUrl,
-    processedControlUrl,
-    refImages,
-    inpaintBaseSrc,
-    inpaintBaseDataUrl,
-    inpaintMaskDataUrl,
-    inpaintPadding,
-    inpaintHasExpansion,
-    inpaintExportDims,
-  ]);
-
   const getUnsavedTabIds = useCallback((): string[] => {
     const activeId = activeTabIdRef.current;
     return tabsRef.current
@@ -4425,18 +4050,11 @@ export default function App() {
   }, []);
 
   // Dialog buttons destroy the window directly (bypassing close-requested),
-  // so they must flush the session file themselves first.
-  const quitAfterWritingSession = useCallback(async () => {
-    try {
-      if (sessionRestoreDoneRef.current && !sessionPersistBlockedRef.current) {
-        await api.writeSession(buildPersistedSession());
-      }
-    } catch {
-      // ignore save errors on close
-    }
+  // so they mark the quit as confirmed before destroying it.
+  const quitNow = useCallback(async () => {
     closeWindowConfirmedRef.current = true;
     await getCurrentWindow().destroy();
-  }, [buildPersistedSession]);
+  }, []);
 
   useEffect(() => {
     const win = getCurrentWindow();
@@ -4455,13 +4073,6 @@ export default function App() {
           return;
         }
         closing = true;
-        try {
-          if (sessionRestoreDoneRef.current && !sessionPersistBlockedRef.current) {
-            await api.writeSession(buildPersistedSession());
-          }
-        } catch {
-          // ignore save errors on close
-        }
         if (!disposed) await win.destroy();
       })
       .then((fn) => {
@@ -4473,24 +4084,19 @@ export default function App() {
       disposed = true;
       unlisten?.();
     };
-  }, [buildPersistedSession, getUnsavedTabIds]);
+  }, [getUnsavedTabIds]);
 
   // Open .sngtoo files passed via OS launch argument or a second instance
   useEffect(() => {
-    if (!catalog || !sessionRestoreDone || pendingLaunchFiles.length === 0) return;
+    if (!catalog || !configSettled || pendingLaunchFiles.length === 0) return;
     const [launchPath, ...rest] = pendingLaunchFiles;
     setPendingLaunchFiles(rest);
     void openSngtooFromPath(launchPath);
-  }, [
-    catalog,
-    sessionRestoreDone,
-    pendingLaunchFiles,
-    openSngtooFromPath,
-  ]);
+  }, [catalog, configSettled, pendingLaunchFiles, openSngtooFromPath]);
 
-  // Open a dropped .sngtoo document after catalog and session restore are ready
+  // Open a dropped .sngtoo document once the catalog is ready for model lookup
   useEffect(() => {
-    if (!catalog || !sessionRestoreDone || !pendingDroppedDocument) return;
+    if (!catalog || !configSettled || !pendingDroppedDocument) return;
     const pending = pendingDroppedDocument;
     setPendingDroppedDocument(null);
     openSngtooDocument({
@@ -4498,12 +4104,7 @@ export default function App() {
       fileName: pending.fileName,
       data: pending.data,
     });
-  }, [
-    catalog,
-    sessionRestoreDone,
-    pendingDroppedDocument,
-    openSngtooDocument,
-  ]);
+  }, [catalog, configSettled, pendingDroppedDocument, openSngtooDocument]);
 
   // A second app launch forwards its .sngtoo argument to this instance.
   useEffect(() => {
@@ -4608,15 +4209,16 @@ export default function App() {
         Boolean(promptViewerItem) ||
         Boolean(closeConfirmTabId) ||
         closeWindowConfirm;
+      const hasDoc = tabsRef.current.length > 0;
 
       if (mod && e.key === "Enter") {
-        if (modalOpen) return;
+        if (modalOpen || !hasDoc) return;
         e.preventDefault();
         if (mode === "create" || mode === "img2img" || mode === "inpaint") {
           handleGenerate();
         }
       } else if (mod && key === "s") {
-        if (modalOpen) return;
+        if (modalOpen || !hasDoc) return;
         e.preventDefault();
         void handleSaveDocument(e.shiftKey);
       } else if (mod && key === "o") {
@@ -4628,11 +4230,11 @@ export default function App() {
         e.preventDefault();
         handleNewDocument();
       } else if (mod && key === "w") {
-        if (modalOpen) return;
+        if (modalOpen || !hasDoc) return;
         e.preventDefault();
         requestCloseTab(activeTabIdRef.current);
       } else if (mod && key === "tab") {
-        if (modalOpen) return;
+        if (modalOpen || !hasDoc) return;
         e.preventDefault();
         cycleTab(e.shiftKey ? -1 : 1);
       } else if (mod && key === "t" && e.shiftKey) {
@@ -4640,7 +4242,7 @@ export default function App() {
         e.preventDefault();
         void reopenClosedTab();
       } else if (mod && key === "z" && !e.shiftKey) {
-        if (modalOpen || e.defaultPrevented) return;
+        if (modalOpen || !hasDoc || e.defaultPrevented) return;
         const target = e.target as HTMLElement | null;
         const isPromptField =
           target === promptTextareaRef.current ||
@@ -4655,7 +4257,7 @@ export default function App() {
         e.preventDefault();
         handleUndo();
       } else if (mod && (key === "y" || (key === "z" && e.shiftKey))) {
-        if (modalOpen || e.defaultPrevented) return;
+        if (modalOpen || !hasDoc || e.defaultPrevented) return;
         const target = e.target as HTMLElement | null;
         const isPromptField =
           target === promptTextareaRef.current ||
@@ -6091,7 +5693,7 @@ export default function App() {
               <button
                 type="button"
                 role="menuitem"
-                disabled={savingDoc}
+                disabled={savingDoc || isWelcome}
                 onClick={() => void handleSaveDocument(false)}
                 className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-xs whitespace-nowrap text-zinc-200 hover:bg-indigo-500/20 hover:text-white disabled:opacity-50"
               >
@@ -6101,7 +5703,7 @@ export default function App() {
               <button
                 type="button"
                 role="menuitem"
-                disabled={savingDoc}
+                disabled={savingDoc || isWelcome}
                 onClick={() => void handleSaveDocument(true)}
                 className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-xs whitespace-nowrap text-zinc-200 hover:bg-indigo-500/20 hover:text-white disabled:opacity-50"
               >
@@ -6147,6 +5749,7 @@ export default function App() {
           )}
         </div>
 
+        {!isWelcome && (
         <div className="relative">
           <button
             type="button"
@@ -6200,6 +5803,7 @@ export default function App() {
             </div>
           )}
         </div>
+        )}
 
         <button
           type="button"
@@ -6219,6 +5823,17 @@ export default function App() {
         </button>
       </div>
 
+      {isWelcome ? (
+        <WelcomeScreen
+          t={t}
+          recentFiles={welcomeRecentFiles}
+          busy={welcomeBusy}
+          onNewFile={handleNewDocument}
+          onOpenFile={() => void handleOpenDocument()}
+          onOpenRecent={(path) => void openSngtooFromPath(path)}
+        />
+      ) : (
+      <>
       {/* Document Tabs */}
       <div
         role="tablist"
@@ -9095,6 +8710,8 @@ export default function App() {
           )}
         </div>
       </footer>
+      </>
+      )}
 
       {closeConfirmTabId && (() => {
         const targetMeta = tabs.find((tab) => tab.id === closeConfirmTabId);
@@ -9196,7 +8813,7 @@ export default function App() {
                 disabled={savingDoc}
                 onClick={() => {
                   setCloseWindowConfirm(false);
-                  void quitAfterWritingSession();
+                  void quitNow();
                 }}
                 className="rounded-md px-3 py-1.5 text-xs text-red-300 transition hover:bg-red-500/20 hover:text-red-200 disabled:opacity-50"
               >
@@ -9212,7 +8829,7 @@ export default function App() {
                       if (!ok) return;
                     }
                     setCloseWindowConfirm(false);
-                    await quitAfterWritingSession();
+                    await quitNow();
                   })();
                 }}
                 className="rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-400 disabled:opacity-50"
