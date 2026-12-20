@@ -394,6 +394,7 @@ export interface TranslationDict {
   saveIntermediateImagesHint: string;
   settingsStartup: string;
   restoreSessionOnLaunch: string;
+  restoringSession: string;
   enginePort: string;
   mcpPort: string;
   enableMcp: string;
@@ -816,6 +817,7 @@ const en: TranslationDict = {
   saveIntermediateImagesHint: "Also save the pre-detailer image before Face/Hand Fix runs",
   settingsStartup: "Startup",
   restoreSessionOnLaunch: "Reopen last session on launch",
+  restoringSession: "Restoring last session...",
   enginePort: "Engine Port",
   mcpPort: "MCP HTTP Port",
   enableMcp: "Enable MCP",
@@ -1235,6 +1237,7 @@ const zhTW: TranslationDict = {
   saveIntermediateImagesHint: "啟用臉部／手部修復時，額外保留修復前的原圖",
   settingsStartup: "啟動",
   restoreSessionOnLaunch: "開啟程式時還原上次的工作",
+  restoringSession: "正在還原上次的工作...",
   enginePort: "引擎連接埠",
   mcpPort: "MCP 連接埠",
   enableMcp: "啟用 MCP",
@@ -1654,6 +1657,7 @@ const ja: TranslationDict = {
   saveIntermediateImagesHint: "顔・手修復の実行前画像も合わせて保存する",
   settingsStartup: "起動",
   restoreSessionOnLaunch: "起動時に前回の作業を復元",
+  restoringSession: "前回の作業を復元しています...",
   enginePort: "エンジンポート",
   mcpPort: "MCP ポート",
   enableMcp: "MCP を有効化",

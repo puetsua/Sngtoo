@@ -363,6 +363,7 @@ type PendingWelcomeAction =
 const MAX_EDITOR_HISTORY = 100;
 const HISTORY_DEBOUNCE_MS = 350;
 const MAX_RECENT_FILES = 6;
+const RESTORE_LOADING_TIMEOUT_MS = 20_000;
 const RESTORED_DIRTY_KEY = "__restored_dirty__";
 const MAX_CLOSED_TABS = 20;
 let nextDocumentTabSeq = 1;
@@ -721,7 +722,14 @@ export default function App() {
   const [sessionRestoreDone, setSessionRestoreDone] = useState(false);
   const sessionRestoreDoneRef = useRef(false);
   sessionRestoreDoneRef.current = sessionRestoreDone;
+  const sessionRestoreAbandonedRef = useRef(false);
   const sessionPersistBlockedRef = useRef(false);
+  const [restoreTimedOut, setRestoreTimedOut] = useState(false);
+  const restoreTimedOutRef = useRef(false);
+  restoreTimedOutRef.current = restoreTimedOut;
+  const restoreLoading = !sessionRestoreDone && !restoreTimedOut;
+  const restoreLoadingRef = useRef(false);
+  restoreLoadingRef.current = restoreLoading;
   // Opening a document from the welcome screen waits until config, catalog, and
   // any launch session restore have settled, so model resolution and the undo
   // baseline are stable.
@@ -734,6 +742,13 @@ export default function App() {
   const bootSettled = bootDataReady && sessionRestoreDone;
   const bootSettledRef = useRef(false);
   bootSettledRef.current = bootSettled;
+  const abandonSessionRestore = useCallback(() => {
+    if (sessionRestoreAbandonedRef.current) return;
+    sessionRestoreAbandonedRef.current = true;
+    pendingSessionRef.current = null;
+    sessionRestoreDoneRef.current = true;
+    setSessionRestoreDone(true);
+  }, []);
   const [pendingWelcomeAction, setPendingWelcomeAction] =
     useState<PendingWelcomeAction | null>(null);
   const welcomeBusy = pendingWelcomeAction !== null;
@@ -1259,6 +1274,7 @@ export default function App() {
   const activeTabMeta = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? null;
   const docPath = activeTabMeta?.path ?? null;
   const isWelcome = activeTabMeta === null;
+  const welcomeRestoring = isWelcome && restoreLoading;
   const welcomeRecentFiles = useMemo(
     () =>
       recentFiles.map((path) => ({
@@ -3492,7 +3508,11 @@ export default function App() {
   }, [parsedCatalog.models, config?.vaeTiling, t]);
 
   const handleNewDocument = useCallback(() => {
+    if (restoreLoadingRef.current) return;
     setOpenMenu(null);
+    if (!sessionRestoreDoneRef.current && restoreTimedOutRef.current) {
+      abandonSessionRestore();
+    }
     if (!bootSettledRef.current) {
       setPendingWelcomeAction({ kind: "new" });
       return;
@@ -3509,6 +3529,7 @@ export default function App() {
     appendAndActivateTab(tab);
     showApplyFeedback(t.docCreated);
   }, [
+    abandonSessionRestore,
     buildBlankSnapshot,
     appendAndActivateTab,
     showApplyFeedback,
@@ -3838,7 +3859,11 @@ export default function App() {
 
   const openSngtooFromPath = useCallback(
     async (path: string) => {
+      if (restoreLoadingRef.current) return;
       setOpenMenu(null);
+      if (!sessionRestoreDoneRef.current && restoreTimedOutRef.current) {
+        abandonSessionRestore();
+      }
       if (!bootSettledRef.current) {
         setPendingWelcomeAction({ kind: "openPath", path });
         return;
@@ -3862,11 +3887,15 @@ export default function App() {
         pushError(String(e));
       }
     },
-    [openSngtooDocument, switchToTab]
+    [abandonSessionRestore, openSngtooDocument, switchToTab]
   );
 
   const handleOpenDocument = useCallback(async () => {
     if (docDialogOpenRef.current) return;
+    if (restoreLoadingRef.current) return;
+    if (!sessionRestoreDoneRef.current && restoreTimedOutRef.current) {
+      abandonSessionRestore();
+    }
     setOpenMenu(null);
     docDialogOpenRef.current = true;
     try {
@@ -3882,7 +3911,7 @@ export default function App() {
     } finally {
       docDialogOpenRef.current = false;
     }
-  }, [config?.outputDir, getActiveTab, openSngtooFromPath]);
+  }, [abandonSessionRestore, config?.outputDir, getActiveTab, openSngtooFromPath]);
 
   // Replay a welcome-screen action queued while config/catalog were still booting.
   useEffect(() => {
@@ -4128,6 +4157,7 @@ export default function App() {
         restored.push({ index, tab });
       };
       for (let i = 0; i < session.tabs.length; i++) {
+        if (sessionRestoreAbandonedRef.current) return;
         const entry = session.tabs[i];
         const entryMode = isWorkspaceMode(entry.mode) ? entry.mode : "create";
         const entryCreateTab = isCreateTab(entry.createTab)
@@ -4175,6 +4205,7 @@ export default function App() {
         } else if (entry.path) {
           try {
             const loaded = await api.readSngtooFile(entry.path);
+            if (sessionRestoreAbandonedRef.current) return;
             const { snapshot, modelMissingName } = buildSnapshotFromDocument(
               loaded.data,
               fallback
@@ -4201,7 +4232,7 @@ export default function App() {
           }
         }
       }
-      if (restored.length === 0) return;
+      if (restored.length === 0 || sessionRestoreAbandonedRef.current) return;
       const chosen =
         restored.find((entry) => entry.index === session.activeIndex) ??
         restored[0];
@@ -4223,6 +4254,14 @@ export default function App() {
       t.applyModelMissing,
     ]
   );
+
+  useEffect(() => {
+    if (sessionRestoreDone) return;
+    const timer = window.setTimeout(() => {
+      setRestoreTimedOut(true);
+    }, RESTORE_LOADING_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [sessionRestoreDone]);
 
   useEffect(() => {
     let alive = true;
@@ -4257,22 +4296,28 @@ export default function App() {
 
   useEffect(() => {
     if (
-      !bootDataReady ||
+      !configSettled ||
       !sessionLoadDone ||
       sessionRestoreStartedRef.current
     ) {
       return;
     }
-    sessionRestoreStartedRef.current = true;
     const pending = pendingSessionRef.current;
-    pendingSessionRef.current = null;
     const shouldRestore = config?.restoreSessionOnLaunch !== false;
     sessionPersistBlockedRef.current = !shouldRestore;
+    if (!shouldRestore || !pending) {
+      sessionRestoreStartedRef.current = true;
+      setSessionRestoreDone(true);
+      return;
+    }
+    if (!bootDataReady) return;
+    sessionRestoreStartedRef.current = true;
+    pendingSessionRef.current = null;
     void (async () => {
       try {
-        if (shouldRestore && pending && catalog) {
+        if (catalog) {
           await restoreSession(pending);
-        } else if (shouldRestore && pending && !catalog) {
+        } else {
           // Engine/catalog unavailable on launch: keep the previous session
           // file untouched until a healthy launch can restore it.
           sessionPersistBlockedRef.current = true;
@@ -4281,7 +4326,14 @@ export default function App() {
         setSessionRestoreDone(true);
       }
     })();
-  }, [bootDataReady, catalog, sessionLoadDone, config, restoreSession]);
+  }, [
+    configSettled,
+    bootDataReady,
+    catalog,
+    sessionLoadDone,
+    config,
+    restoreSession,
+  ]);
 
   const buildPersistedSession = useCallback((): PersistedSession => {
     const activeId = activeTabIdRef.current;
@@ -6004,8 +6056,9 @@ export default function App() {
               <button
                 type="button"
                 role="menuitem"
+                disabled={welcomeRestoring}
                 onClick={handleNewDocument}
-                className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-xs whitespace-nowrap text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+                className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-xs whitespace-nowrap text-zinc-200 hover:bg-indigo-500/20 hover:text-white disabled:opacity-50"
               >
                 <span>{t.docNew}</span>
                 <span className="shrink-0 font-mono text-2xs text-zinc-500">Ctrl+N</span>
@@ -6013,8 +6066,9 @@ export default function App() {
               <button
                 type="button"
                 role="menuitem"
+                disabled={welcomeRestoring}
                 onClick={() => void handleOpenDocument()}
-                className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-xs whitespace-nowrap text-zinc-200 hover:bg-indigo-500/20 hover:text-white"
+                className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-xs whitespace-nowrap text-zinc-200 hover:bg-indigo-500/20 hover:text-white disabled:opacity-50"
               >
                 <span>{t.docOpen}</span>
                 <span className="shrink-0 font-mono text-2xs text-zinc-500">Ctrl+O</span>
@@ -6067,8 +6121,9 @@ export default function App() {
                       type="button"
                       role="menuitem"
                       title={p}
+                      disabled={welcomeRestoring}
                       onClick={() => void openSngtooFromPath(p)}
-                      className="flex w-full items-center rounded-md px-2.5 py-1 text-left text-xs text-zinc-300 hover:bg-white/8 hover:text-white"
+                      className="flex w-full items-center rounded-md px-2.5 py-1 text-left text-xs text-zinc-300 hover:bg-white/8 hover:text-white disabled:opacity-50"
                     >
                       <span className="truncate">{fileNameFromPath(p)}</span>
                     </button>
@@ -6158,6 +6213,7 @@ export default function App() {
           t={t}
           recentFiles={welcomeRecentFiles}
           busy={welcomeBusy}
+          loading={welcomeRestoring}
           onNewFile={handleNewDocument}
           onOpenFile={() => void handleOpenDocument()}
           onOpenRecent={(path) => void openSngtooFromPath(path)}

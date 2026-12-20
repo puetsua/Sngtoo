@@ -1,4 +1,4 @@
-import { ChevronRight, FileText, FolderOpen, Plus } from "lucide-react";
+import { ChevronRight, FileText, FolderOpen, Loader2, Plus } from "lucide-react";
 import type { TranslationDict } from "../i18n";
 
 export interface WelcomeRecentFile {
@@ -11,6 +11,7 @@ export function WelcomeScreen({
   t,
   recentFiles,
   busy,
+  loading,
   onNewFile,
   onOpenFile,
   onOpenRecent,
@@ -18,13 +19,16 @@ export function WelcomeScreen({
   t: TranslationDict;
   recentFiles: WelcomeRecentFile[];
   busy: boolean;
+  loading: boolean;
   onNewFile: () => void;
   onOpenFile: () => void;
   onOpenRecent: (path: string) => void;
 }) {
+  const inactive = loading || busy;
   return (
     <main
-      aria-busy={busy || undefined}
+      aria-busy={inactive || undefined}
+      data-restore-loading={loading ? "true" : undefined}
       className="relative flex min-h-0 flex-1 overflow-y-auto bg-[#0c0d11]"
     >
       <div
@@ -35,7 +39,11 @@ export function WelcomeScreen({
             "radial-gradient(closest-side, rgba(129, 140, 248, 0.14), rgba(129, 140, 248, 0.04) 55%, transparent 100%)",
         }}
       />
-      <div className="relative m-auto flex w-[560px] max-w-[calc(100%_-_48px)] flex-col items-center py-8">
+      <div
+        className={`relative m-auto flex w-[560px] max-w-[calc(100%_-_48px)] flex-col items-center py-8 transition-opacity duration-300 ${
+          loading ? "pointer-events-none opacity-35 select-none" : "opacity-100"
+        }`}
+      >
         <img
           src="/sngtoo-icon.svg"
           alt="Sngtoo"
@@ -51,7 +59,7 @@ export function WelcomeScreen({
         <div className="mt-[30px] grid w-full grid-cols-2 gap-3">
           <button
             type="button"
-            disabled={busy}
+            disabled={inactive}
             onClick={onNewFile}
             className="flex h-[42px] items-center gap-2 rounded-lg bg-indigo-500 px-3.5 text-sm font-semibold text-white shadow-[0_10px_24px_-10px_rgba(99,102,241,0.65)] transition hover:bg-indigo-400 disabled:opacity-60"
           >
@@ -63,7 +71,7 @@ export function WelcomeScreen({
           </button>
           <button
             type="button"
-            disabled={busy}
+            disabled={inactive}
             onClick={onOpenFile}
             className="flex h-[42px] items-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-3.5 text-sm font-semibold text-zinc-200 transition hover:bg-white/8 disabled:opacity-60"
           >
@@ -86,7 +94,7 @@ export function WelcomeScreen({
                   key={file.path}
                   type="button"
                   title={file.path}
-                  disabled={busy}
+                  disabled={inactive}
                   onClick={() => onOpenRecent(file.path)}
                   className="flex h-[54px] w-full items-center gap-3 px-4 text-left transition hover:bg-white/[0.04] disabled:opacity-60"
                 >
@@ -108,6 +116,18 @@ export function WelcomeScreen({
           </section>
         )}
       </div>
+      {loading && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center"
+        >
+          <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-[#12141a]/92 px-3 py-2 text-xs text-zinc-300 shadow-lg">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-300" />
+            <span>{t.restoringSession}</span>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
