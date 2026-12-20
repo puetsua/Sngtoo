@@ -160,6 +160,8 @@ pub fn run() {
             commands::read_sngtoo_file,
             commands::write_sngtoo_file,
             commands::update_ui_prefs,
+            commands::read_session,
+            commands::write_session,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Sngtoo");

@@ -6,7 +6,8 @@
 //   - vite dev server serving the frontend on :1420 (`npm run dev`)
 //   - debug app binary at src-tauri/target/debug/sngtoo.exe
 //     (or set SNGTOO_E2E_APP to another build, started from a folder whose
-//     sngtoo.json has language zh-TW and at least one recent .sngtoo file)
+//     sngtoo.json has language zh-TW, restoreSessionOnLaunch: false, and at
+//     least one recent .sngtoo file)
 //   - app UI language zh-TW (selectors match zh-TW labels)
 //   - no other Sngtoo instance running (single-instance plugin)
 // Usage: node scripts/e2e-welcome-screen.mjs [screenshotOut]
@@ -185,11 +186,18 @@ try {
   await dispatchKey({ key: "Escape" });
   await sleep(150);
 
-  // 3. Settings no longer offers the old restore-session toggle.
+  // 3. Settings keeps the restore-session toggle (off in this test config).
   await clickButton("設定");
   await poll("settings opened", `return document.body.innerText.includes('介面語言');`, 10000);
-  const settingsTxt = await exec(`return document.body.innerText;`);
-  check("Settings no longer has the restore-session toggle", !settingsTxt.includes("開啟程式時還原上次的工作") && !settingsTxt.includes("Reopen last session"));
+  const restoreToggle = await exec(`(() => {
+    const sw = document.querySelector('button[role="switch"][aria-label="開啟程式時還原上次的工作"]');
+    return sw ? { checked: sw.getAttribute('aria-checked'), section: document.body.innerText.includes('啟動') } : null;
+  })()`);
+  check(
+    "Settings keeps the restore-session toggle",
+    restoreToggle?.section === true && restoreToggle?.checked === "false",
+    JSON.stringify(restoreToggle),
+  );
   await dispatchKey({ key: "Escape" });
   await poll("settings closed", `return !document.body.innerText.includes('介面語言');`, 10000);
 

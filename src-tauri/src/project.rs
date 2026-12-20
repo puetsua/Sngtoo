@@ -1,3 +1,4 @@
+use crate::config::AppConfig;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -105,6 +106,58 @@ pub fn write_sngtoo_document(path: &Path, data: &Value) -> Result<SngtooFilePayl
         file_name,
         data: data.clone(),
     })
+}
+
+pub fn session_file_path() -> PathBuf {
+    AppConfig::resolve_base_dir().join("sngtoo.session.json")
+}
+
+pub fn read_session_document() -> Result<Option<Value>, String> {
+    let path = session_file_path();
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let raw = std::fs::read_to_string(&path)
+        .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
+    let trimmed = raw.trim_start_matches('\u{feff}');
+    if trimmed.trim().is_empty() {
+        return Ok(None);
+    }
+    let data: Value = serde_json::from_str(trimmed)
+        .map_err(|e| format!("Invalid session file ({}): {}", path.display(), e))?;
+    if !data.is_object() {
+        return Ok(None);
+    }
+    Ok(Some(data))
+}
+
+pub fn write_session_document(data: &Value) -> Result<(), String> {
+    if !data.is_object() {
+        return Err("Invalid session document: root must be a JSON object".to_string());
+    }
+    let target = session_file_path();
+    let serialized =
+        serde_json::to_string(data).map_err(|e| format!("Serialize error: {}", e))?;
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = target.with_file_name(format!(
+        ".{}.tmp-{}-{}",
+        target
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("sngtoo.session"),
+        std::process::id(),
+        seq
+    ));
+    if let Err(e) = std::fs::write(&tmp_path, serialized.as_bytes()) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("Failed to write session: {e}"));
+    }
+    if let Err(rename_err) = std::fs::rename(&tmp_path, &target) {
+        let _ = std::fs::remove_file(&tmp_path);
+        std::fs::write(&target, serialized.as_bytes())
+            .map_err(|e| format!("Failed to write session (rename: {rename_err}; write: {e})"))?;
+    }
+    Ok(())
 }
 
 /// Inspects process launch arguments for a `.sngtoo` file path (e.g. double-clicked in Explorer).

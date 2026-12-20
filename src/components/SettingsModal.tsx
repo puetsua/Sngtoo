@@ -475,6 +475,24 @@ export function SettingsModal({
 
                 <section className="rounded-xl border border-white/8 bg-[#0e1015]">
                   <div className="border-b border-white/6 px-4 py-3 text-sm font-semibold text-zinc-100">
+                    {t.settingsStartup}
+                  </div>
+                  <div className="flex items-center justify-between gap-4 px-4 py-3">
+                    <div className="text-sm text-zinc-200">
+                      {t.restoreSessionOnLaunch}
+                    </div>
+                    <Switch
+                      checked={draft.restoreSessionOnLaunch !== false}
+                      onChange={(v) =>
+                        setDraft({ ...draft, restoreSessionOnLaunch: v })
+                      }
+                      label={t.restoreSessionOnLaunch}
+                    />
+                  </div>
+                </section>
+
+                <section className="rounded-xl border border-white/8 bg-[#0e1015]">
+                  <div className="border-b border-white/6 px-4 py-3 text-sm font-semibold text-zinc-100">
                     {t.settingsCivitai}
                   </div>
                   <div className="flex items-center justify-between gap-4 px-4 py-3">

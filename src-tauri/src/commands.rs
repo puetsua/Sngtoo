@@ -1,7 +1,8 @@
 use crate::config::AppConfig;
 use crate::project::{
     find_launch_sngtoo_file, pick_open_sngtoo_dialog, pick_save_sngtoo_dialog,
-    read_sngtoo_document, write_sngtoo_document, SngtooFilePayload,
+    read_session_document, read_sngtoo_document, write_session_document,
+    write_sngtoo_document, SngtooFilePayload,
 };
 use crate::detailer::{
     detailer_model_catalog, detect_detailer_crops, run_detailer_pass, upscale_with_sd_cli,
@@ -1513,6 +1514,16 @@ pub async fn update_ui_prefs(
         }
     }
     cfg.save()
+}
+
+#[tauri::command]
+pub fn read_session() -> Result<Option<Value>, String> {
+    read_session_document()
+}
+
+#[tauri::command]
+pub fn write_session(data: Value) -> Result<(), String> {
+    write_session_document(&data)
 }
 
 #[tauri::command]
