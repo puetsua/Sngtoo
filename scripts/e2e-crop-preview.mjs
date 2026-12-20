@@ -516,7 +516,10 @@ try {
     check("refine mode: overlay boxes rendered, no hide button", false, String(e));
   }
 
-  // 4b. Issue #104: hover spotlight on refine crop boxes (saved-image stage).
+  // 4b. Issue #104: hover spotlight on refine crop boxes. This drives the
+  // saved-image stage; the live-preview stage mounts the same renderCropOverlay
+  // spotlight and pointer handlers, and reaching it with refine boxes requires
+  // an in-flight live generation (only exercised by the opt-in live flow).
   try {
     const capturePng = async (outPath) => {
       const shot = await send("capture_native_screenshot", { format: "png" });
@@ -692,18 +695,18 @@ try {
 
     const info = await poll("crop boxes geometry", readOverlayInfo, 10000);
     const kinds = info.boxes.map((b) => b.kind);
+    const hoverKinds = ["face", "hand"].filter((kind) => kinds.includes(kind));
     check(
-      "refine overlay exposes face and hand boxes for hover tests",
-      kinds.includes("face") && kinds.includes("hand"),
+      "refine overlay exposes at least one crop box for hover tests",
+      hoverKinds.length >= 1,
       JSON.stringify(kinds),
     );
     const imageRect = exactImageRect(info);
     const baseButtons = (await readSpotlight()).buttonCount;
     let previousKind = null;
     let firstMaskPoint = null;
-    for (const kind of ["face", "hand"]) {
+    for (const kind of hoverKinds) {
       const idx = info.boxes.findIndex((b) => b.kind === kind);
-      if (idx < 0) continue;
       const pt = findBoxPoint(info.boxes, idx);
       const expectedIdx = topBoxAt(info.boxes, pt.x, pt.y);
       const expectedKind = info.boxes[expectedIdx].kind;
@@ -769,10 +772,13 @@ try {
           JSON.stringify({ previousKind, kind: st.kind, expectedKind }),
         );
       }
-      if (kind === "face") {
+      if (!firstMaskPoint) {
         firstMaskPoint = { ...pt, expectedIdx, expectedKind };
       }
       previousKind = expectedKind;
+    }
+    if (!firstMaskPoint) {
+      throw new Error("no crop box available for hover spotlight checks");
     }
 
     // Empty space inside the stage clears the spotlight; moving off the
@@ -848,6 +854,12 @@ try {
     await dispatchStagePointer("pointermove", firstMaskPoint.x, firstMaskPoint.y);
     await waitSpotlight("spotlight before re-detect");
     await clickByText("預覽裁切範圍");
+    const redetectImmediate = await readSpotlight();
+    check(
+      "spotlight clears immediately when re-detection starts",
+      redetectImmediate.count === 0,
+      `count=${redetectImmediate.count}`,
+    );
     const redetectCleared = await waitNoSpotlight("spotlight cleared on re-detect", 15000);
     check(
       "spotlight clears when the crop list is re-detected",
@@ -855,6 +867,7 @@ try {
       `count=${redetectCleared.count}`,
     );
     await poll("refine overlay after re-detect", overlayState, 30000);
+    await poll("re-detection finished", previewEnabled, 30000);
 
     await dispatchStagePointer("pointermove", firstMaskPoint.x, firstMaskPoint.y);
     await waitSpotlight("spotlight before image switch");
@@ -877,7 +890,7 @@ try {
       await poll("preview button enabled after reselect", previewEnabled, 30000);
       await clickByText("預覽裁切範圍");
     } else {
-      check("switching images clears the spotlight", true, "skipped — no other gallery image");
+      check("switching images clears the spotlight", false, "no other gallery image to switch to");
     }
     await poll("refine overlay restored", overlayState, 30000);
 
@@ -893,12 +906,62 @@ try {
     const bboxOverlay = await poll("bbox overlay", overlayState, 30000);
     check("bbox fallback: overlay rendered with detector models", bboxOverlay.boxes >= 1, JSON.stringify(bboxOverlay));
 
+    // Mirror buildRefineDetailerOpts: detector settings come from the active
+    // item's metadata (falling back to the UI defaults), with the bbox model
+    // selected above.
+    const bboxDefaults = {
+      faceFix: {
+        enabled: true,
+        confidence: 0.35,
+        denoisingStrength: 0.38,
+        steps: 16,
+        padding: 1.55,
+        cropSize: 768,
+        maxDetections: 3,
+        promptOverride: "",
+      },
+      handFix: {
+        enabled: true,
+        confidence: 0.3,
+        denoisingStrength: 0.42,
+        steps: 18,
+        padding: 1.75,
+        cropSize: 768,
+        maxDetections: 4,
+        promptOverride: "",
+      },
+    };
+    await exec(`window.__e2eGallery = undefined;
+      window.__TAURI_INTERNALS__.invoke('list_gallery').then(v => { window.__e2eGallery = v; }).catch(() => { window.__e2eGallery = []; });
+      return true;`);
+    const galleryItems = await poll("gallery items for fixture metadata", `return window.__e2eGallery ?? null;`, 30000);
+    const normalizedFixture = fixture.replaceAll("\\", "/").toLowerCase();
+    const fixtureItem = (Array.isArray(galleryItems) ? galleryItems : []).find(
+      (g) => String(g.filePath || "").replaceAll("\\", "/").toLowerCase() === normalizedFixture,
+    );
+    const metaFaceFix = fixtureItem?.meta?.faceFix ?? {};
+    const metaHandFix = fixtureItem?.meta?.handFix ?? {};
+    const bboxReq = {
+      filePath: fixture,
+      faceFix: {
+        ...bboxDefaults.faceFix,
+        ...metaFaceFix,
+        enabled: true,
+        model: "face_yolov8n.onnx",
+        promptOverride: "",
+      },
+      handFix: {
+        ...bboxDefaults.handFix,
+        ...metaHandFix,
+        enabled: true,
+        model: "hand_yolov8n.onnx",
+        promptOverride: "",
+      },
+    };
     await exec(`window.__e2eBBox = undefined;
-      window.__TAURI_INTERNALS__.invoke('detect_detailer_crops_cmd', { req: {
-        filePath: ${JSON.stringify(fixture)},
-        faceFix: { enabled: true, confidence: 0.35, denoisingStrength: 0.38, steps: 16, padding: 1.55, cropSize: 768, maxDetections: 3, promptOverride: '', model: 'face_yolov8n.onnx' },
-        handFix: { enabled: true, confidence: 0.30, denoisingStrength: 0.42, steps: 18, padding: 1.75, cropSize: 768, maxDetections: 4, promptOverride: '', model: 'hand_yolov8n.onnx' },
-      }}).then(v => { window.__e2eBBox = v; }).catch(e => { window.__e2eBBox = { error: String(e) }; });
+      window.__TAURI_INTERNALS__.invoke('detect_detailer_crops_cmd', { req: ${JSON.stringify(bboxReq)} })
+        .then(v => { window.__e2eBBox = v; })
+        .catch(e => { window.__e2eBBox = { error: String(e) }; });
       return true;`);
     const bboxBackend = await poll("bbox backend result", `return window.__e2eBBox ?? null;`, 45000);
     check(

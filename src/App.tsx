@@ -992,6 +992,7 @@ export default function App() {
       handFix: DetailerOptions | null,
     ) => {
       if (!faceFix && !handFix) return;
+      setHoveredCrop(null);
       const reqId = ++detailerCropsReqRef.current;
       setCropsBusy(true);
       try {
@@ -2800,6 +2801,7 @@ export default function App() {
     detailerCropsReqRef.current += 1;
     setDetailerCrops(null);
     setCropsBusy(false);
+    setHoveredCrop(null);
   }, [
     mode,
     activeItem?.filePath,
@@ -2813,6 +2815,12 @@ export default function App() {
     refineHandModel,
     showLivePreview,
   ]);
+
+  // Clear hover state whenever the crop list or active crop changes so a
+  // previously hovered box cannot reappear without new pointer movement.
+  useEffect(() => {
+    setHoveredCrop(null);
+  }, [detailerCrops, activeCrop, cropsBusy]);
 
   useEffect(() => {
     const el = previewStageRef.current;
@@ -5350,6 +5358,7 @@ export default function App() {
   const displayedFilePath = activeItem?.filePath ?? null;
   const hoveredCropBox =
     mode === "refine" &&
+    !cropsBusy &&
     hoveredCrop &&
     hoveredCrop.mode === mode &&
     hoveredCrop.filePath === displayedFilePath &&
@@ -5364,6 +5373,7 @@ export default function App() {
     if (
       e.pointerType !== "mouse" ||
       mode !== "refine" ||
+      cropsBusy ||
       !cropOverlayBoxes?.length
     ) {
       setHoveredCrop((prev) => (prev === null ? prev : null));
