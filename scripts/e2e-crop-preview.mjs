@@ -6,15 +6,17 @@
 //   - vite dev server serving the frontend on :1420 (`npm run dev`)
 //   - debug app binary at src-tauri/target/debug/sngtoo.exe
 //     (or set SNGTOO_E2E_APP to another build)
-//   - at least one PNG under outputs/ (used as the detection fixture); the
-//     newest PNG must contain a detectable face or hand, since the UI flow
-//     selects the newest gallery item
+//   - a detection fixture PNG with a detectable face or hand (pass it as an
+//     argument, or it falls back to the newest PNG under outputs/), plus at
+//     least one other gallery image for the image-switch clearing check
+//   - installed detailer models: face_seg_y11n, face_yolov8n, hand_seg_y26m,
+//     hand_yolov8n
 //   - app UI language zh-TW (selectors match zh-TW labels)
 //   - no other Sngtoo instance running (single-instance plugin)
 // Usage: node scripts/e2e-crop-preview.mjs [fixturePng] [screenshotOut]
 import { execSync, spawn } from "node:child_process";
 import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -935,9 +937,9 @@ try {
       window.__TAURI_INTERNALS__.invoke('list_gallery').then(v => { window.__e2eGallery = v; }).catch(() => { window.__e2eGallery = []; });
       return true;`);
     const galleryItems = await poll("gallery items for fixture metadata", `return window.__e2eGallery ?? null;`, 30000);
-    const normalizedFixture = fixture.replaceAll("\\", "/").toLowerCase();
+    const normalizedFixture = resolve(fixture).replaceAll("\\", "/").toLowerCase();
     const fixtureItem = (Array.isArray(galleryItems) ? galleryItems : []).find(
-      (g) => String(g.filePath || "").replaceAll("\\", "/").toLowerCase() === normalizedFixture,
+      (g) => resolve(String(g.filePath || ".")).replaceAll("\\", "/").toLowerCase() === normalizedFixture,
     );
     const metaFaceFix = fixtureItem?.meta?.faceFix ?? {};
     const metaHandFix = fixtureItem?.meta?.handFix ?? {};
