@@ -4,58 +4,47 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-/// Create (once) a Job Object configured to terminate every assigned child
-/// process when the last handle to the job closes — including when Sngtoo is
-/// killed abruptly or crashes and never gets to run its exit cleanup.
 #[cfg(windows)]
-fn kill_on_close_job() -> Option<windows_sys::Win32::Foundation::HANDLE> {
+fn assign_to_kill_on_close_job(child: &Child) {
     use std::sync::OnceLock;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
-        CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
-
     static JOB: OnceLock<usize> = OnceLock::new();
     let raw = *JOB.get_or_init(|| unsafe {
-        let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        if handle.is_null() {
+        let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if h.is_null() {
             return 0;
         }
         let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         let ok = SetInformationJobObject(
-            handle,
+            h,
             JobObjectExtendedLimitInformation,
             &info as *const _ as *const std::ffi::c_void,
             std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
         );
         if ok == 0 {
-            CloseHandle(handle);
+            CloseHandle(h);
             return 0;
         }
-        handle as usize
+        h as usize
     });
-    if raw == 0 {
-        None
-    } else {
-        Some(raw as HANDLE)
-    }
-}
-
-#[cfg(windows)]
-fn assign_to_kill_on_close_job(child: &Child) {
-    use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
-    if let (Some(job), Some(handle)) = (kill_on_close_job(), child.raw_handle()) {
-        unsafe {
-            let _ = AssignProcessToJobObject(job, handle);
+    if raw != 0 {
+        if let Some(handle) = child.raw_handle() {
+            unsafe {
+                let _ = AssignProcessToJobObject(raw as HANDLE, handle);
+            }
         }
     }
 }
@@ -65,12 +54,12 @@ const MAX_LOG_LINES: usize = 500;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerStatus {
-    pub state: String, // "stopped" | "starting" | "ready" | "error"
+    pub state: String,
     pub port: u16,
     pub base_url: String,
     pub error: Option<String>,
     pub engine_path: String,
-    pub circular_mode: String, // "none" | "both" | "x" | "y"
+    pub circular_mode: String,
 }
 
 pub struct EngineState {
@@ -95,17 +84,13 @@ pub fn normalize_circular_mode(raw: &str) -> &'static str {
 
 impl EngineState {
     pub fn new(cfg: &AppConfig) -> Self {
-        let engine_path = PathBuf::from(&cfg.engine_dir)
-            .join("sd-server.exe")
-            .to_string_lossy()
-            .to_string();
         Self {
             child: None,
-            state: "stopped".to_string(),
+            state: "stopped".into(),
             port: cfg.port,
             error: None,
-            engine_path,
-            circular_mode: "none".to_string(),
+            engine_path: PathBuf::from(&cfg.engine_dir).join("sd-server.exe").to_string_lossy().into(),
+            circular_mode: "none".into(),
             logs: VecDeque::with_capacity(MAX_LOG_LINES),
             run_id: 0,
         }
@@ -116,6 +101,19 @@ impl EngineState {
             self.logs.pop_front();
         }
         self.logs.push_back(line);
+    }
+
+    fn recent_log_tail(&self) -> String {
+        let mut tail: Vec<&str> = self.logs.iter().rev().take(8).map(String::as_str).collect();
+        tail.reverse();
+        tail.join("\n")
+    }
+
+    fn set_error(&mut self, msg: String) -> String {
+        self.state = "error".into();
+        self.error = Some(msg.clone());
+        self.child = None;
+        msg
     }
 
     pub fn snapshot(&self) -> ServerStatus {
@@ -130,14 +128,21 @@ impl EngineState {
     }
 }
 
+fn spawn_log_reader<R: AsyncRead + Unpin + Send + 'static>(engine: Arc<Mutex<EngineState>>, pipe: Option<R>) {
+    if let Some(p) = pipe {
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(p).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                engine.lock().await.push_log(line);
+            }
+        });
+    }
+}
+
 pub async fn is_server_alive(port: u16, client: &reqwest::Client) -> bool {
     let url = format!("http://127.0.0.1:{port}/sdcpp/v1/capabilities");
     matches!(
-        client
-            .get(&url)
-            .timeout(std::time::Duration::from_millis(800))
-            .send()
-            .await,
+        client.get(&url).timeout(std::time::Duration::from_millis(800)).send().await,
         Ok(r) if r.status().is_success()
     )
 }
@@ -149,7 +154,7 @@ pub async fn stop_engine(engine: &Arc<Mutex<EngineState>>) {
         let _ = child.kill().await;
         let _ = child.wait().await;
     }
-    guard.state = "stopped".to_string();
+    guard.state = "stopped".into();
 }
 
 fn spawn_engine_watcher(engine: Arc<Mutex<EngineState>>, run_id: u64) {
@@ -166,17 +171,11 @@ fn spawn_engine_watcher(engine: Arc<Mutex<EngineState>>, run_id: u64) {
                     Ok(None) => None,
                     Err(e) => Some(format!("wait error: {e}")),
                 },
-                None => Some("process handle missing".to_string()),
+                None => Some("process handle missing".into()),
             };
             if let Some(detail) = exit_detail {
-                let tail: Vec<String> = guard.logs.iter().rev().take(8).cloned().collect();
-                let msg = format!(
-                    "sd-server exited unexpectedly ({detail}). Recent logs:\n{}",
-                    tail.into_iter().rev().collect::<Vec<_>>().join("\n")
-                );
-                guard.state = "error".to_string();
-                guard.error = Some(msg.clone());
-                guard.child = None;
+                let msg = format!("sd-server exited unexpectedly ({detail}). Recent logs:\n{}", guard.recent_log_tail());
+                guard.set_error(msg.clone());
                 guard.push_log(format!("[sngtoo] {msg}"));
                 break;
             }
@@ -200,10 +199,7 @@ pub async fn ensure_engine_circular_mode(
     requested_mode: &str,
 ) -> Result<(), String> {
     let target = normalize_circular_mode(requested_mode);
-    // If the engine is already starting (with any mode), wait for it to
-    // settle instead of killing it and restarting a second time.
-    let mut waited = 0;
-    loop {
+    for _ in 0..120 {
         let (state_str, mode) = {
             let g = engine.lock().await;
             (g.state.clone(), g.circular_mode.clone())
@@ -211,12 +207,10 @@ pub async fn ensure_engine_circular_mode(
         if state_str == "ready" && mode == target {
             return Ok(());
         }
-        if state_str == "starting" && waited < 120 {
-            waited += 1;
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-            continue;
+        if state_str != "starting" {
+            break;
         }
-        break;
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
     start_engine_with_circular(engine, cfg, client, target).await?;
     Ok(())
@@ -232,87 +226,62 @@ pub async fn start_engine_with_circular(
     stop_engine(engine).await;
 
     let exe_path = PathBuf::from(&cfg.engine_dir).join("sd-server.exe");
+    let exe_str = exe_path.to_string_lossy().to_string();
     {
         let mut guard = engine.lock().await;
-        guard.state = "starting".to_string();
+        guard.state = "starting".into();
         guard.error = None;
         guard.port = cfg.port;
-        guard.engine_path = exe_path.to_string_lossy().to_string();
-    }
-    if !exe_path.exists() {
-        let msg = format!("sd-server.exe not found at {}", exe_path.display());
-        let mut guard = engine.lock().await;
-        guard.state = "error".to_string();
-        guard.error = Some(msg.clone());
-        guard.engine_path = exe_path.to_string_lossy().to_string();
-        return Err(msg);
-    }
-
-    let _ = std::fs::create_dir_all(&cfg.output_dir);
-
-    let mut args: Vec<String> = vec![
-        "--listen-ip".into(),
-        "127.0.0.1".into(),
-        "--listen-port".into(),
-        cfg.port.to_string(),
-        "--output-dir".into(),
-        cfg.output_dir.clone(),
-        "--completed-ttl-seconds".into(),
-        "1800".into(),
-        "--taesd-preview-only".into(),
-    ];
-
-    for dir in &cfg.model_dirs {
-        let trimmed = dir.trim();
-        if !trimmed.is_empty() && PathBuf::from(trimmed).exists() {
-            args.push("--model-dir".into());
-            args.push(trimmed.to_string());
+        guard.engine_path = exe_str.clone();
+        if !exe_path.exists() {
+            return Err(guard.set_error(format!("sd-server.exe not found at {}", exe_path.display())));
         }
     }
 
-    let taesd_cache_root = AppConfig::resolve_base_dir().join("cache").join("taesd");
-    let _ = std::fs::create_dir_all(taesd_cache_root.join("vae_approx"));
-    let model_dirs_clone = cfg.model_dirs.clone();
-    let cache_root_clone = taesd_cache_root.clone();
+    let _ = std::fs::create_dir_all(&cfg.output_dir);
+    let mut args: Vec<String> = vec![
+        "--listen-ip".into(), "127.0.0.1".into(),
+        "--listen-port".into(), cfg.port.to_string(),
+        "--output-dir".into(), cfg.output_dir.clone(),
+        "--completed-ttl-seconds".into(), "1800".into(),
+        "--taesd-preview-only".into(),
+    ];
+    for dir in &cfg.model_dirs {
+        let t = dir.trim();
+        if !t.is_empty() && PathBuf::from(t).exists() {
+            args.extend(["--model-dir".into(), t.to_string()]);
+        }
+    }
+
+    let taesd_root = AppConfig::resolve_base_dir().join("cache").join("taesd");
+    let _ = std::fs::create_dir_all(taesd_root.join("vae_approx"));
+    let (dirs_c, root_c) = (cfg.model_dirs.clone(), taesd_root.clone());
     let (_, taesd_logs) = tokio::task::spawn_blocking(move || {
-        crate::taesd_convert::sync_comfy_taesd_cache(&model_dirs_clone, &cache_root_clone)
+        crate::taesd_convert::sync_comfy_taesd_cache(&dirs_c, &root_c)
     })
     .await
     .unwrap_or_else(|_| (None, Vec::new()));
-    let taesd_str = taesd_cache_root.to_string_lossy().to_string();
-    if !cfg
-        .model_dirs
-        .iter()
-        .any(|d| d.trim().eq_ignore_ascii_case(&taesd_str))
-    {
-        args.push("--model-dir".into());
-        args.push(taesd_str);
+    let taesd_str = taesd_root.to_string_lossy().to_string();
+    if !cfg.model_dirs.iter().any(|d| d.trim().eq_ignore_ascii_case(&taesd_str)) {
+        args.extend(["--model-dir".into(), taesd_str]);
     }
 
-    if !cfg.upscaler_dir.trim().is_empty() && PathBuf::from(cfg.upscaler_dir.trim()).exists() {
-        args.push("--hires-upscalers-dir".into());
-        args.push(cfg.upscaler_dir.trim().to_string());
+    for (flag, val) in [("--hires-upscalers-dir", &cfg.upscaler_dir), ("--embd-dir", &cfg.embd_dir)] {
+        let t = val.trim();
+        if !t.is_empty() && PathBuf::from(t).exists() {
+            args.extend([flag.into(), t.to_string()]);
+        }
     }
-
-    if !cfg.embd_dir.trim().is_empty() && PathBuf::from(cfg.embd_dir.trim()).exists() {
-        args.push("--embd-dir".into());
-        args.push(cfg.embd_dir.trim().to_string());
-    }
-
-    if cfg.offload_to_cpu {
-        args.push("--offload-to-cpu".into());
-    }
-    if cfg.vae_on_cpu {
-        args.push("--vae-on-cpu".into());
-    }
-    if cfg.clip_on_cpu {
-        args.push("--clip-on-cpu".into());
-    }
-    if cfg.flash_attn {
-        args.push("--diffusion-fa".into());
-    }
-    if cfg.vae_tiling {
-        args.push("--vae-tiling".into());
+    for (enabled, flag) in [
+        (cfg.offload_to_cpu, "--offload-to-cpu"),
+        (cfg.vae_on_cpu, "--vae-on-cpu"),
+        (cfg.clip_on_cpu, "--clip-on-cpu"),
+        (cfg.flash_attn, "--diffusion-fa"),
+        (cfg.vae_tiling, "--vae-tiling"),
+    ] {
+        if enabled {
+            args.push(flag.into());
+        }
     }
     match norm_circular.as_str() {
         "both" => args.push("--circular".into()),
@@ -320,108 +289,53 @@ pub async fn start_engine_with_circular(
         "y" => args.push("--circulary".into()),
         _ => {}
     }
-    for extra in &cfg.extra_args {
-        let t = extra.trim();
-        if !t.is_empty() {
-            args.push(t.to_string());
-        }
-    }
+    args.extend(cfg.extra_args.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).map(String::from));
 
     let mut cmd = Command::new(&exe_path);
-    cmd.args(&args)
-        .current_dir(&cfg.engine_dir)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-
+    cmd.args(&args).current_dir(&cfg.engine_dir).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(windows)]
-    {
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    cmd.creation_flags(CREATE_NO_WINDOW);
 
     let mut child = match cmd.spawn() {
-        Ok(child) => child,
-        Err(e) => {
-            let msg = format!("Failed to spawn sd-server.exe: {e}");
-            let mut guard = engine.lock().await;
-            guard.state = "error".to_string();
-            guard.error = Some(msg.clone());
-            guard.child = None;
-            return Err(msg);
-        }
+        Ok(c) => c,
+        Err(e) => return Err(engine.lock().await.set_error(format!("Failed to spawn sd-server.exe: {e}"))),
     };
-
     #[cfg(windows)]
     assign_to_kill_on_close_job(&child);
 
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let run_id = {
-        let mut guard = engine.lock().await;
-        guard.child = Some(child);
-        guard.state = "starting".to_string();
-        guard.port = cfg.port;
-        guard.error = None;
-        guard.engine_path = exe_path.to_string_lossy().to_string();
-        guard.circular_mode = norm_circular.clone();
-        guard.run_id = guard.run_id.wrapping_add(1);
+        let mut g = engine.lock().await;
+        g.child = Some(child);
+        g.state = "starting".into();
+        g.port = cfg.port;
+        g.error = None;
+        g.engine_path = exe_str;
+        g.circular_mode = norm_circular;
+        g.run_id = g.run_id.wrapping_add(1);
         for line in taesd_logs {
-            guard.push_log(line);
+            g.push_log(line);
         }
-        guard.push_log(format!(
-            "[sngtoo] launching {} {}",
-            exe_path.display(),
-            args.join(" ")
-        ));
-        guard.run_id
+        g.push_log(format!("[sngtoo] launching {} {}", exe_path.display(), args.join(" ")));
+        g.run_id
     };
-
-    if let Some(out) = stdout {
-        let eng = Arc::clone(engine);
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(out).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let mut g = eng.lock().await;
-                g.push_log(line);
-            }
-        });
-    }
-    if let Some(err) = stderr {
-        let eng = Arc::clone(engine);
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(err).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let mut g = eng.lock().await;
-                g.push_log(line);
-            }
-        });
-    }
+    spawn_log_reader(Arc::clone(engine), stdout);
+    spawn_log_reader(Arc::clone(engine), stderr);
 
     for _ in 0..60 {
         {
-            let mut guard = engine.lock().await;
-            if let Some(ch) = guard.child.as_mut() {
-                if let Ok(Some(exit)) = ch.try_wait() {
-                    let tail: Vec<String> = guard.logs.iter().rev().take(8).cloned().collect();
-                    let msg = format!(
-                        "sd-server exited early ({exit}). Recent logs:\n{}",
-                        tail.into_iter().rev().collect::<Vec<_>>().join("\n")
-                    );
-                    guard.state = "error".to_string();
-                    guard.error = Some(msg.clone());
-                    guard.child = None;
-                    return Err(msg);
-                }
+            let mut g = engine.lock().await;
+            if let Some(Ok(Some(exit))) = g.child.as_mut().map(Child::try_wait) {
+                let msg = format!("sd-server exited early ({exit}). Recent logs:\n{}", g.recent_log_tail());
+                return Err(g.set_error(msg));
             }
         }
-
         if is_server_alive(cfg.port, client).await {
             let snapshot = {
-                let mut guard = engine.lock().await;
-                guard.state = "ready".to_string();
-                guard.error = None;
-                guard.snapshot()
+                let mut g = engine.lock().await;
+                g.state = "ready".into();
+                g.error = None;
+                g.snapshot()
             };
             spawn_engine_watcher(Arc::clone(engine), run_id);
             return Ok(snapshot);
@@ -429,13 +343,10 @@ pub async fn start_engine_with_circular(
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
 
-    let msg = "Timed out waiting for sd-server to become ready.".to_string();
-    let mut guard = engine.lock().await;
-    if let Some(mut child) = guard.child.take() {
+    let mut g = engine.lock().await;
+    if let Some(mut child) = g.child.take() {
         let _ = child.kill().await;
         let _ = child.wait().await;
     }
-    guard.state = "error".to_string();
-    guard.error = Some(msg.clone());
-    Err(msg)
+    Err(g.set_error("Timed out waiting for sd-server to become ready.".into()))
 }

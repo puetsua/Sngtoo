@@ -3,55 +3,25 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import type { TranslationDict } from "../i18n";
 import type { GalleryItem } from "../types";
 
-interface GalleryMasonryProps {
-  items: GalleryItem[];
-  activeId?: string | null;
-  t: TranslationDict;
+export function GalleryMasonry({
+  items, activeId, t, onOpen, onItemContextMenu,
+}: {
+  items: GalleryItem[]; activeId?: string | null; t: TranslationDict;
   onOpen: (item: GalleryItem) => void;
   onItemContextMenu?: (item: GalleryItem, x: number, y: number) => void;
-}
-
-const GAP_PX = 12;
-const TARGET_COL_WIDTH = 250;
-const MIN_COLS = 2;
-const MAX_COLS = 7;
-// Estimated footer + gap height expressed as a fraction of one column width.
-const FOOTER_HEIGHT_RATIO = 0.24;
-
-function computeColumnCount(width: number): number {
-  if (width <= 0) return 4;
-  return Math.max(
-    MIN_COLS,
-    Math.min(MAX_COLS, Math.floor((width + GAP_PX) / (TARGET_COL_WIDTH + GAP_PX)))
-  );
-}
-
-export function GalleryMasonry({
-  items,
-  activeId,
-  t,
-  onOpen,
-  onItemContextMenu,
-}: GalleryMasonryProps) {
+}) {
   const innerRef = useRef<HTMLDivElement | null>(null);
   const [colCount, setColCount] = useState(4);
 
   useLayoutEffect(() => {
     const el = innerRef.current;
     if (!el) return;
-
-    const update = (width: number) => {
-      const next = computeColumnCount(width);
+    const update = (w: number) => {
+      const next = w <= 0 ? 4 : Math.max(2, Math.min(7, Math.floor((w + 12) / 262)));
       setColCount((prev) => (prev === next ? prev : next));
     };
-
     update(el.clientWidth);
-
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        update(entry.contentRect.width);
-      }
-    });
+    const observer = new ResizeObserver((entries) => { for (const e of entries) update(e.contentRect.width); });
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
@@ -59,23 +29,13 @@ export function GalleryMasonry({
   const columns = useMemo(() => {
     const cols: GalleryItem[][] = Array.from({ length: colCount }, () => []);
     const heights = new Array<number>(colCount).fill(0);
-
     for (const item of items) {
       let shortest = 0;
-      for (let i = 1; i < colCount; i++) {
-        if (heights[i] < heights[shortest]) {
-          shortest = i;
-        }
-      }
+      for (let i = 1; i < colCount; i++) if (heights[i] < heights[shortest]) shortest = i;
       cols[shortest].push(item);
-
-      const w = item.meta?.width;
-      const h = item.meta?.height;
-      const aspect =
-        w && h && w > 0 && h > 0 ? Math.max(0.35, Math.min(3.0, h / w)) : 1.25;
-      heights[shortest] += aspect + FOOTER_HEIGHT_RATIO;
+      const w = item.meta?.width, h = item.meta?.height;
+      heights[shortest] += (w && h && w > 0 && h > 0 ? Math.max(0.35, Math.min(3.0, h / w)) : 1.25) + 0.24;
     }
-
     return cols;
   }, [items, colCount]);
 
@@ -84,47 +44,28 @@ export function GalleryMasonry({
       <div ref={innerRef} className="flex w-full items-start gap-3">
         {columns.map((col, colIndex) => (
           <div key={colIndex} className="flex min-w-0 flex-1 flex-col gap-3">
-            {col.map((item) => {
-              const isSelected = activeId === item.id;
-              return (
-                <div
-                  key={item.id}
-                  onContextMenu={(e) => {
-                    if (!onItemContextMenu) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    onItemContextMenu(item, e.clientX, e.clientY);
-                  }}
-                  className={`group relative flex flex-col overflow-hidden rounded-xl border bg-[#12141a] transition hover:border-indigo-400/40 ${
-                    isSelected ? "border-indigo-400/50" : "border-white/8"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onOpen(item)}
-                    className="block w-full overflow-hidden bg-black/30 text-left"
-                  >
-                    <img
-                      src={convertFileSrc(item.filePath)}
-                      alt={item.fileName}
-                      width={item.meta?.width || undefined}
-                      height={item.meta?.height || undefined}
-                      loading="lazy"
-                      decoding="async"
-                      className="block h-auto w-full transition duration-200 group-hover:scale-[1.02]"
-                    />
-                  </button>
-                  <div className="space-y-1 p-2">
-                    <div className="truncate text-sm font-medium text-zinc-200">
-                      {item.meta?.modelLabel ?? item.fileName}
-                    </div>
-                    <div className="truncate text-xs text-zinc-500">
-                      {item.meta?.prompt || t.noMetadata}
-                    </div>
-                  </div>
+            {col.map((item) => (
+              <div
+                key={item.id}
+                onContextMenu={(e) => { if (onItemContextMenu) { e.preventDefault(); e.stopPropagation(); onItemContextMenu(item, e.clientX, e.clientY); } }}
+                className={`group relative flex flex-col overflow-hidden rounded-overlay border bg-surface transition hover:border-line-accent ${
+                  activeId === item.id ? "border-line-accent" : "border-line-subtle"
+                }`}
+              >
+                <button type="button" onClick={() => onOpen(item)} aria-label={item.fileName} className="ds-focus-ring block w-full overflow-hidden bg-sunken text-left">
+                  <img
+                    src={convertFileSrc(item.filePath)} alt={item.fileName}
+                    width={item.meta?.width || undefined} height={item.meta?.height || undefined}
+                    loading="lazy" decoding="async"
+                    className="block h-auto w-full transition duration-200 group-hover:scale-[1.02]"
+                  />
+                </button>
+                <div className="space-y-1 p-2">
+                  <div className="truncate text-sm font-medium text-fg">{item.meta?.modelLabel ?? item.fileName}</div>
+                  <div className="truncate text-xs text-fg-subtle">{item.meta?.prompt || t.noMetadata}</div>
                 </div>
-              );
-            })}
+              </div>
+            ))}
           </div>
         ))}
       </div>
