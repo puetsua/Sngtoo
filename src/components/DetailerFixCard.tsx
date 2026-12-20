@@ -55,13 +55,15 @@ export function DetailerFixCard({
   promptLabels,
 }: Props) {
   const Icon = tone === "face" ? ScanFace : Hand;
+  const hasModels = models.length > 0;
+  const active = enabled && hasModels;
   const selectedModel =
     model && models.some((m) => m.id === model) ? model : models[0]?.id ?? "";
 
   return (
     <div
       className={`rounded-lg border p-3 transition ${
-        enabled
+        active
           ? "border-indigo-400/40 bg-indigo-500/[0.06]"
           : "border-white/8 bg-[#0c0d11]/70"
       }`}
@@ -76,13 +78,13 @@ export function DetailerFixCard({
           {title}
         </span>
         <Switch
-          checked={enabled}
+          checked={active}
           onChange={onEnabledChange}
           label={title}
-          disabled={models.length === 0}
+          disabled={!hasModels}
         />
       </label>
-      {models.length > 0 ? (
+      {hasModels ? (
         <select
           value={selectedModel}
           onChange={(e) => onModelChange(e.target.value)}
@@ -97,7 +99,7 @@ export function DetailerFixCard({
       ) : (
         <div className="mt-2 text-2xs text-amber-300/90">{noModelsLabel}</div>
       )}
-      {enabled && (
+      {active && (
         <div className="mt-3 space-y-2.5 border-t border-white/8 pt-2.5">
           <div className="grid grid-cols-2 gap-2.5">
             <div>

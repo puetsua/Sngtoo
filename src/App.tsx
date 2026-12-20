@@ -933,6 +933,9 @@ export default function App() {
   const [handFix, setHandFix] = useState<DetailerOptions>({
     ...DEFAULT_HAND_FIX,
   });
+  // Stale enabled flags must not trigger refine/detection without a model.
+  const refineFaceActive = faceFix.enabled && installedFaceModels.length > 0;
+  const refineHandActive = handFix.enabled && installedHandModels.length > 0;
 
   // Refine Workbench state
   const [refineUpscaler, setRefineUpscaler] = useState("None");
@@ -2684,7 +2687,7 @@ export default function App() {
   const buildRefineDetailerOpts = () => {
     const m = activeItem?.meta;
     return {
-      faceFix: faceFix.enabled
+      faceFix: refineFaceActive
         ? {
             ...(m ? (m.faceFix ?? DEFAULT_FACE_FIX) : faceFix),
             enabled: true,
@@ -2699,7 +2702,7 @@ export default function App() {
             ),
           }
         : null,
-      handFix: handFix.enabled
+      handFix: refineHandActive
         ? {
             ...(m ? (m.handFix ?? DEFAULT_HAND_FIX) : handFix),
             enabled: true,
@@ -2785,6 +2788,8 @@ export default function App() {
     activeItem?.filePath,
     faceFix.enabled,
     handFix.enabled,
+    refineFaceActive,
+    refineHandActive,
     faceFix.model,
     handFix.model,
     refineFaceModel,
@@ -2831,7 +2836,7 @@ export default function App() {
     ) {
       return;
     }
-    if (!faceFix.enabled && !handFix.enabled && refineUpscaler === "None") {
+    if (!refineFaceActive && !refineHandActive && refineUpscaler === "None") {
       pushError("Enable Face Fix, Hand Fix, or pick an Upscaler.");
       return;
     }
@@ -2871,10 +2876,10 @@ export default function App() {
       setPreviewB64(null);
       if (!browseWhileBusyRef.current) setActiveItem(res.item);
       const summary = [
-        faceFix.enabled
+        refineFaceActive
           ? `${res.facesFixed} face${res.facesFixed === 1 ? "" : "s"}`
           : "",
-        handFix.enabled
+        refineHandActive
           ? `${res.handsFixed} hand${res.handsFixed === 1 ? "" : "s"}`
           : "",
         res.upscaled ? `upscaled (${refineUpscaler})` : "",
@@ -8007,7 +8012,7 @@ export default function App() {
                     cropsBusy ||
                     refineBusy ||
                     isBusy ||
-                    !(faceFix.enabled || handFix.enabled)
+                    !(refineFaceActive || refineHandActive)
                   }
                   className={`flex w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
                     detailerCrops
