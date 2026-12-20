@@ -1734,12 +1734,7 @@ export default function App() {
 
   const loadCatalogAndGallery = useCallback(async () => {
     try {
-      const [cat, gal] = await Promise.all([
-        api.getCatalog(),
-        // Gallery refresh lands on the next engine-ready transition; a gallery
-        // hiccup must not block the catalog (model list).
-        api.listGallery().catch(() => null),
-      ]);
+      const cat = await api.getCatalog();
       const { models, upscalers, controlNets } = buildSmartModels(cat);
       const curSnap = latestSnapshotRef.current;
 
@@ -1768,13 +1763,6 @@ export default function App() {
       setCatalog(cat);
       setPreprocessorStatus(cat.preprocessorsReady);
       setLoadedModelStatus(cat.modelStatus ?? null);
-      if (gal) {
-        const nextGallery = gal;
-        setGallery(nextGallery);
-        setActiveItem((prev) =>
-          prev ? nextGallery.find((g) => g.id === prev.id) ?? null : null
-        );
-      }
       if (preferredModel) selectModel(preferredModel);
       if (nextControlNetId) setControlNetId(nextControlNetId);
       if (firstModelUp) {
@@ -1785,6 +1773,17 @@ export default function App() {
             : prev
         );
       }
+      // Gallery refresh is independent; a slow or failed scan must not block
+      // catalog/default commit, restore start, or queued welcome actions.
+      void api
+        .listGallery()
+        .then((gal) => {
+          setGallery(gal);
+          setActiveItem((prev) =>
+            prev ? gal.find((g) => g.id === prev.id) ?? null : null
+          );
+        })
+        .catch(() => {});
     } catch (e) {
       setCatalogLoadFailed(true);
       pushError(String(e));
@@ -1903,6 +1902,9 @@ export default function App() {
       .getLaunchFile()
       .then((launchPath) => {
         if (!alive || !launchPath) return;
+        if (!sessionRestoreDoneRef.current && restoreTimedOutRef.current) {
+          abandonSessionRestore();
+        }
         enqueuePendingLaunchFiles([launchPath]);
       })
       .catch(() => {});
@@ -1953,6 +1955,7 @@ export default function App() {
       clearInterval(timer);
     };
   }, [
+    abandonSessionRestore,
     loadCatalogAndGallery,
     handleCheckUpdate,
     getActiveTab,
@@ -3554,7 +3557,7 @@ export default function App() {
   const handleNewDocument = useCallback(() => {
     if (restoreLoadingRef.current) return;
     setOpenMenu(null);
-    if (!sessionRestoreDoneRef.current && restoreTimedOutRef.current) {
+    if (!sessionRestoreDoneRef.current) {
       abandonSessionRestore();
     }
     if (!bootSettledRef.current) {
@@ -3905,7 +3908,7 @@ export default function App() {
     async (path: string) => {
       if (restoreLoadingRef.current) return;
       setOpenMenu(null);
-      if (!sessionRestoreDoneRef.current && restoreTimedOutRef.current) {
+      if (!sessionRestoreDoneRef.current) {
         abandonSessionRestore();
       }
       if (!bootSettledRef.current) {
@@ -3937,6 +3940,9 @@ export default function App() {
   const handleOpenDocument = useCallback(async () => {
     if (docDialogOpenRef.current) return;
     if (restoreLoadingRef.current) return;
+    if (!sessionRestoreDoneRef.current) {
+      abandonSessionRestore();
+    }
     setOpenMenu(null);
     docDialogOpenRef.current = true;
     try {
@@ -3952,7 +3958,7 @@ export default function App() {
     } finally {
       docDialogOpenRef.current = false;
     }
-  }, [config?.outputDir, getActiveTab, openSngtooFromPath]);
+  }, [abandonSessionRestore, config?.outputDir, getActiveTab, openSngtooFromPath]);
 
   // Replay a welcome-screen action queued while config/catalog were still booting.
   useEffect(() => {
@@ -4324,7 +4330,9 @@ export default function App() {
         } catch {
           // ignore malformed legacy session
         }
-        if (alive) pendingSessionRef.current = parsed;
+        if (alive && !sessionRestoreAbandonedRef.current) {
+          pendingSessionRef.current = parsed;
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -4513,34 +4521,15 @@ export default function App() {
 
   // Open .sngtoo files passed via OS launch argument or a second instance
   useEffect(() => {
-    if (!catalog || pendingLaunchFiles.length === 0) return;
-    if (!bootSettled) {
-      if (!sessionRestoreDoneRef.current && restoreTimedOutRef.current) {
-        abandonSessionRestore();
-      }
-      return;
-    }
+    if (!catalog || !bootSettled || pendingLaunchFiles.length === 0) return;
     const [launchPath, ...rest] = pendingLaunchFiles;
     setPendingLaunchFiles(rest);
     void openSngtooFromPath(launchPath);
-  }, [
-    abandonSessionRestore,
-    catalog,
-    bootSettled,
-    restoreTimedOut,
-    pendingLaunchFiles,
-    openSngtooFromPath,
-  ]);
+  }, [catalog, bootSettled, pendingLaunchFiles, openSngtooFromPath]);
 
   // Open a dropped .sngtoo document once the catalog is ready for model lookup
   useEffect(() => {
-    if (!catalog || !pendingDroppedDocument) return;
-    if (!bootSettled) {
-      if (!sessionRestoreDoneRef.current && restoreTimedOutRef.current) {
-        abandonSessionRestore();
-      }
-      return;
-    }
+    if (!catalog || !bootSettled || !pendingDroppedDocument) return;
     const pending = pendingDroppedDocument;
     setPendingDroppedDocument(null);
     openSngtooDocument({
@@ -4548,29 +4537,28 @@ export default function App() {
       fileName: pending.fileName,
       data: pending.data,
     });
-  }, [
-    abandonSessionRestore,
-    catalog,
-    bootSettled,
-    restoreTimedOut,
-    pendingDroppedDocument,
-    openSngtooDocument,
-  ]);
+  }, [catalog, bootSettled, pendingDroppedDocument, openSngtooDocument]);
 
   // A second app launch forwards its .sngtoo argument to this instance.
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | null = null;
     const drainPending = (fallbackPath?: string) => {
+      const acceptPaths = (paths: string[]) => {
+        if (paths.length === 0) return;
+        if (!sessionRestoreDoneRef.current && restoreTimedOutRef.current) {
+          abandonSessionRestore();
+        }
+        enqueuePendingLaunchFiles(paths);
+      };
       api
         .takePendingOpenFiles()
         .then((paths) => {
           if (disposed) return;
-          const next = paths.length > 0 ? paths : fallbackPath ? [fallbackPath] : [];
-          if (next.length > 0) enqueuePendingLaunchFiles(next);
+          acceptPaths(paths.length > 0 ? paths : fallbackPath ? [fallbackPath] : []);
         })
         .catch(() => {
-          if (!disposed && fallbackPath) enqueuePendingLaunchFiles([fallbackPath]);
+          if (!disposed && fallbackPath) acceptPaths([fallbackPath]);
         });
     };
     listen<string>("open-sngtoo-file", (event) => {
@@ -4593,7 +4581,7 @@ export default function App() {
       disposed = true;
       unlisten?.();
     };
-  }, [enqueuePendingLaunchFiles]);
+  }, [abandonSessionRestore, enqueuePendingLaunchFiles]);
 
   // Open a .sngtoo file dropped onto the window from Windows Explorer.
   // HTML5 drag and drop is enabled via dragDropEnabled: false in tauri.conf.json,
@@ -4615,6 +4603,9 @@ export default function App() {
         }
         if (!isPlainObject(data)) {
           throw new Error("Invalid .sngtoo file: root must be a JSON object");
+        }
+        if (!sessionRestoreDoneRef.current && restoreTimedOutRef.current) {
+          abandonSessionRestore();
         }
         setPendingDroppedDocument({
           fileName: file.name || "Untitled.sngtoo",
@@ -4644,7 +4635,7 @@ export default function App() {
       window.removeEventListener("dragover", onDragOver);
       window.removeEventListener("drop", onDrop);
     };
-  }, []);
+  }, [abandonSessionRestore]);
 
   // Global keyboard shortcuts
   useEffect(() => {
