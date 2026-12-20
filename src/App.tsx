@@ -20,7 +20,6 @@ import {
   FileText,
   FolderOpen,
   Grid2x2,
-  Hand,
   Image as ImageIcon,
   ImagePlus,
   Images,
@@ -36,7 +35,6 @@ import {
   Plus,
   Power,
   RefreshCw,
-  ScanFace,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -57,7 +55,7 @@ import {
   resolveDetailerPrompt,
 } from "./utils/promptLayers";
 import { PromptLayersEditor } from "./components/PromptLayersEditor";
-import { DetailerPromptInput } from "./components/DetailerPromptInput";
+import { DetailerFixCard } from "./components/DetailerFixCard";
 import {
   ContextMenu,
   type ContextMenuItem,
@@ -935,10 +933,12 @@ export default function App() {
   const [handFix, setHandFix] = useState<DetailerOptions>({
     ...DEFAULT_HAND_FIX,
   });
+  // Stale enabled flags must not show as active or trigger refine/detection
+  // without an installed model.
+  const faceFixActive = faceFix.enabled && installedFaceModels.length > 0;
+  const handFixActive = handFix.enabled && installedHandModels.length > 0;
 
   // Refine Workbench state
-  const [refineFace, setRefineFace] = useState(true);
-  const [refineHand, setRefineHand] = useState(false);
   const [refineUpscaler, setRefineUpscaler] = useState("None");
   const [refineBusy, setRefineBusy] = useState(false);
   const [detailerCrops, setDetailerCrops] =
@@ -2536,7 +2536,7 @@ export default function App() {
         : null;
 
     const cleanFaceFix: DetailerOptions | null =
-      !isInpaint && faceFix.enabled && catalog?.detectorsReady?.face
+      !isInpaint && faceFixActive && catalog?.detectorsReady?.face
         ? {
             ...faceFix,
             promptOverride: stripPromptComments(
@@ -2550,7 +2550,7 @@ export default function App() {
           }
         : null;
     const cleanHandFix: DetailerOptions | null =
-      !isInpaint && handFix.enabled && catalog?.detectorsReady?.hand
+      !isInpaint && handFixActive && catalog?.detectorsReady?.hand
         ? {
             ...handFix,
             promptOverride: stripPromptComments(
@@ -2688,11 +2688,12 @@ export default function App() {
   const buildRefineDetailerOpts = () => {
     const m = activeItem?.meta;
     return {
-      faceFix: refineFace
+      faceFix: faceFixActive
         ? {
             ...(m ? (m.faceFix ?? DEFAULT_FACE_FIX) : faceFix),
             enabled: true,
             denoisingStrength: faceFix.denoisingStrength,
+            steps: faceFix.steps,
             model: resolvedRefineFaceModel || null,
             promptOverride: resolveDetailerPrompt(
               refineFacePromptOverride,
@@ -2702,11 +2703,12 @@ export default function App() {
             ),
           }
         : null,
-      handFix: refineHand
+      handFix: handFixActive
         ? {
             ...(m ? (m.handFix ?? DEFAULT_HAND_FIX) : handFix),
             enabled: true,
             denoisingStrength: handFix.denoisingStrength,
+            steps: handFix.steps,
             model: resolvedRefineHandModel || null,
             promptOverride: resolveDetailerPrompt(
               refineHandPromptOverride,
@@ -2785,10 +2787,8 @@ export default function App() {
   }, [
     mode,
     activeItem?.filePath,
-    refineFace,
-    refineHand,
-    faceFix.enabled,
-    handFix.enabled,
+    faceFixActive,
+    handFixActive,
     faceFix.model,
     handFix.model,
     refineFaceModel,
@@ -2817,8 +2817,8 @@ export default function App() {
       mode === "refine"
         ? buildRefineDetailerOpts()
         : {
-            faceFix: faceFix.enabled ? faceFix : null,
-            handFix: handFix.enabled ? handFix : null,
+            faceFix: faceFixActive ? faceFix : null,
+            handFix: handFixActive ? handFix : null,
           };
     if (!opts.faceFix && !opts.handFix) return;
     await runDetectCrops(activeItem.filePath, opts.faceFix, opts.handFix);
@@ -2835,7 +2835,7 @@ export default function App() {
     ) {
       return;
     }
-    if (!refineFace && !refineHand && refineUpscaler === "None") {
+    if (!faceFixActive && !handFixActive && refineUpscaler === "None") {
       pushError("Enable Face Fix, Hand Fix, or pick an Upscaler.");
       return;
     }
@@ -2875,8 +2875,12 @@ export default function App() {
       setPreviewB64(null);
       if (!browseWhileBusyRef.current) setActiveItem(res.item);
       const summary = [
-        refineFace ? `${res.facesFixed} face${res.facesFixed === 1 ? "" : "s"}` : "",
-        refineHand ? `${res.handsFixed} hand${res.handsFixed === 1 ? "" : "s"}` : "",
+        faceFixActive
+          ? `${res.facesFixed} face${res.facesFixed === 1 ? "" : "s"}`
+          : "",
+        handFixActive
+          ? `${res.handsFixed} hand${res.handsFixed === 1 ? "" : "s"}`
+          : "",
         res.upscaled ? `upscaled (${refineUpscaler})` : "",
       ]
         .filter(Boolean)
@@ -4940,7 +4944,7 @@ export default function App() {
   }, [parsedCatalog.models]);
 
   const activeEnhanceCount =
-    (hires.enabled ? 1 : 0) + (faceFix.enabled ? 1 : 0) + (handFix.enabled ? 1 : 0);
+    (hires.enabled ? 1 : 0) + (faceFixActive ? 1 : 0) + (handFixActive ? 1 : 0);
 
   useEffect(() => {
     if (serverStatus.state !== "ready") {
@@ -5575,11 +5579,11 @@ export default function App() {
     facesFixed: 0,
     faceOn: mcpRunning
       ? Boolean(mcpActivity?.faceFix)
-      : !inpaintMetaMode && faceFix.enabled,
+      : !inpaintMetaMode && faceFixActive,
     handsFixed: 0,
     handOn: mcpRunning
       ? Boolean(mcpActivity?.handFix)
-      : !inpaintMetaMode && handFix.enabled,
+      : !inpaintMetaMode && handFixActive,
     vaeTiling,
     circularMode: inpaintMetaMode ? "none" : circularMode,
     controlType: mode === "img2img" && controlEnabled ? controlType : null,
@@ -7676,239 +7680,87 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* Face Fix Card */}
-                  <div
-                    className={`rounded-lg border p-3 transition ${
-                      faceFix.enabled
-                        ? "border-indigo-400/40 bg-indigo-500/[0.06]"
-                        : "border-white/8 bg-[#0c0d11]/70"
-                    }`}
-                  >
-                    <label className="flex cursor-pointer items-center justify-between">
-                      <span className="flex items-center gap-2 text-xs font-medium text-zinc-100">
-                        <ScanFace className="h-3.5 w-3.5 text-emerald-400" />
-                        {t.faceFix}
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={faceFix.enabled}
-                        disabled={installedFaceModels.length === 0}
-                        onChange={(e) =>
-                          setFaceFix({ ...faceFix, enabled: e.target.checked })
-                        }
-                        className="h-3.5 w-3.5 accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
-                      />
-                    </label>
-                    {installedFaceModels.length > 0 ? (
-                      <select
-                        value={
-                          faceFix.model &&
-                          installedFaceModels.some((m) => m.id === faceFix.model)
-                            ? faceFix.model
-                            : installedFaceModels[0].id
-                        }
-                        onChange={(e) =>
-                          setFaceFix((p) => ({ ...p, model: e.target.value }))
-                        }
-                        className="mt-2 w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-200 outline-none focus:border-indigo-400/60"
-                      >
-                        {installedFaceModels.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <div className="mt-2 text-2xs text-amber-300/90">
-                        {t.detailerNoModels}
-                      </div>
-                    )}
-                    {faceFix.enabled && (
-                      <div className="mt-3 space-y-2.5 border-t border-white/8 pt-2.5">
-                        <div className="grid grid-cols-2 gap-2.5">
-                          <div>
-                            <div className="mb-1 flex justify-between text-sm">
-                              <span className="text-zinc-400">{t.denoise}</span>
-                              <span className="font-mono text-zinc-200">
-                                {faceFix.denoisingStrength.toFixed(2)}
-                              </span>
-                            </div>
-                            <input
-                              type="range"
-                              min={0.2}
-                              max={0.65}
-                              step={0.02}
-                              value={faceFix.denoisingStrength}
-                              onChange={(e) =>
-                                setFaceFix({
-                                  ...faceFix,
-                                  denoisingStrength: Number(e.target.value),
-                                })
-                              }
-                              className="h-1 w-full cursor-pointer"
-                            />
-                          </div>
-                          <div>
-                            <div className="mb-1 flex justify-between text-sm">
-                              <span className="text-zinc-400">{t.steps}</span>
-                              <span className="font-mono text-zinc-200">
-                                {faceFix.steps}
-                              </span>
-                            </div>
-                            <input
-                              type="range"
-                              min={8}
-                              max={30}
-                              value={faceFix.steps}
-                              onChange={(e) =>
-                                setFaceFix({
-                                  ...faceFix,
-                                  steps: Number(e.target.value),
-                                })
-                              }
-                              className="h-1 w-full cursor-pointer"
-                            />
-                          </div>
-                        </div>
-                        <DetailerPromptInput
-                          layers={positiveLayers}
-                          layerIds={faceFix.promptLayerIds ?? []}
-                          onChangeLayerIds={(ids) =>
-                            setFaceFix((p) => ({ ...p, promptLayerIds: ids }))
-                          }
-                          value={faceFix.promptOverride}
-                          onChangeValue={(v) =>
-                            setFaceFix((p) => ({ ...p, promptOverride: v }))
-                          }
-                          placeholder={t.optionalFacePrompt}
-                          labels={{
-                            addLayer: t.detailerAddLayer,
-                            pickLayers: t.detailerPickLayers,
-                            customText: t.detailerCustomText,
-                            removeLayer: t.detailerRemoveLayer,
-                          }}
-                          tone="face"
-                        />
-                      </div>
-                    )}
-                  </div>
+                  <DetailerFixCard
+                    tone="face"
+                    title={t.faceFix}
+                    enabled={faceFix.enabled}
+                    onEnabledChange={(enabled) =>
+                      setFaceFix((p) => ({ ...p, enabled }))
+                    }
+                    models={installedFaceModels}
+                    model={faceFix.model}
+                    onModelChange={(model) =>
+                      setFaceFix((p) => ({ ...p, model }))
+                    }
+                    denoiseLabel={t.denoise}
+                    denoise={faceFix.denoisingStrength}
+                    onDenoiseChange={(denoisingStrength) =>
+                      setFaceFix((p) => ({ ...p, denoisingStrength }))
+                    }
+                    stepsLabel={t.steps}
+                    steps={faceFix.steps}
+                    onStepsChange={(steps) =>
+                      setFaceFix((p) => ({ ...p, steps }))
+                    }
+                    noModelsLabel={t.detailerNoModels}
+                    promptLayers={positiveLayers}
+                    promptLayerIds={faceFix.promptLayerIds ?? []}
+                    onPromptLayerIdsChange={(promptLayerIds) =>
+                      setFaceFix((p) => ({ ...p, promptLayerIds }))
+                    }
+                    promptValue={faceFix.promptOverride}
+                    onPromptValueChange={(promptOverride) =>
+                      setFaceFix((p) => ({ ...p, promptOverride }))
+                    }
+                    promptPlaceholder={t.optionalFacePrompt}
+                    promptLabels={{
+                      addLayer: t.detailerAddLayer,
+                      pickLayers: t.detailerPickLayers,
+                      customText: t.detailerCustomText,
+                      removeLayer: t.detailerRemoveLayer,
+                    }}
+                  />
 
-                  {/* Hand Fix Card */}
-                  <div
-                    className={`rounded-lg border p-3 transition ${
-                      handFix.enabled
-                        ? "border-indigo-400/40 bg-indigo-500/[0.06]"
-                        : "border-white/8 bg-[#0c0d11]/70"
-                    }`}
-                  >
-                    <label className="flex cursor-pointer items-center justify-between">
-                      <span className="flex items-center gap-2 text-xs font-medium text-zinc-100">
-                        <Hand className="h-3.5 w-3.5 text-amber-400" />
-                        {t.handFix}
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={handFix.enabled}
-                        disabled={installedHandModels.length === 0}
-                        onChange={(e) =>
-                          setHandFix({ ...handFix, enabled: e.target.checked })
-                        }
-                        className="h-3.5 w-3.5 accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
-                      />
-                    </label>
-                    {installedHandModels.length > 0 ? (
-                      <select
-                        value={
-                          handFix.model &&
-                          installedHandModels.some((m) => m.id === handFix.model)
-                            ? handFix.model
-                            : installedHandModels[0].id
-                        }
-                        onChange={(e) =>
-                          setHandFix((p) => ({ ...p, model: e.target.value }))
-                        }
-                        className="mt-2 w-full rounded-md border border-white/10 bg-[#0c0d11] px-2 py-1 text-xs text-zinc-200 outline-none focus:border-indigo-400/60"
-                      >
-                        {installedHandModels.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <div className="mt-2 text-2xs text-amber-300/90">
-                        {t.detailerNoModels}
-                      </div>
-                    )}
-                    {handFix.enabled && (
-                      <div className="mt-3 space-y-2.5 border-t border-white/8 pt-2.5">
-                        <div className="grid grid-cols-2 gap-2.5">
-                          <div>
-                            <div className="mb-1 flex justify-between text-sm">
-                              <span className="text-zinc-400">{t.denoise}</span>
-                              <span className="font-mono text-zinc-200">
-                                {handFix.denoisingStrength.toFixed(2)}
-                              </span>
-                            </div>
-                            <input
-                              type="range"
-                              min={0.2}
-                              max={0.65}
-                              step={0.02}
-                              value={handFix.denoisingStrength}
-                              onChange={(e) =>
-                                setHandFix({
-                                  ...handFix,
-                                  denoisingStrength: Number(e.target.value),
-                                })
-                              }
-                              className="h-1 w-full cursor-pointer"
-                            />
-                          </div>
-                          <div>
-                            <div className="mb-1 flex justify-between text-sm">
-                              <span className="text-zinc-400">{t.steps}</span>
-                              <span className="font-mono text-zinc-200">
-                                {handFix.steps}
-                              </span>
-                            </div>
-                            <input
-                              type="range"
-                              min={8}
-                              max={30}
-                              value={handFix.steps}
-                              onChange={(e) =>
-                                setHandFix({
-                                  ...handFix,
-                                  steps: Number(e.target.value),
-                                })
-                              }
-                              className="h-1 w-full cursor-pointer"
-                            />
-                          </div>
-                        </div>
-                        <DetailerPromptInput
-                          layers={positiveLayers}
-                          layerIds={handFix.promptLayerIds ?? []}
-                          onChangeLayerIds={(ids) =>
-                            setHandFix((p) => ({ ...p, promptLayerIds: ids }))
-                          }
-                          value={handFix.promptOverride}
-                          onChangeValue={(v) =>
-                            setHandFix((p) => ({ ...p, promptOverride: v }))
-                          }
-                          placeholder={t.optionalHandPrompt}
-                          labels={{
-                            addLayer: t.detailerAddLayer,
-                            pickLayers: t.detailerPickLayers,
-                            customText: t.detailerCustomText,
-                            removeLayer: t.detailerRemoveLayer,
-                          }}
-                          tone="hand"
-                        />
-                      </div>
-                    )}
-                  </div>
+                  <DetailerFixCard
+                    tone="hand"
+                    title={t.handFix}
+                    enabled={handFix.enabled}
+                    onEnabledChange={(enabled) =>
+                      setHandFix((p) => ({ ...p, enabled }))
+                    }
+                    models={installedHandModels}
+                    model={handFix.model}
+                    onModelChange={(model) =>
+                      setHandFix((p) => ({ ...p, model }))
+                    }
+                    denoiseLabel={t.denoise}
+                    denoise={handFix.denoisingStrength}
+                    onDenoiseChange={(denoisingStrength) =>
+                      setHandFix((p) => ({ ...p, denoisingStrength }))
+                    }
+                    stepsLabel={t.steps}
+                    steps={handFix.steps}
+                    onStepsChange={(steps) =>
+                      setHandFix((p) => ({ ...p, steps }))
+                    }
+                    noModelsLabel={t.detailerNoModels}
+                    promptLayers={positiveLayers}
+                    promptLayerIds={handFix.promptLayerIds ?? []}
+                    onPromptLayerIdsChange={(promptLayerIds) =>
+                      setHandFix((p) => ({ ...p, promptLayerIds }))
+                    }
+                    promptValue={handFix.promptOverride}
+                    onPromptValueChange={(promptOverride) =>
+                      setHandFix((p) => ({ ...p, promptOverride }))
+                    }
+                    promptPlaceholder={t.optionalHandPrompt}
+                    promptLabels={{
+                      addLayer: t.detailerAddLayer,
+                      pickLayers: t.detailerPickLayers,
+                      customText: t.detailerCustomText,
+                      removeLayer: t.detailerRemoveLayer,
+                    }}
+                  />
 
                 </div>
               )}
@@ -7925,107 +7777,75 @@ export default function App() {
                     </p>
                   </div>
 
-                  <div className="rounded-lg border border-white/8 bg-[#0c0d11] px-3 py-2.5">
-                    <label className="flex cursor-pointer items-center justify-between">
-                      <span className="flex items-center gap-2 text-xs text-zinc-200">
-                        <ScanFace className="h-4 w-4 text-emerald-400" />
-                        {t.fixFacesYolo}
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={refineFace}
-                        disabled={installedFaceModels.length === 0}
-                        onChange={(e) => setRefineFace(e.target.checked)}
-                        className="accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
-                      />
-                    </label>
-                    {refineFace &&
-                      (installedFaceModels.length > 0 ? (
-                        <select
-                          value={resolvedRefineFaceModel}
-                          onChange={(e) => setRefineFaceModel(e.target.value)}
-                          className="mt-2 w-full rounded-md border border-white/10 bg-[#141720] px-2 py-1 text-xs text-zinc-100"
-                        >
-                          {installedFaceModels.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <div className="mt-2 text-2xs text-amber-300/90">
-                          {t.detailerNoModels}
-                        </div>
-                      ))}
-                    {refineFace && (
-                      <DetailerPromptInput
-                        layers={refinePositiveLayers}
-                        layerIds={refineFacePromptLayerIds}
-                        onChangeLayerIds={setRefineFacePromptLayerIds}
-                        value={refineFacePromptOverride}
-                        onChangeValue={setRefineFacePromptOverride}
-                        placeholder={t.optionalFacePrompt}
-                        labels={{
-                          addLayer: t.detailerAddLayer,
-                          pickLayers: t.detailerPickLayers,
-                          customText: t.detailerCustomText,
-                          removeLayer: t.detailerRemoveLayer,
-                        }}
-                        tone="face"
-                      />
-                    )}
-                  </div>
+                  <DetailerFixCard
+                    tone="face"
+                    title={t.faceFix}
+                    enabled={faceFix.enabled}
+                    onEnabledChange={(enabled) =>
+                      setFaceFix((p) => ({ ...p, enabled }))
+                    }
+                    models={installedFaceModels}
+                    model={resolvedRefineFaceModel}
+                    onModelChange={setRefineFaceModel}
+                    denoiseLabel={t.denoise}
+                    denoise={faceFix.denoisingStrength}
+                    onDenoiseChange={(denoisingStrength) =>
+                      setFaceFix((p) => ({ ...p, denoisingStrength }))
+                    }
+                    stepsLabel={t.steps}
+                    steps={faceFix.steps}
+                    onStepsChange={(steps) =>
+                      setFaceFix((p) => ({ ...p, steps }))
+                    }
+                    noModelsLabel={t.detailerNoModels}
+                    promptLayers={refinePositiveLayers}
+                    promptLayerIds={refineFacePromptLayerIds}
+                    onPromptLayerIdsChange={setRefineFacePromptLayerIds}
+                    promptValue={refineFacePromptOverride}
+                    onPromptValueChange={setRefineFacePromptOverride}
+                    promptPlaceholder={t.optionalFacePrompt}
+                    promptLabels={{
+                      addLayer: t.detailerAddLayer,
+                      pickLayers: t.detailerPickLayers,
+                      customText: t.detailerCustomText,
+                      removeLayer: t.detailerRemoveLayer,
+                    }}
+                  />
 
-                  <div className="rounded-lg border border-white/8 bg-[#0c0d11] px-3 py-2.5">
-                    <label className="flex cursor-pointer items-center justify-between">
-                      <span className="flex items-center gap-2 text-xs text-zinc-200">
-                        <Hand className="h-4 w-4 text-amber-400" />
-                        {t.fixHandsYolo}
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={refineHand}
-                        disabled={installedHandModels.length === 0}
-                        onChange={(e) => setRefineHand(e.target.checked)}
-                        className="accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
-                      />
-                    </label>
-                    {refineHand &&
-                      (installedHandModels.length > 0 ? (
-                        <select
-                          value={resolvedRefineHandModel}
-                          onChange={(e) => setRefineHandModel(e.target.value)}
-                          className="mt-2 w-full rounded-md border border-white/10 bg-[#141720] px-2 py-1 text-xs text-zinc-100"
-                        >
-                          {installedHandModels.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <div className="mt-2 text-2xs text-amber-300/90">
-                          {t.detailerNoModels}
-                        </div>
-                      ))}
-                    {refineHand && (
-                      <DetailerPromptInput
-                        layers={refinePositiveLayers}
-                        layerIds={refineHandPromptLayerIds}
-                        onChangeLayerIds={setRefineHandPromptLayerIds}
-                        value={refineHandPromptOverride}
-                        onChangeValue={setRefineHandPromptOverride}
-                        placeholder={t.optionalHandPrompt}
-                        labels={{
-                          addLayer: t.detailerAddLayer,
-                          pickLayers: t.detailerPickLayers,
-                          customText: t.detailerCustomText,
-                          removeLayer: t.detailerRemoveLayer,
-                        }}
-                        tone="hand"
-                      />
-                    )}
-                  </div>
+                  <DetailerFixCard
+                    tone="hand"
+                    title={t.handFix}
+                    enabled={handFix.enabled}
+                    onEnabledChange={(enabled) =>
+                      setHandFix((p) => ({ ...p, enabled }))
+                    }
+                    models={installedHandModels}
+                    model={resolvedRefineHandModel}
+                    onModelChange={setRefineHandModel}
+                    denoiseLabel={t.denoise}
+                    denoise={handFix.denoisingStrength}
+                    onDenoiseChange={(denoisingStrength) =>
+                      setHandFix((p) => ({ ...p, denoisingStrength }))
+                    }
+                    stepsLabel={t.steps}
+                    steps={handFix.steps}
+                    onStepsChange={(steps) =>
+                      setHandFix((p) => ({ ...p, steps }))
+                    }
+                    noModelsLabel={t.detailerNoModels}
+                    promptLayers={refinePositiveLayers}
+                    promptLayerIds={refineHandPromptLayerIds}
+                    onPromptLayerIdsChange={setRefineHandPromptLayerIds}
+                    promptValue={refineHandPromptOverride}
+                    onPromptValueChange={setRefineHandPromptOverride}
+                    promptPlaceholder={t.optionalHandPrompt}
+                    promptLabels={{
+                      addLayer: t.detailerAddLayer,
+                      pickLayers: t.detailerPickLayers,
+                      customText: t.detailerCustomText,
+                      removeLayer: t.detailerRemoveLayer,
+                    }}
+                  />
 
                   <div className="rounded-lg border border-white/8 bg-[#0c0d11] p-3">
                     <label className="mb-1.5 block text-xs font-medium text-zinc-300">
@@ -8045,33 +7865,6 @@ export default function App() {
                     </select>
                   </div>
 
-                  {(refineFace || refineHand) && (
-                    <div className="rounded-lg border border-white/8 bg-[#0c0d11] p-3">
-                      <div className="mb-1 flex justify-between text-xs">
-                        <span className="text-zinc-400">{t.detailDenoise}</span>
-                        <span className="font-mono text-zinc-200">
-                          {faceFix.denoisingStrength.toFixed(2)}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.2}
-                        max={0.65}
-                        step={0.02}
-                        value={faceFix.denoisingStrength}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          setFaceFix((p) => ({ ...p, denoisingStrength: v }));
-                          setHandFix((p) => ({
-                            ...p,
-                            denoisingStrength: Math.min(0.65, v + 0.04),
-                          }));
-                        }}
-                        className="h-1 w-full cursor-pointer"
-                      />
-                    </div>
-                  )}
-
                 </div>
               )}
             </div>
@@ -8082,8 +7875,8 @@ export default function App() {
               {(mode === "create" || mode === "img2img") &&
                 (selectedLoras.length > 0 ||
                   hires.enabled ||
-                  faceFix.enabled ||
-                  handFix.enabled ||
+                  faceFixActive ||
+                  handFixActive ||
                   vaeTiling ||
                   circularMode !== "none" ||
                   (mode === "img2img" &&
@@ -8117,12 +7910,12 @@ export default function App() {
                         {t.hiresFix} {hires.scale.toFixed(2)}×
                       </span>
                     )}
-                    {faceFix.enabled && (
+                    {faceFixActive && (
                       <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-xs text-emerald-200">
                         {t.faceFix}
                       </span>
                     )}
-                    {handFix.enabled && (
+                    {handFixActive && (
                       <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-xs text-amber-200">
                         {t.handFix}
                       </span>
@@ -8218,7 +8011,7 @@ export default function App() {
                     cropsBusy ||
                     refineBusy ||
                     isBusy ||
-                    !(refineFace || refineHand)
+                    !(faceFixActive || handFixActive)
                   }
                   className={`flex w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
                     detailerCrops
