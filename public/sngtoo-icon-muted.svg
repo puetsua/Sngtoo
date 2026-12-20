@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="16" y1="16" x2="496" y2="496">
+      <stop offset="0%" stop-color="#181920"/>
+      <stop offset="100%" stop-color="#0d0e12"/>
+    </linearGradient>
+    <linearGradient id="accent" gradientUnits="userSpaceOnUse" x1="106" y1="156" x2="406" y2="336">
+      <stop offset="0%" stop-color="#68708f"/>
+      <stop offset="50%" stop-color="#7e84a3"/>
+      <stop offset="100%" stop-color="#626a88"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="120" fill="url(#bg)"/>
+  <rect x="20" y="20" width="472" height="472" rx="116" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="5"/>
+  <!-- 竹 (1:2 steep slant, 3.5u height, inner elbows locked on 8u & 16u thirds) -->
+  <path d="M 116 146 L 151 76 L 236 76 L 236 116 L 176 116 L 161 146 Z" fill="#7b7f8b"/>
+  <path d="M 276 146 L 311 76 L 396 76 L 396 116 L 336 116 L 321 146 Z" fill="#7b7f8b"/>
+  <!-- 目 (15u x 9u = 5:3, R_eye = 2u = W, crisp 90 deg inner window, uniform 1.75u margins) -->
+  <rect x="126" y="176" width="260" height="140" rx="20" fill="none" stroke="url(#accent)" stroke-width="40"/>
+  <rect x="181" y="231" width="150" height="30" fill="url(#accent)"/>
+  <!-- 廾 (16.2u crossbar = +0.6u overhang, 0.6u gap below 目, 3u legs on 8u & 16u thirds) -->
+  <path d="M 94 348 L 418 348 L 418 388 L 356 388 L 356 448 L 316 448 L 316 388 L 196 388 L 196 448 L 156 448 L 156 388 L 94 388 Z" fill="#7b7f8b"/>
+</svg>

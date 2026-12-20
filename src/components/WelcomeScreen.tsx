@@ -47,13 +47,9 @@ export function WelcomeScreen({
         }}
       />
       <div className="relative m-auto flex w-[560px] max-w-[calc(100%_-_48px)] flex-col items-center py-8">
-        <div
-          className={`flex flex-col items-center transition-opacity duration-300 ${
-            loading ? "opacity-40" : "opacity-100"
-          }`}
-        >
+        <div className="flex flex-col items-center">
           <img
-            src="/sngtoo-icon.svg"
+            src={loading ? "/sngtoo-icon-muted.svg" : "/sngtoo-icon.svg"}
             alt="Sngtoo"
             className="h-[66px] w-[66px] rounded-2xl"
           />
