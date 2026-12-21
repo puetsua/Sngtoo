@@ -143,8 +143,10 @@ mod win_dialog {
         OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
     }
 
-    fn build_filter(save: bool) -> Vec<u16> {
-        let parts: &[&str] = if save {
+    fn build_filter(save: bool, images: bool) -> Vec<u16> {
+        let parts: &[&str] = if images {
+            &["Image Files (*.png;*.jpg;*.jpeg;*.webp)", "*.png;*.jpg;*.jpeg;*.webp", "All Files (*.*)", "*.*"]
+        } else if save {
             &["Sngtoo File (*.sngtoo)", "*.sngtoo"]
         } else {
             &["Sngtoo File (*.sngtoo)", "*.sngtoo", "All Files (*.*)", "*.*"]
@@ -163,9 +165,10 @@ mod win_dialog {
         default_name: Option<String>,
         default_dir: Option<String>,
         title: &str,
+        images: bool,
     ) -> Result<Option<String>, String> {
-        let filter = build_filter(save);
-        let def_ext = to_wide_null("sngtoo");
+        let filter = build_filter(save, images);
+        let def_ext = to_wide_null(if images { "" } else { "sngtoo" });
         let title_w = to_wide_null(title);
         let init_dir_w = default_dir
             .as_deref()
@@ -223,11 +226,23 @@ pub fn pick_sngtoo_dialog(
     #[cfg(windows)]
     {
         let title = if save { "Save Sngtoo File" } else { "Open Sngtoo File" };
-        win_dialog::pick_file(hwnd_owner, save, default_name, default_dir, title)
+        win_dialog::pick_file(hwnd_owner, save, default_name, default_dir, title, false)
     }
     #[cfg(not(windows))]
     {
         let _ = (hwnd_owner, save, default_name, default_dir);
+        Err("Native file dialog is only implemented on Windows".into())
+    }
+}
+
+pub fn pick_image_dialog(hwnd_owner: isize, title: &str) -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    {
+        win_dialog::pick_file(hwnd_owner, false, None, None, title, true)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (hwnd_owner, title);
         Err("Native file dialog is only implemented on Windows".into())
     }
 }

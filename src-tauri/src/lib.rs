@@ -106,7 +106,7 @@ pub fn run() {
             commands::get_model_status, commands::unload_model, commands::prepare_for_update,
             commands::get_logs, commands::get_mcp_info, commands::set_mcp_enabled,
             commands::get_catalog, commands::refresh_catalog, commands::get_lora_index,
-            commands::get_lora_thumbnail, commands::set_lora_favorite, commands::set_lora_cover,
+            commands::get_lora_thumbnail, commands::set_lora_favorite, commands::set_lora_cover, commands::pick_lora_cover_path,
             commands::get_lora_civitai_info, commands::open_external_url, commands::submit_generation,
             commands::poll_job, commands::cancel_job, commands::refine_image,
             commands::detect_detailer_crops_cmd, commands::remove_background, commands::generate_depth_map,

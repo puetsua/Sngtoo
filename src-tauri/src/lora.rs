@@ -43,6 +43,8 @@ pub struct LoraEntry {
     #[serde(default)]
     pub thumbnail_source: Option<String>,
     #[serde(default)]
+    pub has_custom_cover: bool,
+    #[serde(default)]
     pub missing: bool,
     #[serde(default)]
     pub favorite: bool,
@@ -325,10 +327,18 @@ pub fn build_index(cfg: &AppConfig, engine_loras: &[Value], force: bool) -> Lora
 
     let cache_entries: Vec<LoraEntry> = entries.iter().map(|e| {
         let mut c = e.clone();
-        (c.favorite, c.last_used) = (false, None);
+        (c.favorite, c.last_used, c.has_custom_cover) = (false, None, false);
         c
     }).collect();
     save_cache(&cache_entries);
+
+    for entry in &mut entries {
+        let Some(cover) = lora_cover(cfg, &entry.path, &entry.relative_path) else { continue };
+        entry.has_custom_cover = true;
+        if !Path::new(cover).is_file() { continue; }
+        entry.has_thumbnail = true;
+        entry.thumbnail_source = Some(format!("cover:{cover}"));
+    }
 
     LoraIndex {
         entries,
@@ -365,14 +375,36 @@ fn cached_or_encode(source: &Path, kind: &str, raw: &[u8]) -> Option<String> {
     Some(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
+pub fn cover_keys(cfg: &AppConfig, path: &str, relative_path: &str) -> HashSet<String> {
+    let mut keys = HashSet::new();
+    let mut add = |value: &str| {
+        let key = normalize_key(value);
+        if !key.is_empty() { keys.insert(key); }
+    };
+    add(path);
+    add(relative_path);
+    if let Some(resolved) = resolve_lora_path(cfg, path) {
+        add(&resolved.to_string_lossy());
+        for root in lora_roots(&cfg.model_dirs) {
+            if let Ok(rel) = resolved.strip_prefix(&root) {
+                add(&rel.to_string_lossy());
+            }
+        }
+    }
+    keys
+}
+
+fn lora_cover<'a>(cfg: &'a AppConfig, path: &str, relative_path: &str) -> Option<&'a str> {
+    let keys = cover_keys(cfg, path, relative_path);
+    cfg.lora_covers
+        .iter()
+        .find(|(k, _)| keys.contains(&normalize_key(k)))
+        .map(|(_, v)| v.as_str())
+}
+
 pub fn get_thumbnail_data_url(cfg: &AppConfig, lora_path: &str) -> Option<String> {
     let lora = resolve_lora_path(cfg, lora_path)?;
-    let key = normalize_key(lora_path);
-    if let Some(cover) = cfg.lora_covers.get(&key)
-        .or_else(|| cfg.lora_covers.iter().find(|(k, _)| normalize_key(k) == key).map(|(_, v)| v))
-        .map(Path::new)
-        .filter(|p| p.is_file())
-    {
+    if let Some(cover) = lora_cover(cfg, lora_path, "").map(Path::new).filter(|p| p.is_file()) {
         if let Some(url) = std::fs::read(cover).ok().and_then(|b| cached_or_encode(cover, "cover", &b)) {
             return Some(url);
         }

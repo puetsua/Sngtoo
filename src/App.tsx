@@ -6,7 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
-  ArrowLeftRight, Bot, ChevronDown, ChevronRight, ChevronUp, Copy, Dices, Download,
+  AlertTriangle, ArrowLeftRight, Bot, ChevronDown, ChevronRight, ChevronUp, Copy, Dices, Download,
   Eye, EyeOff, ExternalLink, FileText, FolderOpen, Grid2x2, Image as ImageIcon, ImagePlus,
   Images, Info, Layers, ListOrdered, Loader2, Maximize2, Minus, Network, Paintbrush, Plug,
   Plus, Power, RefreshCw, Search, SlidersHorizontal, Sparkles, Square, Upload, Wand2, X,
@@ -33,7 +33,7 @@ import { SettingsModal, type SettingsTab, type UpdateStatus, type UpdateSummary 
 import { getDict, normalizeLang, type LanguageCode } from "./i18n";
 import { preprocessControlImage, prepareImageDataUrl, type ControlPreprocessor } from "./utils/imagePreprocess";
 import {
-  buildSmartModels, type AppConfig, type CatalogResponse, type CircularMode, type ComponentSlotId,
+  buildSmartModels, loraCompatStatus, type AppConfig, type CatalogResponse, type CircularMode, type ComponentSlotId,
   type DetailerCropProgress, type DetailerModelsResponse, type DetailerOptions, type DetectDetailerCropsResponse,
   type GalleryItem, type HiresOptions, type LoraIndexEntry, type LoraSelection, type ModelStatus,
   type PromptLayer, type PromptLayerJoiner, type ServerStatus, type SmartModelOption, type SngtooDocument, type UiPrefsPatch,
@@ -61,8 +61,6 @@ const REQUIRED_SLOTS: Partial<Record<string, string[]>> = {
   flux: ["clip_l", "t5xxl", "vae"], sd3: ["clip_l", "clip_g", "t5xxl", "vae"],
   anima: ["llm", "vae"], qwen: ["llm", "vae"], zimage: ["llm", "vae"], chroma: ["t5xxl", "vae"],
 };
-const KNOWN_LORA_BASES = new Set(["anima", "sdxl", "illustrious", "sd1"]);
-
 async function fetchAsDataUrl(url: string): Promise<string> {
   const blob = await fetch(url).then((r) => r.blob());
   return new Promise((resolve, reject) => {
@@ -798,8 +796,7 @@ export default function App() {
       const e = loraEntryByPath.get(l.path);
       if (!e) return false;
       if (e.missing) return true;
-      if (!KNOWN_LORA_BASES.has(e.baseModel)) return false;
-      return currentModel.family === "anima" ? e.baseModel !== "anima" : currentModel.family === "sdxl" ? e.baseModel !== "sdxl" && e.baseModel !== "illustrious" : false;
+      return loraCompatStatus(e.baseModel, currentModel.family) === "bad";
     });
     if (loraProblem) return pushError(`LoRA not available for this model: ${loraProblem.path.split(/[\\/]/).pop()?.replace(/\.safetensors$/i, "") ?? loraProblem.path}`);
 
@@ -1623,13 +1620,10 @@ export default function App() {
     void api.setLoraFavorite(path, favorite).catch((e) => { setLoraIndexError(String(e)); void loadLoraIndex(false); });
   }, [loadLoraIndex]);
 
-  const insertLoraTrigger = useCallback((trigger: string) => {
-    setPositiveLayers((prev) => {
-      const editable = [...prev].reverse().find((l) => l.enabled);
-      if (!editable) return [...prev.map((l) => ({ ...l, collapsed: true })), createPromptLayer(t.promptLayersPositiveDefault, trigger, { collapsed: false })];
-      return prev.map((l) => (l.id === editable.id ? { ...l, content: l.content.replace(/\s+$/, "") ? `${l.content.replace(/\s+$/, "")}, ${trigger}` : trigger } : l));
-    });
-  }, [t.promptLayersPositiveDefault]);
+  const handleLoraCoverChange = useCallback(async (path: string, coverPath: string | null) => {
+    await api.setLoraCover(path, coverPath);
+    await loadLoraIndex(false);
+  }, [loadLoraIndex]);
 
   const loraEntryByPath = useMemo(() => new Map(loraEntries.map((e) => [e.path, e])), [loraEntries]);
 
@@ -2249,6 +2243,11 @@ export default function App() {
                                   )}
                                   <span className={`flex min-w-0 flex-1 items-center gap-1 truncate text-xs font-semibold ${missing ? "text-fg-danger line-through" : enabled ? "text-fg" : "text-fg-subtle line-through"}`} title={missing ? `${l.path} — ${t.loraMissingHint}` : l.path}>
                                     {missing && <span className="shrink-0 text-fg-danger no-underline">⚠</span>}
+                                    {entry && !entry.missing && loraCompatStatus(entry.baseModel, currentModel?.family) === "bad" && (
+                                      <span role="img" aria-label={t.loraIncompatibleHint} title={t.loraIncompatibleHint} className="shrink-0 text-fg-warning no-underline">
+                                        <AlertTriangle aria-hidden="true" className="h-3 w-3" />
+                                      </span>
+                                    )}
                                     <span className="truncate">{displayName}</span>
                                   </span>
                                   {mergedPreviewOnly ? (
@@ -2993,7 +2992,7 @@ export default function App() {
           currentFamily={currentModel?.family} currentModelLabel={currentModel?.label} civitaiEnabled={civitaiEnabled}
           selectedLoras={selectedLoras} leftOpenDefault={config?.loraBrowserLeftOpen !== false} rightOpenDefault={config?.loraBrowserRightOpen !== false}
           onPanelPrefsChange={(leftOpen, rightOpen) => persistUiPrefs({ loraBrowserLeftOpen: leftOpen, loraBrowserRightOpen: rightOpen })}
-          onToggle={toggleLora} onInsertTrigger={insertLoraTrigger} onFavoriteChange={handleLoraFavorite}
+          onToggle={toggleLora} onCoverChange={handleLoraCoverChange} onFavoriteChange={handleLoraFavorite}
           onRefresh={() => void loadLoraIndex(true)} onClose={() => setShowLoraBrowser(false)}
         />
       )}

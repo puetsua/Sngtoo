@@ -26,6 +26,8 @@ export const api = {
   getLoraIndex: (force = false) => invoke<LoraIndex>("get_lora_index", { force }),
   getLoraThumbnail: (path: string) => invoke<string | null>("get_lora_thumbnail", { path }),
   setLoraFavorite: (path: string, favorite: boolean) => invoke<string[]>("set_lora_favorite", { path, favorite }),
+  setLoraCover: (path: string, coverPath: string | null) => invoke<void>("set_lora_cover", { path, coverPath }),
+  pickLoraCoverPath: (title: string) => invoke<string | null>("pick_lora_cover_path", { title }),
   getLoraCivitaiInfo: (path: string) => invoke<CivitaiInfo | null>("get_lora_civitai_info", { path }),
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
   submitGeneration: (req: GenerateRequest) => invoke<{ id: string; status: string }>("submit_generation", { req }),
