@@ -5,68 +5,27 @@ const cache = new Map<string, CivitaiInfo | null>();
 const pending = new Map<string, Promise<CivitaiInfo | null>>();
 const queue: (() => void)[] = [];
 let active = 0;
-const MAX_CONCURRENT = 2;
 
-function runNext() {
-  if (active >= MAX_CONCURRENT) return;
-  const job = queue.shift();
-  if (job) job();
-}
+export const getCachedCivitai = (path: string, key = path) => cache.get(key);
+export const clearCivitaiCache = () => cache.clear();
 
-export function getCachedCivitai(
-  path: string,
-  cacheKey: string = path,
-): CivitaiInfo | null | undefined {
-  return cache.get(cacheKey);
-}
-
-export function clearCivitaiCache() {
-  cache.clear();
-}
-
-export function fetchCivitaiInfo(
-  path: string,
-  cacheKey: string = path,
-): Promise<CivitaiInfo | null> {
-  if (cache.has(cacheKey)) return Promise.resolve(cache.get(cacheKey) ?? null);
-  const existing = pending.get(cacheKey);
+export function fetchCivitaiInfo(path: string, key = path): Promise<CivitaiInfo | null> {
+  if (cache.has(key)) return Promise.resolve(cache.get(key) ?? null);
+  const existing = pending.get(key);
   if (existing) return existing;
-
-  let resolveFn: (value: CivitaiInfo | null) => void = () => {};
   const promise = new Promise<CivitaiInfo | null>((resolve) => {
-    resolveFn = resolve;
+    const run = () => {
+      active++;
+      api.getLoraCivitaiInfo(path)
+        .then((info) => { if (info) cache.set(key, info); resolve(info); })
+        .catch(() => resolve(null))
+        .finally(() => { pending.delete(key); active--; if (active < 2) queue.shift()?.(); });
+    };
+    if (active < 2) run(); else queue.push(run);
   });
-  pending.set(cacheKey, promise);
-
-  const run = () => {
-    active++;
-    api
-      .getLoraCivitaiInfo(path)
-      .then((info) => {
-        // Null (disabled / not found) is not cached: re-enabling Civitai
-        // or replacing the file must be able to refetch.
-        if (info) cache.set(cacheKey, info);
-        resolveFn(info);
-      })
-      .catch(() => {
-        // Do not cache transient failures so a later attempt can retry.
-        resolveFn(null);
-      })
-      .finally(() => {
-        pending.delete(cacheKey);
-        active--;
-        runNext();
-      });
-  };
-
-  if (active < MAX_CONCURRENT) run();
-  else queue.push(run);
+  pending.set(key, promise);
   return promise;
 }
 
-export function civitaiImageUrl(url: string, width: number): string {
-  if (url.includes("/original=true/")) {
-    return url.replace("/original=true/", `/width=${width}/`);
-  }
-  return url;
-}
+export const civitaiImageUrl = (url: string, width: number) =>
+  url.includes("/original=true/") ? url.replace("/original=true/", `/width=${width}/`) : url;

@@ -1,0 +1,221 @@
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { X } from "lucide-react";
+
+export function ModalShell({
+  title,
+  icon,
+  closeLabel,
+  onClose,
+  widthClass = "w-[520px]",
+  maxHeightClass = "",
+  headerExtra,
+  footer,
+  alert = false,
+  backdropDismiss = true,
+  children,
+}: {
+  title: string;
+  icon?: ReactNode;
+  closeLabel: string;
+  onClose: () => void;
+  widthClass?: string;
+  maxHeightClass?: string;
+  headerExtra?: ReactNode;
+  footer?: ReactNode;
+  alert?: boolean;
+  backdropDismiss?: boolean;
+  children: ReactNode;
+}) {
+  const titleId = useId();
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim backdrop-blur-xs"
+      onClick={backdropDismiss ? onClose : undefined}
+    >
+      <div
+        role={alert ? "alertdialog" : "dialog"}
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className={`flex max-w-[92vw] flex-col rounded-overlay border border-line-subtle bg-raised shadow-2xl ${widthClass} ${maxHeightClass}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line-subtle px-5 py-3.5">
+          <div className="flex min-w-0 items-center gap-2">
+            {icon}
+            <h2 id={titleId} className="truncate text-sm font-semibold text-fg-strong">{title}</h2>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {headerExtra}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={closeLabel}
+              className="ds-focus-ring inline-flex h-control-sm w-control-sm items-center justify-center rounded-control text-fg-muted hover:bg-state-hover hover:text-fg-strong"
+            >
+              <X aria-hidden="true" className="h-icon-md w-icon-md" />
+            </button>
+          </div>
+        </div>
+        {children}
+        {footer && (
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line-subtle px-5 py-3.5">
+            {footer}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function SliderField({
+  label,
+  valueText,
+  value,
+  min,
+  max,
+  step = 1,
+  onChange,
+  hint,
+  className = "",
+}: {
+  label: string;
+  valueText?: ReactNode;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  onChange: (next: number) => void;
+  hint?: string;
+  className?: string;
+}) {
+  return (
+    <div className={className}>
+      <div className="mb-1 flex justify-between text-xs">
+        <span className="text-fg-muted">{label}</span>
+        <span className="font-mono text-fg">{valueText ?? value}</span>
+      </div>
+      <input
+        type="range"
+        aria-label={label}
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="ds-focus-ring h-control-sm w-full cursor-pointer"
+      />
+      {hint && <div className="text-2xs text-fg-subtle">{hint}</div>}
+    </div>
+  );
+}
+
+export function SegmentedControl<T extends string>({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+  className = "",
+  buttonClassName = "",
+}: {
+  options: ReadonlyArray<{ value: T; label: ReactNode; title?: string; disabled?: boolean }>;
+  value: T;
+  onChange: (next: T) => void;
+  ariaLabel?: string;
+  className?: string;
+  buttonClassName?: string;
+}) {
+  return (
+    <div role="radiogroup" aria-label={ariaLabel} className={`flex rounded-control border border-line-subtle bg-sunken p-0.5 ${className}`}>
+      {options.map((o) => {
+        const active = value === o.value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            title={o.title}
+            disabled={o.disabled}
+            onClick={() => onChange(o.value)}
+            className={`ds-focus-ring flex-1 rounded-chip px-2 py-1 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+              active ? "bg-accent-soft text-fg-strong" : "text-fg-muted hover:bg-state-hover hover:text-fg"
+            } ${buttonClassName}`}
+          >
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function DraftNumberInput({
+  value,
+  onChange,
+  min,
+  max,
+  step = 1,
+  decimals = 0,
+  allowNegative = false,
+  ariaLabel,
+  className = "ds-focus-ring w-14 rounded-chip border border-line-control bg-sunken px-1.5 py-0.5 text-right font-mono text-xs text-fg-accent",
+}: {
+  value: number;
+  onChange: (next: number) => void;
+  min: number;
+  max: number;
+  step?: number;
+  decimals?: number;
+  allowNegative?: boolean;
+  ariaLabel: string;
+  className?: string;
+}) {
+  const fmt = (n: number) => (decimals > 0 ? n.toFixed(decimals) : String(n));
+  const [text, setText] = useState(() => fmt(value));
+  const [focused, setFocused] = useState(false);
+  const cancelRef = useRef(false);
+
+  useEffect(() => { if (!focused) setText(fmt(value)); }, [value, focused, decimals]);
+
+  const commit = (raw: string) => {
+    const trimmed = raw.trim();
+    const re = decimals > 0
+      ? (allowNegative ? /^-?(\d+\.?\d*|\.\d+)$/ : /^(\d+\.?\d*|\.\d+)$/)
+      : (allowNegative ? /^-?\d+$/ : /^\d+$/);
+    if (re.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (Number.isFinite(parsed)) {
+        const clamped = Math.min(max, Math.max(min, parsed));
+        const snapped = decimals > 0
+          ? Math.round(clamped * 10 ** decimals) / 10 ** decimals
+          : Math.round(clamped / step) * step;
+        const final = Math.min(max, Math.max(min, snapped));
+        onChange(final);
+        setText(fmt(final));
+        return;
+      }
+    }
+    setText(fmt(value));
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode={decimals > 0 ? "decimal" : "numeric"}
+      aria-label={ariaLabel}
+      value={text}
+      onFocus={(e) => { setFocused(true); e.currentTarget.select(); }}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => {
+        setFocused(false);
+        if (cancelRef.current) { cancelRef.current = false; setText(fmt(value)); return; }
+        commit(text);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        else if (e.key === "Escape") { cancelRef.current = true; setText(fmt(value)); e.currentTarget.blur(); }
+      }}
+      className={className}
+    />
+  );
+}

@@ -146,14 +146,13 @@ try {
   // restore disabled or no session it stays on the normal welcome screen.
   await poll(
     "app mounted",
-    `return !!window.__TAURI_INTERNALS__?.invoke && (document.body.innerText.includes('文生圖') || document.body.innerText.includes('新增檔案') || document.body.innerText.includes('正在還原上次的工作...'));`,
+    `return !!window.__TAURI_INTERNALS__?.invoke && (document.body.innerText.includes('文生圖') || document.body.innerText.includes('新增檔案') || document.body.innerText.includes('正在還原上次的工作'));`,
   );
   await poll(
     "welcome or workspace ready",
     `(() => { const txt = document.body.innerText; return (txt.includes('文生圖') && !!document.querySelector('[role=tab]')) || (document.querySelector('[data-restore-loading]') === null && txt.includes('新增檔案')); })()`,
     30000,
   );
-  // Only the normal welcome screen needs a fresh workspace created.
   await exec(`(() => {
     if (document.querySelector('[role=tab]')) return true;
     const b = [...document.querySelectorAll('button')].find(x => x.textContent.includes('新增檔案'));
@@ -870,7 +869,7 @@ try {
     if (lightboxOpen) {
       await exec(`(() => {
         const overlay = document.querySelector('.fixed.inset-0.z-50');
-        const btn = overlay && overlay.querySelector('button[aria-label="Close"]');
+        const btn = overlay && overlay.querySelector('button[aria-label="Close"], button[aria-label="關閉"], button[aria-label="閉じる"]');
         if (btn) btn.click(); else overlay?.click();
         return true;
       })()`);

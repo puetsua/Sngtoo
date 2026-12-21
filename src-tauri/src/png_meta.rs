@@ -1,17 +1,10 @@
-//! Embed / extract Sngtoo generation metadata directly inside PNG files.
-//!
-//! Metadata is stored as an uncompressed UTF-8 `iTXt` chunk with the keyword
-//! [`META_KEYWORD`], placed right after `IHDR` so it can be read without
-//! scanning image data. Older images that still have a companion `.json`
-//! file are supported transparently via [`read_meta_for_image`].
+//! Embed / extract Sngtoo generation metadata directly inside PNG `iTXt` chunks.
 
+use crate::pipeline::GenerationMeta;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use crate::pipeline::GenerationMeta;
-
 pub const META_KEYWORD: &str = "sngtoo";
-
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
 
 fn crc32(chunk_type: &[u8], data: &[u8]) -> u32 {
@@ -27,10 +20,9 @@ fn crc32(chunk_type: &[u8], data: &[u8]) -> u32 {
         }
         t
     });
-    let mut crc = 0xFFFF_FFFFu32;
-    for &b in chunk_type.iter().chain(data.iter()) {
-        crc = table[((crc ^ b as u32) & 0xFF) as usize] ^ (crc >> 8);
-    }
+    let crc = chunk_type.iter().chain(data).fold(0xFFFF_FFFFu32, |c, &b| {
+        table[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8)
+    });
     crc ^ 0xFFFF_FFFF
 }
 
@@ -41,54 +33,37 @@ fn push_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&crc32(chunk_type, data).to_be_bytes());
 }
 
-/// Returns the keyword of a tEXt / iTXt / zTXt chunk payload.
 fn text_keyword(data: &[u8]) -> &[u8] {
-    let end = data.iter().position(|&b| b == 0).unwrap_or(data.len());
-    &data[..end]
+    &data[..data.iter().position(|&b| b == 0).unwrap_or(data.len())]
 }
 
-/// Decode the text of an uncompressed iTXt payload (or a tEXt payload).
 fn decode_text_chunk(chunk_type: &[u8], data: &[u8]) -> Option<String> {
-    let kw_end = data.iter().position(|&b| b == 0)?;
-    let rest = &data[kw_end + 1..];
+    let rest = &data[data.iter().position(|&b| b == 0)? + 1..];
     match chunk_type {
         b"tEXt" => Some(rest.iter().map(|&b| b as char).collect()),
-        b"iTXt" => {
-            // compression flag, compression method, language\0, translated keyword\0, text
-            if rest.len() < 2 || rest[0] != 0 {
-                return None; // compressed iTXt not produced by us; skip
+        b"iTXt" if rest.len() >= 2 && rest[0] == 0 => {
+            let mut after = &rest[2..];
+            for _ in 0..2 {
+                after = &after[after.iter().position(|&b| b == 0)? + 1..];
             }
-            let after = &rest[2..];
-            let lang_end = after.iter().position(|&b| b == 0)?;
-            let after = &after[lang_end + 1..];
-            let tk_end = after.iter().position(|&b| b == 0)?;
-            String::from_utf8(after[tk_end + 1..].to_vec()).ok()
+            String::from_utf8(after.to_vec()).ok()
         }
         _ => None,
     }
 }
 
-/// Returns a new PNG byte buffer with `json` embedded as an iTXt chunk.
-/// Any previous Sngtoo chunk is replaced. Returns `None` if the input is not
-/// a well-formed PNG.
 pub fn embed_json(png: &[u8], json: &str) -> Option<Vec<u8>> {
     if png.len() < 8 || png[..8] != PNG_SIGNATURE {
         return None;
     }
     let mut itxt = Vec::with_capacity(META_KEYWORD.len() + 5 + json.len());
     itxt.extend_from_slice(META_KEYWORD.as_bytes());
-    itxt.push(0); // keyword terminator
-    itxt.push(0); // compression flag: uncompressed
-    itxt.push(0); // compression method
-    itxt.push(0); // language tag (empty)
-    itxt.push(0); // translated keyword (empty)
+    itxt.extend_from_slice(&[0, 0, 0, 0, 0]);
     itxt.extend_from_slice(json.as_bytes());
 
     let mut out = Vec::with_capacity(png.len() + itxt.len() + 12);
     out.extend_from_slice(&PNG_SIGNATURE);
-    let mut pos = 8usize;
-    let mut inserted = false;
-    let mut saw_iend = false;
+    let (mut pos, mut inserted, mut saw_iend) = (8usize, false, false);
     while pos + 12 <= png.len() {
         let len = u32::from_be_bytes(png[pos..pos + 4].try_into().ok()?) as usize;
         let end = pos.checked_add(12)?.checked_add(len)?;
@@ -112,14 +87,9 @@ pub fn embed_json(png: &[u8], json: &str) -> Option<Vec<u8>> {
             break;
         }
     }
-    if inserted && saw_iend {
-        Some(out)
-    } else {
-        None
-    }
+    (inserted && saw_iend).then_some(out)
 }
 
-/// Reads the embedded Sngtoo JSON from a PNG file without loading image data.
 pub fn read_embedded_json(path: &Path) -> Option<String> {
     let mut f = std::fs::File::open(path).ok()?;
     let mut sig = [0u8; 8];
@@ -136,7 +106,7 @@ pub fn read_embedded_json(path: &Path) -> Option<String> {
             b"iTXt" | b"tEXt" if len <= 16 * 1024 * 1024 => {
                 let mut data = vec![0u8; len];
                 f.read_exact(&mut data).ok()?;
-                f.seek(SeekFrom::Current(4)).ok()?; // CRC
+                f.seek(SeekFrom::Current(4)).ok()?;
                 if text_keyword(&data) == META_KEYWORD.as_bytes() {
                     return decode_text_chunk(&ctype, &data);
                 }
@@ -149,17 +119,14 @@ pub fn read_embedded_json(path: &Path) -> Option<String> {
     }
 }
 
-/// Loads generation metadata for an image: embedded PNG chunk first, then the
-/// legacy companion `.json` file.
 pub fn read_meta_for_image(path: &Path) -> Option<GenerationMeta> {
-    if let Some(meta) = read_embedded_json(path)
+    read_embedded_json(path)
         .and_then(|s| serde_json::from_str::<GenerationMeta>(&s).ok())
-    {
-        return Some(meta);
-    }
-    std::fs::read_to_string(path.with_extension("json"))
-        .ok()
-        .and_then(|s| serde_json::from_str::<GenerationMeta>(&s).ok())
+        .or_else(|| {
+            std::fs::read_to_string(path.with_extension("json"))
+                .ok()
+                .and_then(|s| serde_json::from_str::<GenerationMeta>(&s).ok())
+        })
 }
 
 #[cfg(test)]
@@ -168,11 +135,7 @@ mod tests {
 
     fn tiny_png() -> Vec<u8> {
         let img = image::RgbaImage::from_pixel(2, 2, image::Rgba([1, 2, 3, 255]));
-        let mut buf = std::io::Cursor::new(Vec::new());
-        image::DynamicImage::ImageRgba8(img)
-            .write_to(&mut buf, image::ImageFormat::Png)
-            .unwrap();
-        buf.into_inner()
+        crate::util::encode_png_bytes(&image::DynamicImage::ImageRgba8(img)).unwrap()
     }
 
     #[test]
@@ -181,7 +144,6 @@ mod tests {
         let first = embed_json(&png, r#"{"a":"一"}"#).unwrap();
         let second = embed_json(&first, r#"{"b":2}"#).unwrap();
         image::load_from_memory(&second).expect("still a valid PNG");
-
         let dir = std::env::temp_dir().join(format!("sngtoo_pngmeta_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("t.png");
