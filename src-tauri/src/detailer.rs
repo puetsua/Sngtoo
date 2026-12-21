@@ -1,4 +1,5 @@
 use crate::config::AppConfig;
+#[cfg(windows)]
 use crate::engine::CREATE_NO_WINDOW;
 use crate::util::{encode_png_bytes, load_onnx_model};
 use base64::Engine as _;
@@ -255,12 +256,14 @@ pub fn detect_boxes(img: &DynamicImage, onnx_path: &Path, conf_threshold: f32, m
     if shape.len() == 3 && (shape[1] >= 5 || shape[2] >= 5) {
         let ch_first = shape[1] >= 5 && shape[2] > shape[1];
         let (channels, anchors) = if ch_first { (shape[1], shape[2]) } else { (shape[2], shape[1]) };
-        let at = |c: usize, i: usize| if ch_first { out[[0, c, i]] } else { out[[0, i, c]] };
-        for i in 0..anchors {
-            let score = (4..channels).map(|c| at(c, i)).fold(0.0f32, f32::max);
-            if score >= conf_threshold {
-                if let Some(b) = DetectedBox::from_center(at(0, i), at(1, i), at(2, i), at(3, i), pad_x, pad_y, scale, orig_w, orig_h, score) {
-                    cands.push((b, ()));
+        if channels >= 5 {
+            let at = |c: usize, i: usize| if ch_first { out[[0, c, i]] } else { out[[0, i, c]] };
+            for i in 0..anchors {
+                let score = (4..channels).map(|c| at(c, i)).fold(0.0f32, f32::max);
+                if score >= conf_threshold {
+                    if let Some(b) = DetectedBox::from_center(at(0, i), at(1, i), at(2, i), at(3, i), pad_x, pad_y, scale, orig_w, orig_h, score) {
+                        cands.push((b, ()));
+                    }
                 }
             }
         }

@@ -266,8 +266,8 @@ export function InpaintCanvas({
       ctx.clearRect(0, 0, strokesRef.current.width, strokesRef.current.height);
       ctx.putImageData(out, pad.left, pad.top);
       renderOverlay(pad, n.w, n.h, inv); emitExport(reqImg, pad, inv, f);
-    } catch (e) { setAutoMaskError(String(e)); }
-    finally { setAutoMaskBusy(false); }
+    } catch (e) { if (maskReqRef.current === tok) setAutoMaskError(String(e)); }
+    finally { if (maskReqRef.current === tok) setAutoMaskBusy(false); }
   };
 
   const handleFile = useCallback((file: File) => readImageFile(file, onUploadImage), [onUploadImage]);
@@ -403,6 +403,7 @@ export function InpaintCanvas({
             onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); pushUndo(); setDrawing(true); const pt = getCanvasPoint(overlayRef.current!, e); lastPos.current = pt; strokeAt(pt.x, pt.y, null); }}
             onPointerMove={(e) => { if (!drawing) return; const pt = getCanvasPoint(overlayRef.current!, e); strokeAt(pt.x, pt.y, lastPos.current); lastPos.current = pt; }}
             onPointerUp={() => { if (!drawing) return; setDrawing(false); lastPos.current = null; emitExport(imgRef.current, padding, invertMask, maskFeather); }}
+            onPointerCancel={() => { if (!drawing) return; setDrawing(false); lastPos.current = null; emitExport(imgRef.current, padding, invertMask, maskFeather); }}
             className="absolute inset-0 h-full w-full cursor-crosshair rounded-card"
           />
         </div>

@@ -63,7 +63,10 @@ export function ImageLightbox({
   };
 
   return (
-    <div ref={overlayRef} role="dialog" aria-modal="true" aria-label={item.fileName} className="fixed inset-0 z-50 flex flex-col bg-scrim backdrop-blur-xs" onClick={onClose}>
+    <div ref={overlayRef} role="dialog" aria-modal="true" aria-label={item.fileName} className="fixed inset-0 z-50 flex flex-col bg-scrim backdrop-blur-xs"
+      onPointerDown={() => { dragOrigin.current.moved = false; }}
+      onClick={() => { if (dragOrigin.current.moved) { dragOrigin.current.moved = false; return; } onClose(); }}
+    >
       <div className="flex h-11 shrink-0 items-center justify-between gap-4 border-b border-line-subtle bg-canvas px-4" onClick={(e) => e.stopPropagation()}>
         <div className="flex min-w-0 items-center gap-2.5 text-xs">
           <span className="truncate font-medium text-fg-strong">{item.fileName}</span>

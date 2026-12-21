@@ -17,8 +17,7 @@ pub fn is_sngtoo_path(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("sngtoo"))
 }
 
-/// Crash-safe atomic write via a unique sibling temp file, with direct-write fallback.
-pub fn write_atomic(path: &Path, content: &[u8]) -> Result<(), String> {
+fn write_atomic_inner(path: &Path, content: &[u8], allow_fallback: bool) -> Result<(), String> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create folder {}: {e}", parent.display()))?;
@@ -32,10 +31,23 @@ pub fn write_atomic(path: &Path, content: &[u8]) -> Result<(), String> {
     }
     if let Err(rename_err) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
+        if !allow_fallback {
+            return Err(format!("Failed to replace {} atomically: {rename_err}", path.display()));
+        }
         std::fs::write(path, content)
             .map_err(|e| format!("Failed to save {} (rename: {rename_err}; write: {e})", path.display()))?;
     }
     Ok(())
+}
+
+/// Crash-safe atomic write via a unique sibling temp file, with direct-write fallback.
+pub fn write_atomic(path: &Path, content: &[u8]) -> Result<(), String> {
+    write_atomic_inner(path, content, true)
+}
+
+/// Strict atomic replace via a unique sibling temp file; never truncates the target on rename failure.
+pub fn write_atomic_strict(path: &Path, content: &[u8]) -> Result<(), String> {
+    write_atomic_inner(path, content, false)
 }
 
 pub fn decode_base64_bytes(input: &str) -> Result<Vec<u8>, String> {

@@ -570,7 +570,10 @@ pub async fn reveal_file(file_path: String) -> Result<(), String> {
 pub async fn get_launch_file() -> Result<Option<String>, String> { Ok(find_launch_sngtoo_file()) }
 
 async fn pick_sngtoo_path(window: tauri::Window, state: State<'_, AppState>, save: bool, default_name: Option<String>, default_dir: Option<String>) -> Result<Option<String>, String> {
-    let dir = default_dir.filter(|d| !d.trim().is_empty()).or_else(|| state.config.try_lock().ok().map(|c| c.output_dir.clone()));
+    let dir = match default_dir.filter(|d| !d.trim().is_empty()) {
+        Some(d) => Some(d),
+        None => Some(state.config.lock().await.output_dir.clone()),
+    };
     #[cfg(windows)]
     let hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
     #[cfg(not(windows))]

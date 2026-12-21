@@ -90,14 +90,6 @@ pub fn embed_json(png: &[u8], json: &str) -> Option<Vec<u8>> {
     (inserted && saw_iend).then_some(out)
 }
 
-pub fn write_png_with_meta(path: &Path, png_bytes: &[u8], meta: &GenerationMeta) -> Result<(), String> {
-    let embedded = serde_json::to_string(meta)
-        .ok()
-        .and_then(|json| embed_json(png_bytes, &json));
-    std::fs::write(path, embedded.as_deref().unwrap_or(png_bytes))
-        .map_err(|e| format!("Write failed ({}): {e}", path.display()))
-}
-
 pub fn read_embedded_json(path: &Path) -> Option<String> {
     let mut f = std::fs::File::open(path).ok()?;
     let mut sig = [0u8; 8];

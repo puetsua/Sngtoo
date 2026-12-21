@@ -1451,7 +1451,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing) return;
       const mod = (e.ctrlKey || e.metaKey) && !e.altKey, key = e.key.toLowerCase();
-      const modalOpen = showSettings || showMcp || showUpdateModal || lightboxOpen || Boolean(promptViewerItem) || Boolean(closeConfirmTabId) || closeWindowConfirm;
+      const modalOpen = showSettings || showLoraBrowser || showMcp || showUpdateModal || lightboxOpen || Boolean(promptViewerItem) || Boolean(closeConfirmTabId) || closeWindowConfirm;
       const target = e.target as HTMLElement | null;
       const inOtherField = target !== promptTextareaRef.current && target !== negativeTextareaRef.current && isEditable(target);
       const hasDoc = tabsRef.current.length > 0;
@@ -1469,10 +1469,12 @@ export default function App() {
       } else if (e.key === "Escape") {
         if (closeWindowConfirm) { if (!savingDocRef.current) setCloseWindowConfirm(false); return; }
         if (closeConfirmTabId) { if (!savingDocRef.current) setCloseConfirmTabId(null); return; }
+        if (showUpdateModal) { if (updateStatus !== "downloading" && updateStatus !== "installing") setShowUpdateModal(false); return; }
+        if (showLoraBrowser) return;
         if (promptViewerItem) return setPromptViewerItem(null);
         const hadPop = showComponents || showMcp || showPromptHelp || openMenu !== null || contextMenu !== null;
         setShowComponents(false); setShowMcp(false); setShowPromptHelp(false); setOpenMenu(null); setContextMenu(null);
-        if (!hadPop && !lightboxOpen && !showSettings && !showUpdateModal && !isEditable(target) && !isBusy && (activeItem || previewB64) && mode !== "gallery") {
+        if (!hadPop && !lightboxOpen && !showSettings && !isEditable(target) && !isBusy && (activeItem || previewB64) && mode !== "gallery") {
           setActiveItem(null); setPreviewB64(null);
         }
       }
@@ -1481,7 +1483,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [
     handleGenerate, handleSaveDocument, handleOpenDocument, handleNewDocument, handleUndo, handleRedo, requestCloseTab, cycleTab, reopenClosedTab,
-    mode, activeItem, previewB64, isBusy, lightboxOpen, showSettings, showUpdateModal, closeConfirmTabId, closeWindowConfirm, showComponents, showMcp, showPromptHelp, promptViewerItem, openMenu, contextMenu,
+    mode, activeItem, previewB64, isBusy, lightboxOpen, showSettings, showLoraBrowser, showUpdateModal, updateStatus, closeConfirmTabId, closeWindowConfirm, showComponents, showMcp, showPromptHelp, promptViewerItem, openMenu, contextMenu,
   ]);
 
   useEffect(() => {

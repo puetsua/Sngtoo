@@ -394,12 +394,13 @@ export function DraftStudioCanvas({
             onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); sketchLoadTokenRef.current += 1; pushSketchUndo(); setSketchDrawing(true); const pt = getCanvasPoint(sketchCanvasRef.current!, e); sketchLastPos.current = pt; strokeSketch(pt.x, pt.y, null); }}
             onPointerMove={(e) => { if (!sketchDrawing) return; const pt = getCanvasPoint(sketchCanvasRef.current!, e); strokeSketch(pt.x, pt.y, sketchLastPos.current); sketchLastPos.current = pt; }}
             onPointerUp={() => { if (!sketchDrawing) return; setSketchDrawing(false); sketchLastPos.current = null; if (sketchCanvasRef.current) exportSketch(sketchCanvasRef.current); }}
+            onPointerCancel={() => { if (!sketchDrawing) return; setSketchDrawing(false); sketchLastPos.current = null; if (sketchCanvasRef.current) exportSketch(sketchCanvasRef.current); }}
             style={{ aspectRatio: `${exportW} / ${exportH}`, display: sourceMode === "sketch" && !controlPreviewActive ? undefined : "none" }}
             className="max-h-full max-w-full cursor-crosshair touch-none rounded-card border border-line-strong shadow-xl"
           />
           <canvas
             ref={poseCanvasRef}
-            onPointerDown={handlePoseDown} onPointerMove={handlePoseMove} onPointerUp={() => setDragTarget(null)}
+            onPointerDown={handlePoseDown} onPointerMove={handlePoseMove} onPointerUp={() => setDragTarget(null)} onPointerCancel={() => setDragTarget(null)}
             style={{ aspectRatio: `${exportW} / ${exportH}`, display: sourceMode === "openpose" && !controlPreviewActive ? undefined : "none" }}
             className="max-h-full max-w-full cursor-grab touch-none rounded-card border border-line-strong shadow-xl active:cursor-grabbing"
           />

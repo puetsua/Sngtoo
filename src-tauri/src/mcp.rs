@@ -8,7 +8,7 @@ use crate::pipeline::{
     fetch_resolved_models, run_full_generation_sync, run_refine_pipeline, GenerateRequest,
     HiresOptions, LoraSelection, RefineParams, ResolvedModelInfo,
 };
-use crate::util::{default_true, get_json};
+use crate::util::get_json;
 use base64::Engine as _;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
@@ -144,12 +144,9 @@ pub fn tool_definitions() -> Value {
 #[derive(Deserialize)]
 struct McpLoraArg {
     path: String,
-    #[serde(default = "default_lora_mult")]
-    multiplier: f32,
-    #[serde(default = "default_true")]
-    enabled: bool,
+    multiplier: Option<f32>,
+    enabled: Option<bool>,
 }
-fn default_lora_mult() -> f32 { 0.8 }
 
 #[derive(Deserialize)]
 struct McpGenerateArgs {
@@ -164,24 +161,20 @@ struct McpGenerateArgs {
     scheduler: Option<String>,
     seed: Option<i64>,
     batch_count: Option<u32>,
-    #[serde(default)]
-    loras: Vec<McpLoraArg>,
+    loras: Option<Vec<McpLoraArg>>,
     init_image_path: Option<String>,
     strength: Option<f32>,
     control_image_path: Option<String>,
     control_net: Option<String>,
     control_type: Option<String>,
     control_strength: Option<f32>,
-    #[serde(default)]
-    hires_fix: bool,
+    hires_fix: Option<bool>,
     hires_upscaler: Option<String>,
     hires_scale: Option<f32>,
     hires_steps: Option<u32>,
     hires_denoise: Option<f32>,
-    #[serde(default)]
-    face_fix: bool,
-    #[serde(default)]
-    hand_fix: bool,
+    face_fix: Option<bool>,
+    hand_fix: Option<bool>,
     vae_tiling: Option<bool>,
     circular_mode: Option<String>,
 }
@@ -192,10 +185,8 @@ struct McpRefineArgs {
     prompt: Option<String>,
     negative_prompt: Option<String>,
     model: Option<String>,
-    #[serde(default)]
-    face_fix: bool,
-    #[serde(default)]
-    hand_fix: bool,
+    face_fix: Option<bool>,
+    hand_fix: Option<bool>,
     upscaler: Option<String>,
     denoising_strength: Option<f32>,
 }
@@ -276,20 +267,22 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
             let negative_prompt = a.negative_prompt.unwrap_or_else(|| "lowres, bad anatomy, bad hands, worst quality, low quality, blurry".into());
             let (width, height) = (a.width.unwrap_or(832), a.height.unwrap_or(1216));
             let steps = a.steps.unwrap_or(chosen.default_steps);
-            let loras: Vec<LoraSelection> = a.loras.into_iter().map(|l| LoraSelection { path: l.path, multiplier: l.multiplier, enabled: l.enabled }).collect();
+            let loras: Vec<LoraSelection> = a.loras.unwrap_or_default().into_iter().map(|l| LoraSelection {
+                path: l.path, multiplier: l.multiplier.unwrap_or(0.8), enabled: l.enabled.unwrap_or(true),
+            }).collect();
             let init_image = read_file_b64(a.init_image_path.as_deref(), "init_image_path")?;
             let control_image = read_file_b64(a.control_image_path.as_deref(), "control_image_path")?;
-            let hires = a.hires_fix.then(|| HiresOptions {
+            let hires = a.hires_fix.unwrap_or(false).then(|| HiresOptions {
                 enabled: true, upscaler: a.hires_upscaler.unwrap_or_else(|| "Latent".into()),
                 scale: a.hires_scale.unwrap_or(1.5), steps: a.hires_steps.unwrap_or(14),
                 denoising_strength: a.hires_denoise.unwrap_or(0.45), upscale_tile_size: 128,
             });
-            let face_fix = a.face_fix.then(|| {
+            let face_fix = a.face_fix.unwrap_or(false).then(|| {
                 let mut o = DetailerOptions::default_with(true, 0.35, 0.38, 16, 1.55, 768, 3);
                 o.model = installed_detailer_model(&cfg, "face");
                 o
             });
-            let hand_fix = a.hand_fix.then(|| {
+            let hand_fix = a.hand_fix.unwrap_or(false).then(|| {
                 let mut o = DetailerOptions::default_with(true, 0.30, 0.42, 18, 1.75, 768, 4);
                 o.model = installed_detailer_model(&cfg, "hand");
                 o
@@ -364,7 +357,8 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
             let src = PathBuf::from(&a.image_path);
             if !src.exists() { return Err(format!("Image not found: {}", a.image_path)); }
             let upscaler = a.upscaler.as_deref().unwrap_or("");
-            if !a.face_fix && !a.hand_fix && upscaler.is_empty() {
+            let (face_on, hand_on) = (a.face_fix.unwrap_or(false), a.hand_fix.unwrap_or(false));
+            if !face_on && !hand_on && upscaler.is_empty() {
                 return Err("Enable at least one of face_fix, hand_fix, or upscaler.".into());
             }
             let existing = crate::png_meta::read_meta_for_image(&src);
@@ -381,7 +375,7 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
                 existing.as_ref().map_or_else(|| "anima".into(), |m| m.recipe.clone()),
                 existing.as_ref().map(|m| m.model_slots.clone()).unwrap_or_default(),
             );
-            if a.face_fix || a.hand_fix {
+            if face_on || hand_on {
                 let models = fetch_resolved_models(&base, &ctx.client).await?;
                 let chosen = if let Some(req_m) = a.model.as_deref().filter(|s| !s.is_empty()) {
                     let needle = req_m.to_lowercase();
@@ -394,12 +388,12 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
                 if let Some(m) = chosen { (model_label, recipe, slots) = (m.name, m.recipe, m.slots); }
             }
             let denoise = a.denoising_strength.unwrap_or(0.38);
-            let face_fix = a.face_fix.then(|| {
+            let face_fix = face_on.then(|| {
                 let mut o = DetailerOptions::default_with(true, 0.35, denoise, 16, 1.55, 768, 3);
                 o.model = existing.as_ref().and_then(|m| m.face_fix.as_ref()?.model.clone()).or_else(|| installed_detailer_model(&cfg, "face"));
                 o
             });
-            let hand_fix = a.hand_fix.then(|| {
+            let hand_fix = hand_on.then(|| {
                 let mut o = DetailerOptions::default_with(true, 0.30, (denoise + 0.04).min(0.6), 18, 1.75, 768, 4);
                 o.model = existing.as_ref().and_then(|m| m.hand_fix.as_ref()?.model.clone()).or_else(|| installed_detailer_model(&cfg, "hand"));
                 o
@@ -629,5 +623,30 @@ mod tests {
     fn validates_loopback_host_headers() {
         for h in ["127.0.0.1:17861", "localhost:17861", "LOCALHOST", "[::1]:17861"] { assert!(is_allowed_host(h)); }
         for h in ["evil.example:17861", "127.0.0.1.evil.example", ""] { assert!(!is_allowed_host(h)); }
+    }
+
+    #[test]
+    fn accepts_null_optional_mcp_args() {
+        let gen: super::McpGenerateArgs = serde_json::from_value(serde_json::json!({
+            "prompt": "1girl",
+            "loras": null,
+            "hires_fix": null,
+            "face_fix": null,
+            "hand_fix": null,
+        })).expect("generate args should accept nulls");
+        assert!(gen.loras.is_none() && gen.hires_fix.is_none());
+
+        let gen_lora: super::McpGenerateArgs = serde_json::from_value(serde_json::json!({
+            "prompt": "1girl",
+            "loras": [{ "path": "a.safetensors", "multiplier": null, "enabled": null }],
+        })).expect("lora arg should accept nulls");
+        assert_eq!(gen_lora.loras.unwrap().len(), 1);
+
+        let ref_args: super::McpRefineArgs = serde_json::from_value(serde_json::json!({
+            "image_path": "a.png",
+            "face_fix": null,
+            "hand_fix": null,
+        })).expect("refine args should accept nulls");
+        assert!(ref_args.face_fix.is_none() && ref_args.hand_fix.is_none());
     }
 }

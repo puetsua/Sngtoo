@@ -2,7 +2,7 @@ use crate::config::AppConfig;
 use crate::detailer::{
     run_detailer_pass, upscale_with_sd_cli, DetailerContext, DetailerOptions, DetailerProgressFn,
 };
-use crate::util::{default_true, encode_png_bytes, get_json, write_atomic};
+use crate::util::{default_true, encode_png_bytes, get_json, write_atomic_strict};
 use base64::Engine as _;
 use chrono::Local;
 use serde::{Deserialize, Serialize};
@@ -910,14 +910,18 @@ pub async fn run_refine_pipeline(
 
     let upscaler_name = p.upscaler.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "None");
     let (final_bytes, upscaled_with) = if let Some(up) = upscaler_name {
-        let ts = Local::now().timestamp_millis();
-        let (tmp_in, tmp_out) = (PathBuf::from(&cfg.output_dir).join(format!("_tmp_up_in_{ts}.png")), PathBuf::from(&cfg.output_dir).join(format!("_tmp_up_out_{ts}.png")));
+        static TMP_UP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let tag = format!("{}_{}_{}", Local::now().timestamp_millis(), std::process::id(), TMP_UP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        let (tmp_in, tmp_out) = (PathBuf::from(&cfg.output_dir).join(format!("_tmp_up_in_{tag}.png")), PathBuf::from(&cfg.output_dir).join(format!("_tmp_up_out_{tag}.png")));
         let _ = std::fs::create_dir_all(&cfg.output_dir);
         cur_img.save(&tmp_in).map_err(|e| format!("Failed to write temp upscale input: {e}"))?;
         let res = upscale_with_sd_cli(cfg, &tmp_in, &tmp_out, up, p.upscale_tile_size).await;
         let _ = std::fs::remove_file(&tmp_in);
-        res?;
-        let bytes = std::fs::read(&tmp_out).map_err(|e| e.to_string())?;
+        if let Err(e) = res {
+            let _ = std::fs::remove_file(&tmp_out);
+            return Err(e);
+        }
+        let bytes = std::fs::read(&tmp_out).map_err(|e| { let _ = std::fs::remove_file(&tmp_out); e.to_string() })?;
         let _ = std::fs::remove_file(&tmp_out);
         (bytes, Some(up.to_string()))
     } else {
@@ -978,7 +982,7 @@ pub async fn run_refine_pipeline(
     let item = if p.delete_source && in_output {
         let meta_json = serde_json::to_string(&meta).map_err(|e| e.to_string())?;
         let embedded = crate::png_meta::embed_json(&final_bytes, &meta_json);
-        write_atomic(&src_path, embedded.as_deref().unwrap_or(&final_bytes))?;
+        write_atomic_strict(&src_path, embedded.as_deref().unwrap_or(&final_bytes))?;
         if embedded.is_none() {
             let _ = std::fs::write(src_path.with_extension("json"), serde_json::to_string_pretty(&meta).unwrap_or_default());
         }
