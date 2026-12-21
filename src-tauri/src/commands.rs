@@ -291,9 +291,21 @@ pub async fn set_lora_favorite(state: State<'_, AppState>, path: String, favorit
 #[tauri::command]
 pub async fn set_lora_cover(state: State<'_, AppState>, path: String, cover_path: Option<String>) -> Result<(), String> {
     let mut cfg = state.config.lock().await;
-    let key = crate::lora::normalize_key(&path);
-    cfg.lora_covers.remove(&key);
-    if let Some(cover) = cover_path.filter(|c| !c.trim().is_empty()) { cfg.lora_covers.insert(key, cover); }
+    let mut next_cover = None;
+    if let Some(cover) = cover_path.filter(|c| !c.trim().is_empty()) {
+        let cover_path = PathBuf::from(cover.trim());
+        if !cover_path.is_file() {
+            return Err(format!("Image file not found: {}", cover_path.display()));
+        }
+        let bytes = std::fs::read(&cover_path).map_err(|e| format!("Failed to read image: {e}"))?;
+        image::load_from_memory(&bytes).map_err(|e| format!("Unsupported or invalid image: {e}"))?;
+        next_cover = Some(cover_path.to_string_lossy().to_string());
+    }
+    let keys = crate::lora::cover_keys(&cfg, &path, "");
+    cfg.lora_covers.retain(|k, _| !keys.contains(&crate::lora::normalize_key(k)));
+    if let Some(cover) = next_cover {
+        cfg.lora_covers.insert(crate::lora::normalize_key(&path), cover);
+    }
     cfg.save()
 }
 

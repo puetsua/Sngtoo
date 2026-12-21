@@ -33,7 +33,7 @@ import { SettingsModal, type SettingsTab, type UpdateStatus, type UpdateSummary 
 import { getDict, normalizeLang, type LanguageCode } from "./i18n";
 import { preprocessControlImage, prepareImageDataUrl, type ControlPreprocessor } from "./utils/imagePreprocess";
 import {
-  buildSmartModels, type AppConfig, type CatalogResponse, type CircularMode, type ComponentSlotId,
+  buildSmartModels, loraCompatStatus, type AppConfig, type CatalogResponse, type CircularMode, type ComponentSlotId,
   type DetailerCropProgress, type DetailerModelsResponse, type DetailerOptions, type DetectDetailerCropsResponse,
   type GalleryItem, type HiresOptions, type LoraIndexEntry, type LoraSelection, type ModelStatus,
   type PromptLayer, type PromptLayerJoiner, type ServerStatus, type SmartModelOption, type SngtooDocument, type UiPrefsPatch,
@@ -61,12 +61,6 @@ const REQUIRED_SLOTS: Partial<Record<string, string[]>> = {
   flux: ["clip_l", "t5xxl", "vae"], sd3: ["clip_l", "clip_g", "t5xxl", "vae"],
   anima: ["llm", "vae"], qwen: ["llm", "vae"], zimage: ["llm", "vae"], chroma: ["t5xxl", "vae"],
 };
-const KNOWN_LORA_BASES = new Set(["anima", "sdxl", "illustrious", "sd1"]);
-const loraIncompatibleWithModel = (baseModel: string, family?: string) => {
-  if (!KNOWN_LORA_BASES.has(baseModel)) return false;
-  return family === "anima" ? baseModel !== "anima" : family === "sdxl" ? baseModel !== "sdxl" && baseModel !== "illustrious" : false;
-};
-
 async function fetchAsDataUrl(url: string): Promise<string> {
   const blob = await fetch(url).then((r) => r.blob());
   return new Promise((resolve, reject) => {
@@ -802,7 +796,7 @@ export default function App() {
       const e = loraEntryByPath.get(l.path);
       if (!e) return false;
       if (e.missing) return true;
-      return loraIncompatibleWithModel(e.baseModel, currentModel.family);
+      return loraCompatStatus(e.baseModel, currentModel.family) === "bad";
     });
     if (loraProblem) return pushError(`LoRA not available for this model: ${loraProblem.path.split(/[\\/]/).pop()?.replace(/\.safetensors$/i, "") ?? loraProblem.path}`);
 
@@ -2249,7 +2243,7 @@ export default function App() {
                                   )}
                                   <span className={`flex min-w-0 flex-1 items-center gap-1 truncate text-xs font-semibold ${missing ? "text-fg-danger line-through" : enabled ? "text-fg" : "text-fg-subtle line-through"}`} title={missing ? `${l.path} — ${t.loraMissingHint}` : l.path}>
                                     {missing && <span className="shrink-0 text-fg-danger no-underline">⚠</span>}
-                                    {entry && !entry.missing && loraIncompatibleWithModel(entry.baseModel, currentModel?.family) && (
+                                    {entry && !entry.missing && loraCompatStatus(entry.baseModel, currentModel?.family) === "bad" && (
                                       <span role="img" aria-label={t.loraIncompatibleHint} title={t.loraIncompatibleHint} className="shrink-0 text-fg-warning no-underline">
                                         <AlertTriangle aria-hidden="true" className="h-3 w-3" />
                                       </span>

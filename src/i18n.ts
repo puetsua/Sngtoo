@@ -127,6 +127,7 @@ const MESSAGES = {
   loraTriggerCopied: ["Copied: {text}", "已複製：{text}", "コピーしました：{text}"],
   loraCopyFailed: ["Copy failed: {error}", "複製失敗：{error}", "コピーに失敗しました：{error}"],
   loraCopyTrigger: ["Copy trigger word", "複製觸發詞", "トリガーワードをコピー"],
+  loraCopyTriggerAria: ["Copy trigger word: {text}", "複製觸發詞：{text}", "トリガーワードをコピー：{text}"],
   loraCopyAllTriggers: ["Copy all trigger words", "複製全部觸發詞", "トリガーワードをすべてコピー"],
   loraSetCover: ["Set preview image", "設定預覽圖", "プレビュー画像を設定"],
   loraReplaceCover: ["Replace preview image", "更換預覽圖", "プレビュー画像を変更"],

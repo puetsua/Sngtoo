@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import type { TranslationDict } from "../i18n";
-import type { CivitaiInfo, LoraIndexEntry, LoraSelection } from "../types";
+import { loraCompatStatus, type CivitaiInfo, type LoraIndexEntry, type LoraSelection } from "../types";
 import { civitaiImageUrl, clearCivitaiCache, fetchCivitaiInfo, getCachedCivitai } from "../utils/civitai";
 
 const ICON_BTN = "ds-focus-ring grid h-control-md w-control-md shrink-0 place-items-center rounded-control text-fg-muted transition hover:bg-state-hover hover:text-fg-strong disabled:opacity-50";
@@ -22,8 +22,6 @@ function gradientFor(name: string): string {
 
 const formatBytes = (b: number) => (!b || b <= 0 ? "—" : b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(2)} GB` : `${(b / 1024 ** 2).toFixed(b >= 100 * 1024 ** 2 ? 0 : 1)} MB`);
 const baseLabel = (base: string, t: TranslationDict) => BASE_NAME[base] ?? t.loraBaseUnknown;
-const compatStatus = (base: string, family?: string): "ok" | "bad" | "none" =>
-  family === "anima" ? (base === "anima" ? "ok" : "bad") : family === "sdxl" ? (base === "illustrious" || base === "sdxl" ? "ok" : "bad") : "none";
 const loraCacheKey = (e: LoraIndexEntry) => `${e.path}|${e.modifiedTs}:${e.sizeBytes}`;
 
 const thumbCache = new Map<string, string | null>();
@@ -185,7 +183,7 @@ export function LoraBrowser({
       (!recentOnly || Boolean(e.lastUsed)) &&
       (baseFilter === "all" || e.baseModel === baseFilter) &&
       (folderFilter === "all" || (e.folder.split("/")[0] || "") === folderFilter) &&
-      (!(matchOnly && canMatchFamily) || compatStatus(e.baseModel, currentFamily) === "ok") &&
+      (!(matchOnly && canMatchFamily) || loraCompatStatus(e.baseModel, currentFamily) === "ok") &&
       (!q || `${e.name} ${e.folder} ${e.relativePath} ${e.triggers.join(" ")}`.toLowerCase().includes(q))
     )).sort((a, b) =>
       Number(a.missing) - Number(b.missing) ||
@@ -213,7 +211,7 @@ export function LoraBrowser({
   const activeCivitai = useCivitaiInfo(activeEntry?.path ?? "", civitaiEnabled && !!activeEntry && !activeEntry.missing, activeEntry ? loraCacheKey(activeEntry) : "");
   const detailTriggers = activeEntry ? (activeEntry.triggers.length > 0 ? activeEntry.triggers : activeCivitai?.trainedWords ?? []) : [];
   const handleCardClick = (entry: LoraIndexEntry) => { setDetailPath(entry.path); if (!entry.missing) toggleStaged(entry.path); };
-  const activeIncompatible = Boolean(activeEntry && !activeEntry.missing && compatStatus(activeEntry.baseModel, currentFamily) === "bad");
+  const activeIncompatible = Boolean(activeEntry && !activeEntry.missing && loraCompatStatus(activeEntry.baseModel, currentFamily) === "bad");
 
   const chooseCover = async () => {
     if (!activeEntry || activeEntry.missing || coverBusy) return;
@@ -405,7 +403,7 @@ export function LoraBrowser({
                   <div className="space-y-1 text-2xs">
                     <DetailRow label={t.loraBaseModel} value={<span className={BASE_TAG[activeEntry.baseModel] ?? "text-fg"}>{baseLabel(activeEntry.baseModel, t)}</span>} />
                     {currentFamily && (() => {
-                      const c = compatStatus(activeEntry.baseModel, currentFamily);
+                      const c = loraCompatStatus(activeEntry.baseModel, currentFamily);
                       return (
                         <DetailRow
                           label={currentModelLabel ?? t.loraMatchCurrent}
@@ -435,7 +433,7 @@ export function LoraBrowser({
                       <div className="flex flex-col gap-1.5">
                         <div className="flex flex-wrap gap-1">
                           {detailTriggers.map((tr) => (
-                            <button key={tr} type="button" onClick={() => void copyTrigger(tr)} title={t.loraCopyTrigger} className="ds-focus-ring rounded-chip border border-line-accent bg-accent-subtle px-1.5 py-0.5 font-mono text-2xs text-fg-accent hover:bg-accent-soft">
+                            <button key={tr} type="button" onClick={() => void copyTrigger(tr)} title={t.loraCopyTrigger} aria-label={t.loraCopyTriggerAria.replace("{text}", tr)} className="ds-focus-ring rounded-chip border border-line-accent bg-accent-subtle px-1.5 py-0.5 font-mono text-2xs text-fg-accent hover:bg-accent-soft">
                               {tr}
                             </button>
                           ))}
@@ -457,7 +455,7 @@ export function LoraBrowser({
         <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line-subtle bg-sunken px-3 py-2">
           <div className="min-w-0 flex-1">
             {feedback && (
-              <span role={feedback.kind === "error" ? "alert" : "status"} className={`block truncate text-2xs ${feedback.kind === "error" ? "text-fg-danger" : "text-fg-success"}`}>
+              <span role={feedback.kind === "error" ? "alert" : "status"} className={`block break-words text-2xs ${feedback.kind === "error" ? "text-fg-danger" : "text-fg-success"}`}>
                 {feedback.text}
               </span>
             )}
@@ -496,7 +494,7 @@ function LoraItem({
   view: "grid" | "list"; entry: LoraIndexEntry; t: TranslationDict; civitaiEnabled: boolean; currentFamily?: string; cacheRev: number;
   selected: boolean; active: boolean; onCardClick: () => void; onStar: () => void; onCopyTrigger: (trigger: string) => void;
 }) {
-  const incompatible = !entry.missing && compatStatus(entry.baseModel, currentFamily) === "bad";
+  const incompatible = !entry.missing && loraCompatStatus(entry.baseModel, currentFamily) === "bad";
   const star = (
     <button type="button" onClick={(e) => { e.stopPropagation(); onStar(); }} aria-label={t.loraFavorites} title={entry.favorite ? "★" : "☆"}
       className={`ds-focus-ring pointer-events-auto absolute top-1.5 right-1.5 z-10 grid h-control-sm w-control-sm place-items-center rounded-control bg-scrim backdrop-blur-sm hover:bg-canvas ${entry.favorite ? "text-fg-warning" : "text-fg"}`}
@@ -532,7 +530,7 @@ function LoraItem({
               {!entry.missing && entry.triggers.length > 0 && (
                 <div className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap gap-1 bg-scrim px-1.5 pt-2 pb-1.5 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
                   {entry.triggers.slice(0, 3).map((tr) => (
-                    <button key={tr} type="button" onClick={(e) => { e.stopPropagation(); onCopyTrigger(tr); }} title={t.loraCopyTrigger}
+                    <button key={tr} type="button" onClick={(e) => { e.stopPropagation(); onCopyTrigger(tr); }} title={t.loraCopyTrigger} aria-label={t.loraCopyTriggerAria.replace("{text}", tr)}
                       className="ds-focus-ring pointer-events-auto rounded-chip border border-line-accent bg-raised px-1 font-mono text-2xs text-fg-accent hover:bg-accent-soft"
                     >{tr}</button>
                   ))}

@@ -334,8 +334,8 @@ pub fn build_index(cfg: &AppConfig, engine_loras: &[Value], force: bool) -> Lora
 
     for entry in &mut entries {
         let Some(cover) = lora_cover(cfg, &entry.path, &entry.relative_path) else { continue };
-        if !Path::new(cover).is_file() { continue; }
         entry.has_custom_cover = true;
+        if !Path::new(cover).is_file() { continue; }
         entry.has_thumbnail = true;
         entry.thumbnail_source = Some(format!("cover:{cover}"));
     }
@@ -375,11 +375,30 @@ fn cached_or_encode(source: &Path, kind: &str, raw: &[u8]) -> Option<String> {
     Some(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
+pub fn cover_keys(cfg: &AppConfig, path: &str, relative_path: &str) -> HashSet<String> {
+    let mut keys = HashSet::new();
+    let mut add = |value: &str| {
+        let key = normalize_key(value);
+        if !key.is_empty() { keys.insert(key); }
+    };
+    add(path);
+    add(relative_path);
+    if let Some(resolved) = resolve_lora_path(cfg, path) {
+        add(&resolved.to_string_lossy());
+        for root in lora_roots(&cfg.model_dirs) {
+            if let Ok(rel) = resolved.strip_prefix(&root) {
+                add(&rel.to_string_lossy());
+            }
+        }
+    }
+    keys
+}
+
 fn lora_cover<'a>(cfg: &'a AppConfig, path: &str, relative_path: &str) -> Option<&'a str> {
-    let keys = [normalize_key(path), normalize_key(relative_path)];
+    let keys = cover_keys(cfg, path, relative_path);
     cfg.lora_covers
         .iter()
-        .find(|(k, _)| { let nk = normalize_key(k); keys.iter().any(|key| !key.is_empty() && *key == nk) })
+        .find(|(k, _)| keys.contains(&normalize_key(k)))
         .map(|(_, v)| v.as_str())
 }
 

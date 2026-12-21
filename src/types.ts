@@ -166,6 +166,15 @@ export interface LoraIndexEntry {
   lastUsed?: number | null;
 }
 
+const KNOWN_LORA_BASES = new Set(["anima", "sdxl", "illustrious", "sd1"]);
+
+export function loraCompatStatus(baseModel: string, family?: string): "ok" | "bad" | "none" {
+  if (!KNOWN_LORA_BASES.has(baseModel) || !family) return "none";
+  if (family === "anima") return baseModel === "anima" ? "ok" : "bad";
+  if (family === "sdxl") return baseModel === "illustrious" || baseModel === "sdxl" ? "ok" : "bad";
+  return "none";
+}
+
 export interface LoraIndex {
   entries: LoraIndexEntry[];
   scannedAt: string;
