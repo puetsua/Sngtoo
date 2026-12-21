@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AlertTriangle, Check, ExternalLink, Grid2x2, List, Loader2,
-  PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, RefreshCw, Search, Star, X,
+  AlertTriangle, Check, Copy, ExternalLink, Grid2x2, ImagePlus, List, Loader2,
+  PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, RefreshCw, RotateCcw, Search, Star, X,
 } from "lucide-react";
 import { api } from "../api";
 import type { TranslationDict } from "../i18n";
@@ -64,11 +64,11 @@ function useCivitaiInfo(path: string, enabled: boolean, key: string) {
 }
 
 function LoraThumb({
-  entry, rounded = "rounded-card", large = false, selected = false, civitaiEnabled = false, children,
+  entry, rounded = "rounded-card", large = false, selected = false, civitaiEnabled = false, cacheRev = 0, children,
 }: {
-  entry: LoraIndexEntry; rounded?: string; large?: boolean; selected?: boolean; civitaiEnabled?: boolean; children?: ReactNode;
+  entry: LoraIndexEntry; rounded?: string; large?: boolean; selected?: boolean; civitaiEnabled?: boolean; cacheRev?: number; children?: ReactNode;
 }) {
-  const localThumb = useLoraThumb(entry.path, entry.hasThumbnail && !entry.missing, `${loraCacheKey(entry)}|${entry.thumbnailSource ?? ""}`);
+  const localThumb = useLoraThumb(entry.path, entry.hasThumbnail && !entry.missing, `${loraCacheKey(entry)}|${entry.thumbnailSource ?? ""}|${cacheRev}`);
   const [inView, setInView] = useState(large);
   const holderRef = useRef<HTMLDivElement | null>(null);
 
@@ -108,12 +108,12 @@ function LoraThumb({
 export function LoraBrowser({
   t, entries, loading, error, scannedAt, currentFamily, currentModelLabel, civitaiEnabled = false,
   selectedLoras, leftOpenDefault = true, rightOpenDefault = true, onPanelPrefsChange,
-  onToggle, onInsertTrigger, onFavoriteChange, onRefresh, onClose,
+  onToggle, onCoverChange, onFavoriteChange, onRefresh, onClose,
 }: {
   t: TranslationDict; entries: LoraIndexEntry[]; loading: boolean; error: string | null; scannedAt?: string;
   currentFamily?: string; currentModelLabel?: string; civitaiEnabled?: boolean; selectedLoras: LoraSelection[];
   leftOpenDefault?: boolean; rightOpenDefault?: boolean; onPanelPrefsChange?: (leftOpen: boolean, rightOpen: boolean) => void;
-  onToggle: (path: string) => void; onInsertTrigger: (trigger: string) => void;
+  onToggle: (path: string) => void; onCoverChange: (path: string, coverPath: string | null) => Promise<void>;
   onFavoriteChange: (path: string, favorite: boolean) => void; onRefresh: () => void; onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -128,16 +128,36 @@ export function LoraBrowser({
   const [detailPath, setDetailPath] = useState<string | null>(null);
   const [leftOpen, setLeftOpen] = useState(leftOpenDefault);
   const [rightOpen, setRightOpen] = useState(rightOpenDefault);
+  const [coverBusy, setCoverBusy] = useState(false);
+  const [coverRev, setCoverRev] = useState(0);
+  const [feedback, setFeedback] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => { setLeftOpen(leftOpenDefault); }, [leftOpenDefault]);
   useEffect(() => { setRightOpen(rightOpenDefault); }, [rightOpenDefault]);
   useEffect(() => { searchRef.current?.focus(); }, []);
+  useEffect(() => () => { if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current); }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  const notify = useCallback((kind: "ok" | "error", text: string) => {
+    setFeedback({ kind, text });
+    if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = window.setTimeout(() => { setFeedback(null); feedbackTimerRef.current = null; }, kind === "error" ? 5000 : 2500);
+  }, []);
+
+  const copyTrigger = useCallback(async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      notify("ok", t.loraTriggerCopied.replace("{text}", text));
+    } catch (e) {
+      notify("error", t.loraCopyFailed.replace("{error}", e instanceof Error ? e.message : String(e)));
+    }
+  }, [notify, t.loraCopyFailed, t.loraTriggerCopied]);
 
   const toggleStaged = useCallback((path: string) => {
     setStagedPaths((prev) => { const n = new Set(prev); if (n.has(path)) n.delete(path); else n.add(path); return n; });
@@ -193,6 +213,41 @@ export function LoraBrowser({
   const activeCivitai = useCivitaiInfo(activeEntry?.path ?? "", civitaiEnabled && !!activeEntry && !activeEntry.missing, activeEntry ? loraCacheKey(activeEntry) : "");
   const detailTriggers = activeEntry ? (activeEntry.triggers.length > 0 ? activeEntry.triggers : activeCivitai?.trainedWords ?? []) : [];
   const handleCardClick = (entry: LoraIndexEntry) => { setDetailPath(entry.path); if (!entry.missing) toggleStaged(entry.path); };
+  const activeIncompatible = Boolean(activeEntry && !activeEntry.missing && compatStatus(activeEntry.baseModel, currentFamily) === "bad");
+
+  const chooseCover = async () => {
+    if (!activeEntry || activeEntry.missing || coverBusy) return;
+    const path = activeEntry.path;
+    setCoverBusy(true);
+    try {
+      const picked = await api.pickLoraCoverPath(t.loraCoverDialogTitle);
+      if (!picked) return;
+      await onCoverChange(path, picked);
+      thumbCache.clear(); thumbPending.clear();
+      setCoverRev((v) => v + 1);
+      notify("ok", t.loraCoverUpdated);
+    } catch (e) {
+      notify("error", t.loraCoverFailed.replace("{error}", e instanceof Error ? e.message : String(e)));
+    } finally {
+      setCoverBusy(false);
+    }
+  };
+
+  const resetCover = async () => {
+    if (!activeEntry || activeEntry.missing || coverBusy) return;
+    const path = activeEntry.path;
+    setCoverBusy(true);
+    try {
+      await onCoverChange(path, null);
+      thumbCache.clear(); thumbPending.clear();
+      setCoverRev((v) => v + 1);
+      notify("ok", t.loraCoverCleared);
+    } catch (e) {
+      notify("error", t.loraCoverFailed.replace("{error}", e instanceof Error ? e.message : String(e)));
+    } finally {
+      setCoverBusy(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4 backdrop-blur-xs" onClick={onClose}>
@@ -294,10 +349,10 @@ export function LoraBrowser({
                 <div className={view === "grid" ? "grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-2" : "flex flex-col gap-1"}>
                   {filtered.map((entry) => (
                     <LoraItem
-                      key={entry.path} view={view} entry={entry} t={t} civitaiEnabled={civitaiEnabled}
-                      selected={Boolean(selectedMap.get(entry.path))} active={activeEntry?.path === entry.path}
+                      key={entry.path} view={view} entry={entry} t={t} civitaiEnabled={civitaiEnabled} currentFamily={currentFamily}
+                      cacheRev={coverRev} selected={Boolean(selectedMap.get(entry.path))} active={activeEntry?.path === entry.path}
                       onCardClick={() => handleCardClick(entry)} onStar={() => onFavoriteChange(entry.path, !entry.favorite)}
-                      onTrigger={onInsertTrigger}
+                      onCopyTrigger={(tr) => void copyTrigger(tr)}
                     />
                   ))}
                 </div>
@@ -310,7 +365,7 @@ export function LoraBrowser({
               {activeEntry ? (
                 <>
                   <div className={activeSel ? "rounded-card ring-2 ring-focus-ring ring-offset-2 ring-offset-raised" : ""}>
-                    <LoraThumb key={activeEntry.path} entry={activeEntry} large selected={Boolean(activeSel)} civitaiEnabled={civitaiEnabled}>
+                    <LoraThumb key={activeEntry.path} entry={activeEntry} large selected={Boolean(activeSel)} civitaiEnabled={civitaiEnabled} cacheRev={coverRev}>
                       {activeSel && (
                         <span className="absolute top-2 left-2 z-10 flex h-6 items-center gap-1 rounded-control border border-fg-strong bg-accent-solid px-2 text-2xs font-semibold text-fg-on-accent shadow-md">
                           <Check aria-hidden="true" className="h-icon-sm w-icon-sm" strokeWidth={3} />{t.loraSelected}
@@ -319,9 +374,33 @@ export function LoraBrowser({
                     </LoraThumb>
                   </div>
                   <div>
-                    <div className="text-sm font-semibold break-words text-fg-strong">{activeEntry.name}</div>
+                    <div className="flex items-start gap-1.5">
+                      <div className="min-w-0 flex-1 text-sm font-semibold break-words text-fg-strong">{activeEntry.name}</div>
+                      {activeIncompatible && (
+                        <span role="img" aria-label={t.loraIncompatibleHint} title={t.loraIncompatibleHint} className="mt-0.5 shrink-0 text-fg-warning">
+                          <AlertTriangle aria-hidden="true" className="h-icon-md w-icon-md" />
+                        </span>
+                      )}
+                    </div>
                     <div className="mt-0.5 text-2xs break-all text-fg-subtle">{activeEntry.relativePath || activeEntry.path}</div>
                   </div>
+                  {!activeEntry.missing && (
+                    <div className="flex items-center gap-1.5">
+                      <button type="button" disabled={coverBusy} onClick={() => void chooseCover()}
+                        className="ds-focus-ring inline-flex h-control-md min-w-0 flex-1 items-center justify-center gap-1 rounded-control border border-line-control bg-state-hover px-2 text-2xs font-medium text-fg hover:bg-state-active disabled:opacity-50"
+                      >
+                        <ImagePlus aria-hidden="true" className="h-icon-sm w-icon-sm shrink-0" />
+                        <span className="truncate">{activeEntry.hasCustomCover ? t.loraReplaceCover : t.loraSetCover}</span>
+                      </button>
+                      {activeEntry.hasCustomCover && (
+                        <button type="button" disabled={coverBusy} onClick={() => void resetCover()} title={t.loraResetCover} aria-label={t.loraResetCover}
+                          className="ds-focus-ring grid h-control-md w-control-md shrink-0 place-items-center rounded-control border border-line-control bg-state-hover text-fg-muted hover:bg-state-active hover:text-fg-strong disabled:opacity-50"
+                        >
+                          <RotateCcw aria-hidden="true" className="h-icon-sm w-icon-sm" />
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {activeEntry.missing && <div className="rounded-control border border-line-danger bg-danger-soft px-2 py-1.5 text-2xs text-fg-danger">⚠ {t.loraMissingHint}</div>}
                   <div className="space-y-1 text-2xs">
                     <DetailRow label={t.loraBaseModel} value={<span className={BASE_TAG[activeEntry.baseModel] ?? "text-fg"}>{baseLabel(activeEntry.baseModel, t)}</span>} />
@@ -342,8 +421,8 @@ export function LoraBrowser({
                       <DetailRow
                         label={t.settingsCivitai}
                         value={
-                          <button type="button" onClick={() => void api.openExternalUrl(activeCivitai.pageUrl)} title={t.loraOpenCivitai} className="ds-focus-ring flex min-w-0 items-center gap-1 text-fg-accent hover:text-fg-strong">
-                            <span className="truncate">{activeCivitai.modelName || t.loraOpenCivitai}</span>
+                          <button type="button" onClick={() => void api.openExternalUrl(activeCivitai.pageUrl)} title={t.loraOpenCivitai} className="ds-focus-ring flex w-full min-w-0 items-center justify-end gap-1 text-fg-accent hover:text-fg-strong">
+                            <span className="min-w-0 truncate">{activeCivitai.modelName || t.loraOpenCivitai}</span>
                             <ExternalLink aria-hidden="true" className="h-3 w-3 shrink-0" />
                           </button>
                         }
@@ -353,31 +432,40 @@ export function LoraBrowser({
                   <div>
                     <div className="mb-1 text-2xs font-medium tracking-wider text-fg-subtle uppercase">{t.loraTriggers}</div>
                     {detailTriggers.length ? (
-                      <div className="flex flex-wrap gap-1">
-                        {detailTriggers.map((tr) => (
-                          <button key={tr} type="button" onClick={() => onInsertTrigger(tr)} className="ds-focus-ring rounded-chip border border-line-accent bg-accent-subtle px-1.5 py-0.5 font-mono text-2xs text-fg-accent hover:bg-accent-soft">
-                            + {tr}
-                          </button>
-                        ))}
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex flex-wrap gap-1">
+                          {detailTriggers.map((tr) => (
+                            <button key={tr} type="button" onClick={() => void copyTrigger(tr)} title={t.loraCopyTrigger} className="ds-focus-ring rounded-chip border border-line-accent bg-accent-subtle px-1.5 py-0.5 font-mono text-2xs text-fg-accent hover:bg-accent-soft">
+                              {tr}
+                            </button>
+                          ))}
+                        </div>
+                        <button type="button" onClick={() => void copyTrigger(detailTriggers.join(", "))} title={t.loraCopyAllTriggers}
+                          className="ds-focus-ring inline-flex h-control-sm w-full items-center justify-center gap-1 rounded-control border border-line-control bg-state-hover px-2 text-2xs font-medium text-fg hover:bg-state-active"
+                        >
+                          <Copy aria-hidden="true" className="h-3 w-3 shrink-0" />{t.loraCopyAllTriggers}
+                        </button>
                       </div>
                     ) : <div className="text-2xs text-fg-subtle">{t.loraNoTriggers}</div>}
                   </div>
-                  {!activeEntry.missing && (
-                    <button type="button" onClick={() => toggleStaged(activeEntry.path)}
-                      className={`ds-focus-ring w-full rounded-control px-3 py-1.5 text-xs font-semibold transition ${activeSel ? "border border-line-control bg-state-hover text-fg hover:bg-state-active" : "bg-accent-solid text-fg-on-accent hover:bg-accent-solid-hover"}`}
-                    >
-                      {activeSel ? t.loraRemove : `+ ${t.loraAdd}`}
-                    </button>
-                  )}
                 </>
               ) : <div className="py-8 text-center text-2xs text-fg-subtle">{t.loraDetails}</div>}
             </aside>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line-subtle bg-sunken px-3 py-2">
-          <button type="button" onClick={onClose} className="ds-focus-ring rounded-control border border-line-control bg-state-hover px-3 py-1.5 text-xs font-medium text-fg hover:bg-state-active">{t.cancel}</button>
-          <button type="button" onClick={commitAndClose} className="ds-focus-ring rounded-control bg-accent-solid px-3 py-1.5 text-xs font-semibold text-fg-on-accent hover:bg-accent-solid-hover">{t.loraDone}</button>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line-subtle bg-sunken px-3 py-2">
+          <div className="min-w-0 flex-1">
+            {feedback && (
+              <span role={feedback.kind === "error" ? "alert" : "status"} className={`block truncate text-2xs ${feedback.kind === "error" ? "text-fg-danger" : "text-fg-success"}`}>
+                {feedback.text}
+              </span>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button type="button" onClick={onClose} className="ds-focus-ring rounded-control border border-line-control bg-state-hover px-3 py-1.5 text-xs font-medium text-fg hover:bg-state-active">{t.cancel}</button>
+            <button type="button" onClick={commitAndClose} className="ds-focus-ring rounded-control bg-accent-solid px-3 py-1.5 text-xs font-semibold text-fg-on-accent hover:bg-accent-solid-hover">{t.loraDone}</button>
+          </div>
         </div>
       </div>
     </div>
@@ -386,9 +474,9 @@ export function LoraBrowser({
 
 function DetailRow({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div className="flex justify-between gap-2">
-      <span className="text-fg-subtle">{label}</span>
-      <span className="text-fg">{value}</span>
+    <div className="flex items-start gap-2">
+      <span className="w-2/5 shrink-0 break-words text-fg-subtle">{label}</span>
+      <span className="min-w-0 flex-1 text-right text-fg">{value}</span>
     </div>
   );
 }
@@ -403,11 +491,12 @@ function FilterItem({ active, label, count, onClick }: { active: boolean; label:
 }
 
 function LoraItem({
-  view, entry, t, civitaiEnabled, selected, active, onCardClick, onStar, onTrigger,
+  view, entry, t, civitaiEnabled, currentFamily, cacheRev, selected, active, onCardClick, onStar, onCopyTrigger,
 }: {
-  view: "grid" | "list"; entry: LoraIndexEntry; t: TranslationDict; civitaiEnabled: boolean;
-  selected: boolean; active: boolean; onCardClick: () => void; onStar: () => void; onTrigger: (trigger: string) => void;
+  view: "grid" | "list"; entry: LoraIndexEntry; t: TranslationDict; civitaiEnabled: boolean; currentFamily?: string; cacheRev: number;
+  selected: boolean; active: boolean; onCardClick: () => void; onStar: () => void; onCopyTrigger: (trigger: string) => void;
 }) {
+  const incompatible = !entry.missing && compatStatus(entry.baseModel, currentFamily) === "bad";
   const star = (
     <button type="button" onClick={(e) => { e.stopPropagation(); onStar(); }} aria-label={t.loraFavorites} title={entry.favorite ? "★" : "☆"}
       className={`ds-focus-ring pointer-events-auto absolute top-1.5 right-1.5 z-10 grid h-control-sm w-control-sm place-items-center rounded-control bg-scrim backdrop-blur-sm hover:bg-canvas ${entry.favorite ? "text-fg-warning" : "text-fg"}`}
@@ -429,8 +518,13 @@ function LoraItem({
       <div className={view === "grid" ? "pointer-events-none relative" : "pointer-events-none relative flex flex-1 items-center gap-3"}>
         {view === "grid" ? (
           <>
-            <LoraThumb entry={entry} selected={selected} civitaiEnabled={civitaiEnabled}>
+            <LoraThumb entry={entry} selected={selected} civitaiEnabled={civitaiEnabled} cacheRev={cacheRev}>
               {star}
+              {incompatible && (
+                <span role="img" aria-label={t.loraIncompatibleHint} title={t.loraIncompatibleHint} className="absolute top-1.5 right-9 z-10 grid h-control-sm w-control-sm place-items-center rounded-control bg-scrim text-fg-warning backdrop-blur-sm">
+                  <AlertTriangle aria-hidden="true" className="h-icon-sm w-icon-sm" />
+                </span>
+              )}
               <span className={`absolute top-1.5 left-1.5 z-10 flex h-5 items-center justify-center rounded-control border text-2xs font-semibold ${selected ? "gap-1 border-fg-strong bg-accent-solid px-1.5 text-fg-on-accent shadow-md" : "w-5 border-line-strong bg-scrim text-transparent"}`}>
                 <Check aria-hidden="true" className="h-3 w-3" strokeWidth={3} />{selected && <span>{t.loraSelected}</span>}
               </span>
@@ -438,9 +532,9 @@ function LoraItem({
               {!entry.missing && entry.triggers.length > 0 && (
                 <div className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap gap-1 bg-scrim px-1.5 pt-2 pb-1.5 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
                   {entry.triggers.slice(0, 3).map((tr) => (
-                    <button key={tr} type="button" onClick={(e) => { e.stopPropagation(); onTrigger(tr); }}
+                    <button key={tr} type="button" onClick={(e) => { e.stopPropagation(); onCopyTrigger(tr); }} title={t.loraCopyTrigger}
                       className="ds-focus-ring pointer-events-auto rounded-chip border border-line-accent bg-raised px-1 font-mono text-2xs text-fg-accent hover:bg-accent-soft"
-                    >+ {tr}</button>
+                    >{tr}</button>
                   ))}
                 </div>
               )}
@@ -456,7 +550,7 @@ function LoraItem({
         ) : (
           <>
             <div className="relative w-11 shrink-0">
-              <LoraThumb entry={entry} rounded="rounded-control" selected={selected} civitaiEnabled={civitaiEnabled}>
+              <LoraThumb entry={entry} rounded="rounded-control" selected={selected} civitaiEnabled={civitaiEnabled} cacheRev={cacheRev}>
                 {star}
                 <span className={`absolute top-1 left-1 z-10 grid h-4 w-4 place-items-center rounded-chip border ${selected ? "border-fg-strong bg-accent-solid text-fg-on-accent" : "border-line-strong bg-scrim text-transparent"}`}>
                   <Check aria-hidden="true" className="h-2.5 w-2.5" strokeWidth={3} />
@@ -467,6 +561,11 @@ function LoraItem({
               <div className="flex items-center gap-1 truncate text-xs font-semibold text-fg-strong">
                 {selected && <Check aria-hidden="true" className="h-3 w-3 shrink-0 text-fg-accent" strokeWidth={3} />}
                 <span className="truncate">{entry.name}</span>
+                {incompatible && (
+                  <span role="img" aria-label={t.loraIncompatibleHint} title={t.loraIncompatibleHint} className="shrink-0 text-fg-warning">
+                    <AlertTriangle aria-hidden="true" className="h-3 w-3" />
+                  </span>
+                )}
               </div>
               <div className="truncate text-2xs text-fg-subtle">
                 {entry.folder || t.loraFolderRoot}/ · {formatBytes(entry.sizeBytes)} · <span className={tagCls}>{tagText}</span>

@@ -298,6 +298,17 @@ pub async fn set_lora_cover(state: State<'_, AppState>, path: String, cover_path
 }
 
 #[tauri::command]
+pub async fn pick_lora_cover_path(window: tauri::Window, title: String) -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    let hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let hwnd = 0isize;
+    let _ = &window;
+    tauri::async_runtime::spawn_blocking(move || crate::project::pick_image_dialog(hwnd, &title))
+        .await.map_err(|e| format!("Dialog task failed: {e}"))?
+}
+
+#[tauri::command]
 pub async fn get_lora_civitai_info(state: State<'_, AppState>, path: String) -> Result<Option<crate::civitai::CivitaiInfo>, String> {
     let cfg = state.config.lock().await.clone();
     if !cfg.civitai_enabled { return Ok(None); }

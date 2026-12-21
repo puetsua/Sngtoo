@@ -160,6 +160,7 @@ export interface LoraIndexEntry {
   outputName?: string | null;
   hasThumbnail: boolean;
   thumbnailSource?: string | null;
+  hasCustomCover: boolean;
   missing: boolean;
   favorite: boolean;
   lastUsed?: number | null;
