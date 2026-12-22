@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -262,6 +262,11 @@ export default function App() {
     window.setTimeout(() => dismissToast(id), kind === "error" ? 6000 : 3200);
   }, [dismissToast]);
   const pushError = useCallback((text: string) => pushToast("error", text), [pushToast]);
+  const refreshCatalogNow = useCallback(async () => {
+    const cat = await api.refreshCatalog();
+    setCatalogLoadFailed(false);
+    setCatalog(cat);
+  }, []);
   const refreshCatalogInBackground = useCallback(() => {
     if (catalogRefreshingRef.current) return;
     catalogRefreshingRef.current = true;
@@ -330,6 +335,7 @@ export default function App() {
   const [recentSubOpen, setRecentSubOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const promptHelpRef = useRef<HTMLDivElement | null>(null);
+  const menuBarRef = useRef<HTMLDivElement | null>(null);
 
   const openContextMenu = useCallback((x: number, y: number, items: ContextMenuItem[]) => { setOpenMenu(null); setContextMenu({ x, y, items }); }, []);
 
@@ -1498,7 +1504,7 @@ export default function App() {
   useEffect(() => {
     if (!openMenu && !showPromptHelp) return;
     const onDown = (e: MouseEvent) => {
-      if (openMenu && !(e.target as HTMLElement).closest("header")) setOpenMenu(null);
+      if (openMenu && menuBarRef.current && !menuBarRef.current.contains(e.target as Node)) setOpenMenu(null);
       if (showPromptHelp && promptHelpRef.current && !promptHelpRef.current.contains(e.target as Node)) setShowPromptHelp(false);
     };
     window.addEventListener("mousedown", onDown);
@@ -1902,6 +1908,40 @@ export default function App() {
     { label: t.docSaveAs, shortcut: "Ctrl+Shift+S", disabled: savingDoc || isWelcome, onClick: () => void handleSaveDocument(true) },
   ];
 
+  const handleMenuKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!openMenu) return;
+    const target = e.target as HTMLElement;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+      const menu = target.closest('[role="menu"]') ?? menuBarRef.current?.querySelector('[role="menu"]');
+      if (!menu) return;
+      const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)'));
+      if (!items.length) return;
+      e.preventDefault();
+      const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+      const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : e.key === "ArrowDown" ? (idx < 0 ? 0 : (idx + 1) % items.length) : (idx <= 0 ? items.length - 1 : idx - 1);
+      items[next]?.focus();
+    } else if (e.key === "ArrowRight") {
+      const trigger = target.closest<HTMLButtonElement>('button[aria-haspopup="menu"][aria-expanded]');
+      if (trigger && trigger.getAttribute("aria-expanded") === "false" && trigger.closest('[role="menu"]')) {
+        e.preventDefault();
+        setRecentSubOpen(true);
+        window.requestAnimationFrame(() => {
+          const submenu = trigger.parentElement?.querySelector('[role="menu"]');
+          submenu?.querySelector<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)')?.focus();
+        });
+      }
+    } else if (e.key === "ArrowLeft") {
+      const submenu = target.closest('[role="menu"]');
+      const wrapper = submenu?.parentElement?.parentElement;
+      const trigger = wrapper?.closest('[role="menu"]') ? wrapper.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]') : null;
+      if (submenu && trigger) {
+        e.preventDefault();
+        setRecentSubOpen(false);
+        trigger.focus();
+      }
+    }
+  };
+
   const clearPreviewState = () => { setActiveItem(null); setPreviewB64(null); setBrowseWhileBusy(false); };
 
   const patchRefineDetailer = (tone: "face" | "hand", patch: Partial<DetailerOptions>) => {
@@ -1921,6 +1961,7 @@ export default function App() {
           <img src="/sngtoo-icon.svg" alt="Sngtoo" className="pointer-events-none h-[18px] w-[18px] rounded-chip" />
           <span className="pointer-events-none text-xs font-semibold tracking-tight text-fg-strong">Sngtoo</span>
         </div>
+        <div ref={menuBarRef} onKeyDown={handleMenuKeyDown} className="flex items-center gap-0.5">
         <div className="relative flex">
           <button type="button" aria-haspopup="menu" aria-expanded={openMenu === "file"} className={MENU_BTN(openMenu === "file")}
             onMouseEnter={() => { if (openMenu && openMenu !== "file") { setOpenMenu("file"); setRecentSubOpen(false); setShowComponents(false); setShowPromptHelp(false); } }}
@@ -1930,7 +1971,7 @@ export default function App() {
             <div role="menu" className="absolute top-full left-0 z-50 mt-1 w-64 rounded-card border border-line-strong bg-raised p-1 shadow-2xl">
               {fileMenuItems.map((item, i) => "sep" in item ? <div key={i} className="my-1 border-t border-line-subtle" /> : "recent" in item ? (
                 <div key={i} className="relative" onMouseEnter={() => setRecentSubOpen(true)} onMouseLeave={() => setRecentSubOpen(false)}>
-                  <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded={recentSubOpen} disabled={welcomeLoading} onClick={() => setRecentSubOpen((v) => !v)} className={MENU_ITEM}>
+                  <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded={recentSubOpen} disabled={welcomeLoading} onClick={() => setRecentSubOpen(true)} className={MENU_ITEM}>
                     <span>{t.docRecent}</span>
                     <ChevronRight aria-hidden="true" className="h-icon-sm w-icon-sm shrink-0 text-fg-subtle" />
                   </button>
@@ -1979,12 +2020,14 @@ export default function App() {
               >{t.viewMenu}</button>
               {openMenu === "view" && (
                 <div role="menu" className="absolute top-full left-0 z-50 mt-1 w-56 rounded-card border border-line-strong bg-raised p-1 shadow-2xl">
-                  {([["create", t.modeCreate], ["img2img", t.modeImg2Img], ["inpaint", t.modeInpaint], ["refine", t.modeRefine], ["gallery", t.modeGallery]] as const).map(([id, label]) => (
-                    <button key={id} type="button" role="menuitem" aria-checked={mode === id} onClick={() => { setMode(id); setOpenMenu(null); }} className={MENU_ITEM}>
-                      <span>{label}</span>
-                      {mode === id && <Check aria-hidden="true" className="h-icon-sm w-icon-sm shrink-0 text-fg-accent" />}
-                    </button>
-                  ))}
+                  <div role="group" aria-label={t.viewMenu}>
+                    {([["create", t.modeCreate], ["img2img", t.modeImg2Img], ["inpaint", t.modeInpaint], ["refine", t.modeRefine], ["gallery", t.modeGallery]] as const).map(([id, label]) => (
+                      <button key={id} type="button" role="menuitemradio" aria-checked={mode === id} onClick={() => { setMode(id); setOpenMenu(null); }} className={MENU_ITEM}>
+                        <span>{label}</span>
+                        {mode === id && <Check aria-hidden="true" className="h-icon-sm w-icon-sm shrink-0 text-fg-accent" />}
+                      </button>
+                    ))}
+                  </div>
                   <div className="my-1 border-t border-line-subtle" />
                   <button type="button" role="menuitemcheckbox" aria-checked={mergedPreviewOnly} onClick={() => { if (!mergedPreviewOnly) setShowPromptHelp(false); toggleMergedPreview(); setOpenMenu(null); }} className={MENU_ITEM}>
                     <span>{t.promptLayersMergedPreview}</span>
@@ -2012,9 +2055,10 @@ export default function App() {
             </div>
           )}
         </div>
+        </div>
 
         <div data-tauri-drag-region className="h-full min-w-4 flex-1" />
-        <button type="button" onClick={() => openSettings("about")} title={t.settingsTabAbout} className="ds-focus-ring inline-flex shrink-0 items-center gap-1.5 rounded-control px-2 py-1 font-mono text-xs text-fg-subtle transition hover:bg-state-hover hover:text-fg-strong">
+        <button type="button" onClick={() => { setOpenMenu(null); openSettings("about"); }} title={t.settingsTabAbout} className="ds-focus-ring inline-flex shrink-0 items-center gap-1.5 rounded-control px-2 py-1 font-mono text-xs text-fg-subtle transition hover:bg-state-hover hover:text-fg-strong">
           {updateStatus === "available" && <span className="h-1.5 w-1.5 shrink-0 rounded-pill bg-success" aria-hidden="true" />}
           <span>v{appVersion.replace(/^v/i, "")}</span>
         </button>
@@ -2118,8 +2162,9 @@ export default function App() {
               {/* Model & Component Slots Header */}
               <div className="relative flex items-stretch gap-1.5 border-b border-line-subtle px-3 py-2.5">
                 <div className="relative min-w-0 flex-1">
-                  <select aria-label={t.modelDirsLabel} value={selectedModelKey} disabled={parsedCatalog.models.length === 0}
+                  <select aria-label={t.modelDirsLabel} value={selectedModelKey} disabled={catalog === null && !catalogLoadFailed && parsedCatalog.models.length === 0}
                     onMouseDown={() => refreshCatalogInBackground()} onFocus={() => refreshCatalogInBackground()}
+                    title={parsedCatalog.models.length === 0 ? t.rescanModels : undefined}
                     onChange={(e) => { const m = parsedCatalog.models.find((x) => x.key === e.target.value); if (m) selectModel(m, true); }}
                     className="ds-focus-ring min-h-8 w-full rounded-control border border-line-control bg-sunken py-1 pr-10 pl-2.5 text-xs font-medium text-fg-strong"
                   >
@@ -2990,6 +3035,7 @@ export default function App() {
         <SettingsModal
           config={config} t={t} initialTab={settingsInitialTab} preprocessorsReady={effectivePreprocessors}
           onRefreshPreprocessors={refreshPreprocessorStatus} detailerModels={detailerModels} onRefreshDetailerModels={refreshDetailerModels}
+          onRefreshCatalog={refreshCatalogNow}
           appVersion={appVersion} updateStatus={updateStatus} updateInfo={updateInfo} updateProgress={updateProgress} updateError={updateError}
           onCheckUpdate={() => handleCheckUpdate(false)} onInstallUpdate={handleInstallUpdate}
           onClose={() => { setShowSettings(false); void refreshPreprocessorStatus(); void refreshDetailerModels(); }}
@@ -3002,7 +3048,7 @@ export default function App() {
               setConfig(nextCfg);
               if (mcpChanged) { const info = await api.setMcpEnabled(nextCfg.mcpEnabled); setConfig((p) => (p ? { ...p, mcpEnabled: info.enabled } : p)); }
               setVaeTiling(Boolean(nextCfg.vaeTiling)); setServerStatus(st);
-              if ((restart && st.state === "ready") || outputChanged) await loadCatalogAndGallery();
+              if ((restart && st.state === "ready") || outputChanged || (!restart && modelDirsChanged)) await loadCatalogAndGallery();
               if (modelDirsChanged) void loadLoraIndex(true);
             } catch (e) { try { setServerStatus(await api.getServerStatus()); } catch { /* ignore */ } throw e; }
           }}

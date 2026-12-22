@@ -374,17 +374,19 @@ fn taesd_variant_matches(variant: &TaesdVariant, file_name: &str) -> bool {
     lower == format!("{}.safetensors", variant.stem) || lower == format!("{}_decoder.pth", variant.stem)
 }
 
+fn list_dir_names(dir: &Path) -> Vec<String> {
+    fs::read_dir(dir).map(|rd| rd.flatten().filter_map(|e| e.file_name().into_string().ok()).collect::<Vec<_>>())
+        .unwrap_or_default()
+}
+
 pub fn taesd_catalog(model_dirs: &[String], cache_root: &Path) -> Vec<TaesdCatalogEntry> {
-    let mut scan_dirs: Vec<PathBuf> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
     for dir in model_dirs.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        scan_dirs.push(Path::new(dir).join("vae_approx"));
-        scan_dirs.push(Path::new(dir).join("vae"));
+        names.extend(list_dir_names(&Path::new(dir).join("vae_approx")));
+        // `.pth` files under `vae/` are never converted by `sync_comfy_taesd_cache`.
+        names.extend(list_dir_names(&Path::new(dir).join("vae")).into_iter().filter(|n| n.to_ascii_lowercase().ends_with(".safetensors")));
     }
-    scan_dirs.push(cache_root.join("vae_approx"));
-    let names: Vec<String> = scan_dirs.iter().flat_map(|d| {
-        fs::read_dir(d).map(|rd| rd.flatten().filter_map(|e| e.file_name().into_string().ok()).collect::<Vec<_>>())
-            .unwrap_or_default()
-    }).collect();
+    names.extend(list_dir_names(&cache_root.join("vae_approx")));
     TAESD_VARIANTS.iter().map(|v| TaesdCatalogEntry {
         id: v.id.into(),
         name: v.name.into(),
@@ -412,24 +414,47 @@ fn validate_safetensors_header(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+const TAESD_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+const TAESD_MAX_DOWNLOAD_BYTES: usize = 128 * 1024 * 1024;
+
 pub async fn download_taesd_model(client: &reqwest::Client, model_dirs: &[String], id: &str) -> Result<PathBuf, String> {
     let variant = TAESD_VARIANTS.iter().find(|v| v.id == id)
         .ok_or_else(|| format!("Unknown TAESD model: {id}"))?;
     let dir = taesd_target_dir(model_dirs)
         .ok_or_else(|| "No model folder configured. Add one in Settings → Paths first.".to_string())?;
+    // Fetch and validate every file before touching disk so a failed multi-file
+    // download (e.g. missing encoder) never leaves a partial install behind.
+    let mut downloaded: Vec<(&str, Vec<u8>)> = Vec::with_capacity(variant.files.len());
     for file in variant.files {
         let url = format!("{}/{}", variant.base_url.trim_end_matches('/'), file);
-        let resp = client.get(&url).send().await.map_err(|e| format!("TAESD download request failed: {e}"))?;
+        let resp = client.get(&url).timeout(TAESD_REQUEST_TIMEOUT).send().await.map_err(|e| format!("TAESD download request failed: {e}"))?;
         if !resp.status().is_success() {
             return Err(format!("HTTP {} from {}", resp.status(), url));
         }
+        if resp.content_length().is_some_and(|len| len > TAESD_MAX_DOWNLOAD_BYTES as u64) {
+            return Err("Downloaded TAESD file exceeds the size limit".into());
+        }
         let bytes = resp.bytes().await.map_err(|e| format!("TAESD download failed: {e}"))?;
+        if bytes.len() > TAESD_MAX_DOWNLOAD_BYTES {
+            return Err("Downloaded TAESD file exceeds the size limit".into());
+        }
         if file.ends_with(".safetensors") {
             validate_safetensors_header(&bytes)?;
         } else if !bytes.starts_with(b"PK\x03\x04") {
             return Err("Downloaded file is not a valid TAESD .pth archive".into());
         }
-        write_atomic(&dir.join(file), &bytes)?;
+        downloaded.push((file, bytes.to_vec()));
+    }
+    let mut created: Vec<PathBuf> = Vec::new();
+    for (file, bytes) in downloaded {
+        let path = dir.join(file);
+        let existed = path.exists();
+        if let Err(e) = write_atomic(&path, &bytes) {
+            if !existed { created.push(path); }
+            for p in &created { let _ = fs::remove_file(p); }
+            return Err(e);
+        }
+        if !existed { created.push(path); }
     }
     Ok(dir)
 }
@@ -525,6 +550,48 @@ mod tests {
         let cat = taesd_catalog(&dirs, &cache);
         assert!(installed(&cat, "wan"));
         assert!(!installed(&cat, "flux1"));
+        let vae = tmp.join("vae");
+        fs::create_dir_all(&vae).unwrap();
+        fs::write(vae.join("taesd3_decoder.pth"), b"x").unwrap();
+        let cat = taesd_catalog(&dirs, &cache);
+        assert!(!installed(&cat, "sd3"));
+        let cache_approx = cache.join("vae_approx");
+        fs::create_dir_all(&cache_approx).unwrap();
+        fs::write(cache_approx.join("taef1.safetensors"), b"x").unwrap();
+        let cat = taesd_catalog(&dirs, &cache);
+        assert!(installed(&cat, "flux1"));
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn validates_header_and_picks_target_dir() {
+        let mut valid = Vec::new();
+        let header = br#"{"w":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}"#;
+        valid.extend_from_slice(&(header.len() as u64).to_le_bytes());
+        valid.extend_from_slice(header);
+        valid.extend_from_slice(&[0; 4]);
+        assert!(validate_safetensors_header(&valid).is_ok());
+        assert!(validate_safetensors_header(b"short").is_err());
+        assert!(validate_safetensors_header(&valid[..8]).is_err());
+        assert!(validate_safetensors_header(&[0xff; 24]).is_err());
+
+        let tmp = std::env::temp_dir().join(format!("sngtoo_taesd_target_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let missing = tmp.join("missing").to_string_lossy().into_owned();
+        let existing = tmp.join("existing").to_string_lossy().into_owned();
+        fs::create_dir_all(&existing).unwrap();
+        assert_eq!(taesd_target_dir(&[missing.clone()]).unwrap(), Path::new(&missing).join("vae_approx"));
+        assert_eq!(taesd_target_dir(&[missing, existing.clone()]).unwrap(), Path::new(&existing).join("vae_approx"));
+        assert!(taesd_target_dir(&[]).is_none());
+        assert!(taesd_target_dir(&["  ".into()]).is_none());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn download_rejects_unknown_variant() {
+        let client = reqwest::Client::new();
+        let err = download_taesd_model(&client, &["/tmp".into()], "nope").await.unwrap_err();
+        assert!(err.contains("Unknown TAESD model"));
     }
 }
