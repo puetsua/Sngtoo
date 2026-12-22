@@ -1519,6 +1519,19 @@ export default function App() {
     return () => window.removeEventListener("mousedown", onDown);
   }, [openMenu, showPromptHelp]);
 
+  const prevOpenMenuRef = useRef<typeof openMenu>(null);
+  useEffect(() => {
+    const prev = prevOpenMenuRef.current;
+    prevOpenMenuRef.current = openMenu;
+    menuTypeaheadRef.current = { text: "", at: 0 };
+    if (prev && openMenu === null) {
+      const trigger = menuTriggerRefs.current[prev];
+      const active = document.activeElement;
+      const modalOpen = document.querySelector('[role="dialog"],[role="alertdialog"]');
+      if (trigger && !modalOpen && (!active || active === document.body)) trigger.focus();
+    }
+  }, [openMenu]);
+
   useEffect(() => { if (!activeItem && lightboxOpen) setLightboxOpen(false); }, [activeItem, lightboxOpen]);
 
   // Gallery item helpers
@@ -1920,23 +1933,54 @@ export default function App() {
     const target = e.target as HTMLElement;
     const topTriggers = Array.from(menuBarRef.current?.querySelectorAll<HTMLButtonElement>("button[data-menu]") ?? []);
     const topIdx = topTriggers.indexOf(target as HTMLButtonElement);
-    if (topIdx >= 0 && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+    const activeMenu = target.closest('[role="menu"]');
+    const nested = Boolean(activeMenu?.parentElement?.parentElement?.closest('[role="menu"]'));
+    const focusFirstItem = (menu: Element | null | undefined, last = false) => {
+      const items = Array.from(menu?.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)') ?? []);
+      if (items.length) items[last ? items.length - 1 : 0].focus();
+    };
+    const menuIdOf = (el: HTMLElement) => el.dataset.menu as "file" | "edit" | "view" | "help" | undefined;
+
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && topIdx >= 0) {
       e.preventDefault();
-      const next = topTriggers[(topIdx + (e.key === "ArrowRight" ? 1 : -1) + topTriggers.length) % topTriggers.length];
-      next.focus();
-      const menuId = next.dataset.menu as "file" | "edit" | "view" | "help" | undefined;
-      if (openMenu && menuId) { setOpenMenu(menuId); setRecentSubOpen(false); }
+      const isLast = e.key === "ArrowUp";
+      if (!openMenu) {
+        const id = menuIdOf(target);
+        if (!id) return;
+        setOpenMenu(id); setRecentSubOpen(false); menuTypeaheadRef.current = { text: "", at: 0 };
+        window.requestAnimationFrame(() => focusFirstItem(menuBarRef.current?.querySelector('[role="menu"]'), isLast));
+      } else {
+        focusFirstItem(target.closest('[role="menu"]') ?? menuBarRef.current?.querySelector('[role="menu"]'), isLast);
+      }
       return;
     }
-    if (e.key === "ArrowRight" && openMenu) {
-      const trigger = target.closest<HTMLButtonElement>('button[aria-haspopup="menu"][aria-expanded]');
-      if (trigger && trigger.closest('[role="menu"]')) {
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      const submenuTrigger = target.closest<HTMLButtonElement>('button[aria-haspopup="menu"][aria-expanded]');
+      if (e.key === "ArrowRight" && submenuTrigger && submenuTrigger.closest('[role="menu"]')) {
         e.preventDefault();
-        if (trigger.getAttribute("aria-expanded") === "false") setRecentSubOpen(true);
-        window.requestAnimationFrame(() => {
-          const submenu = trigger.parentElement?.querySelector('[role="menu"]');
-          submenu?.querySelector<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)')?.focus();
-        });
+        if (submenuTrigger.getAttribute("aria-expanded") === "false") setRecentSubOpen(true);
+        window.requestAnimationFrame(() => focusFirstItem(submenuTrigger.parentElement?.querySelector('[role="menu"]')));
+        return;
+      }
+      if (e.key === "ArrowLeft" && nested) {
+        const wrapper = activeMenu?.parentElement?.parentElement;
+        const trigger = wrapper?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+        if (trigger) { e.preventDefault(); setRecentSubOpen(false); trigger.focus(); }
+        return;
+      }
+      if (topIdx >= 0 || (!nested && openMenu)) {
+        const currentId = topIdx >= 0 ? menuIdOf(target) : openMenu ?? undefined;
+        const curIdx = topTriggers.findIndex((b) => b.dataset.menu === currentId);
+        if (curIdx >= 0) {
+          e.preventDefault();
+          const next = topTriggers[(curIdx + (e.key === "ArrowRight" ? 1 : -1) + topTriggers.length) % topTriggers.length];
+          next.focus();
+          const nextId = menuIdOf(next);
+          if (openMenu && nextId) {
+            setOpenMenu(nextId); setRecentSubOpen(false); menuTypeaheadRef.current = { text: "", at: 0 };
+            window.requestAnimationFrame(() => focusFirstItem(menuBarRef.current?.querySelector('[role="menu"]')));
+          }
+        }
       }
       return;
     }
@@ -1950,25 +1994,6 @@ export default function App() {
       const idx = items.indexOf(document.activeElement as HTMLButtonElement);
       const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : e.key === "ArrowDown" ? (idx < 0 ? 0 : (idx + 1) % items.length) : (idx <= 0 ? items.length - 1 : idx - 1);
       items[next]?.focus();
-    } else if (e.key === "ArrowLeft") {
-      const submenu = target.closest('[role="menu"]');
-      const wrapper = submenu?.parentElement?.parentElement;
-      const trigger = wrapper?.closest('[role="menu"]') ? wrapper.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]') : null;
-      if (submenu && trigger) {
-        e.preventDefault();
-        setRecentSubOpen(false);
-        trigger.focus();
-      }
-    } else if (e.key === "Enter" || e.key === " ") {
-      const item = target.closest('[role^="menuitem"]');
-      const trigger = menuTriggerRefs.current[openMenu];
-      if (item && trigger) {
-        window.requestAnimationFrame(() => {
-          const menuStillOpen = menuBarRef.current?.querySelector('[role="menu"]');
-          const modalOpen = document.querySelector('[role="dialog"],[role="alertdialog"]');
-          if (!menuStillOpen && !modalOpen && (!document.activeElement || document.activeElement === document.body)) trigger.focus();
-        });
-      }
     } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const menu = target.closest('[role="menu"]') ?? menuBarRef.current?.querySelector('[role="menu"]');
       if (!menu) return;

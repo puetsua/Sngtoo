@@ -115,10 +115,10 @@ export function SettingsModal({
     const msg = e instanceof Error ? e.message : String(e);
     if (/^HTTP \d+/.test(msg)) return t.taesdErrHttp;
     if (/exceeds the size limit/i.test(msg)) return t.taesdErrTooLarge;
-    if (/unexpectedly small|not a valid/i.test(msg)) return t.taesdErrInvalid;
+    if (/unexpectedly small|not a valid|No tensors|pickle|ZIP|Skipped/i.test(msg)) return t.taesdErrInvalid;
     if (/Unknown TAESD model/i.test(msg)) return t.taesdErrUnknown;
     if (/TAESD download (request )?failed/i.test(msg)) return t.taesdErrNetwork;
-    return msg;
+    return t.taesdDownloadFailed;
   };
   const downloadTaesdModel = async (id: string) => {
     if (taesdBusy) return;
@@ -129,8 +129,8 @@ export function SettingsModal({
       try {
         if (onRefreshCatalog) await onRefreshCatalog(); else await api.refreshCatalog();
         await refreshTaesdModels();
-      } catch (e) { setError(formatTaesdError(e)); }
-    } catch (e) { setError(`${t.taesdDownloadFailed}: ${formatTaesdError(e)}`); }
+      } catch { setError(t.taesdRefreshFailed); }
+    } catch (e) { setError(formatTaesdError(e)); }
     finally { setTaesdDownloadingId(null); }
   };
 
@@ -313,7 +313,7 @@ export function SettingsModal({
                 dir={taesdModels?.dir || (draft.modelDirs[0] ? `${draft.modelDirs[0]}/vae_approx` : "—")}
                 onOpenDir={() => {
                   if (!taesdModels?.dir) { setError(t.noModelFolder); return; }
-                  void api.openTaesdFolder().catch((e) => setError(formatTaesdError(e)));
+                  void api.openTaesdFolder().catch(() => setError(t.taesdFolderFailed));
                 }}
                 items={(taesdModels?.models ?? []).map((m) => ({
                   key: m.id, name: m.id === "wan" ? t.taesdWanName : m.name, installed: m.installed,

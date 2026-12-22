@@ -371,7 +371,9 @@ fn taesd_variant_matches(variant: &TaesdVariant, file_name: &str) -> bool {
         let stripped: String = lower.chars().filter(|c| *c != '_' && *c != '-').collect();
         return stripped.contains("taew") || stripped.contains("taewan") || stripped.contains("taeqwen");
     }
-    lower == format!("{}.safetensors", variant.stem) || lower == format!("{}_decoder.pth", variant.stem)
+    // Only converted/usable safetensors count; raw Comfy `.pth` pairs must first
+    // pass through `sync_comfy_taesd_cache`.
+    lower == format!("{}.safetensors", variant.stem)
 }
 
 fn list_dir_names(dir: &Path) -> Vec<String> {
@@ -555,9 +557,15 @@ mod tests {
         assert!(cat.iter().all(|e| !installed(&cat, &e.id)));
         fs::write(vae_approx.join("taesdxl_decoder.pth"), b"x").unwrap();
         let cat = taesd_catalog(&dirs, &cache);
-        assert!(installed(&cat, "sdxl"));
+        assert!(!installed(&cat, "sdxl"));
         assert!(!installed(&cat, "sd1"));
         assert!(!installed(&cat, "wan"));
+        let cache_approx = cache.join("vae_approx");
+        fs::create_dir_all(&cache_approx).unwrap();
+        fs::write(cache_approx.join("taesdxl.safetensors"), b"x").unwrap();
+        let cat = taesd_catalog(&dirs, &cache);
+        assert!(installed(&cat, "sdxl"));
+        assert!(!installed(&cat, "sd1"));
         fs::write(vae_approx.join(WAN_TAESD_FILE), b"x").unwrap();
         let cat = taesd_catalog(&dirs, &cache);
         assert!(installed(&cat, "wan"));
@@ -567,8 +575,6 @@ mod tests {
         fs::write(vae.join("taesd3_decoder.pth"), b"x").unwrap();
         let cat = taesd_catalog(&dirs, &cache);
         assert!(!installed(&cat, "sd3"));
-        let cache_approx = cache.join("vae_approx");
-        fs::create_dir_all(&cache_approx).unwrap();
         fs::write(cache_approx.join("taef1.safetensors"), b"x").unwrap();
         let cat = taesd_catalog(&dirs, &cache);
         assert!(installed(&cat, "flux1"));
