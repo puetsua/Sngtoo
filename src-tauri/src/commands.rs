@@ -10,7 +10,8 @@ use crate::pipeline::{
 };
 use crate::project::{
     find_launch_sngtoo_file, pick_sngtoo_dialog, read_session_document, read_sngtoo_document,
-    write_session_document, write_sngtoo_document, SngtooFilePayload,
+    sngtoo_file_stamp, write_session_document, write_sngtoo_document, SngtooFilePayload,
+    SngtooFileStamp,
 };
 use crate::util::get_json;
 use base64::Engine as _;
@@ -705,4 +706,11 @@ pub async fn read_sngtoo_file(path: String) -> Result<SngtooFilePayload, String>
 pub async fn write_sngtoo_file(path: String, data: Value) -> Result<SngtooFilePayload, String> {
     let p = PathBuf::from(path);
     tauri::async_runtime::spawn_blocking(move || write_sngtoo_document(&p, &data)).await.map_err(|e| format!("Write task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn get_sngtoo_file_stamps(paths: Vec<String>) -> Result<Vec<Option<SngtooFileStamp>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        paths.iter().map(|path| sngtoo_file_stamp(Path::new(path))).collect()
+    }).await.map_err(|e| format!("File stamp task failed: {e}"))
 }

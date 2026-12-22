@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AppConfig, CatalogResponse, CivitaiInfo, DetailerModelsResponse,
-  DetectDetailerCropsRequest, DetectDetailerCropsResponse, GalleryItem,
+  DetectDetailerCropsRequest, DetectDetailerCropsResponse, FileStamp, GalleryItem,
   GenerateRequest, LoraIndex, McpInfo, ModelStatus, PollJobResponse,
   RefineRequest, RefineResponse, ServerStatus, SngtooDocument,
   SngtooFilePayload, TaesdModelsResponse, UiPrefsPatch,
@@ -55,4 +55,5 @@ export const api = {
     invoke<string | null>("pick_sngtoo_save_path", { defaultName: defaultName ?? null, defaultDir: defaultDir ?? null }),
   readSngtooFile: (path: string) => invoke<SngtooFilePayload>("read_sngtoo_file", { path }),
   writeSngtooFile: (path: string, data: SngtooDocument) => invoke<SngtooFilePayload>("write_sngtoo_file", { path, data }),
+  getSngtooFileStamps: (paths: string[]) => invoke<(FileStamp | null)[]>("get_sngtoo_file_stamps", { paths }),
 };

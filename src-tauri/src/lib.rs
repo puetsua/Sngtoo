@@ -115,7 +115,7 @@ pub fn run() {
             commands::get_taesd_models, commands::download_taesd_model, commands::open_taesd_folder,
             commands::delete_gallery_item, commands::open_output_folder, commands::reveal_file,
             commands::get_launch_file, commands::pick_sngtoo_open_path, commands::pick_sngtoo_save_path,
-            commands::read_sngtoo_file, commands::write_sngtoo_file, commands::update_ui_prefs,
+            commands::read_sngtoo_file, commands::write_sngtoo_file, commands::get_sngtoo_file_stamps, commands::update_ui_prefs,
             commands::read_session, commands::write_session,
         ])
         .build(tauri::generate_context!())
