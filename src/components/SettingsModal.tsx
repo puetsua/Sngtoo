@@ -34,7 +34,7 @@ function ModelAssetSection({
   title, items, dir, onOpenDir, t,
 }: {
   title: string;
-  items: { key: string; name: string; sub: ReactNode; installed: boolean; url?: string; manualText?: string }[];
+  items: { key: string; name: string; sub: ReactNode; installed: boolean; url?: string; manualText?: string; onDownload?: () => void; busy?: boolean; disabled?: boolean }[];
   dir: string;
   onOpenDir: () => void;
   t: TranslationDict;
@@ -51,6 +51,10 @@ function ModelAssetSection({
             </div>
             {item.installed ? (
               <span className="shrink-0 text-xs text-fg-success">{t.prepInstalled}</span>
+            ) : item.onDownload ? (
+              <button type="button" disabled={item.busy || item.disabled} onClick={item.onDownload} className="ds-focus-ring inline-flex shrink-0 items-center gap-1 rounded-control border border-line-warning bg-warning-soft px-2 py-1 text-xs font-medium text-fg-warning transition hover:bg-state-hover disabled:opacity-50">
+                {item.busy ? <Loader2 aria-hidden="true" className="h-3 w-3 animate-spin" /> : <Download aria-hidden="true" className="h-3 w-3" />}{t.prepDownload}
+              </button>
             ) : item.url ? (
               <button type="button" onClick={() => void api.openExternalUrl(item.url!)} className="ds-focus-ring inline-flex shrink-0 items-center gap-1 rounded-control border border-line-warning bg-warning-soft px-2 py-1 text-xs font-medium text-fg-warning transition hover:bg-state-hover">
                 <Download aria-hidden="true" className="h-3 w-3" />{t.prepDownload}
@@ -73,6 +77,7 @@ function ModelAssetSection({
 
 export function SettingsModal({
   config, t, initialTab = "general", preprocessorsReady, onRefreshPreprocessors, detailerModels, onRefreshDetailerModels,
+  onRefreshCatalog,
   appVersion, updateStatus, updateInfo, updateProgress, updateError, onCheckUpdate, onInstallUpdate, onClose, onSave,
 }: {
   config: AppConfig; t: TranslationDict; initialTab?: SettingsTab;
@@ -80,6 +85,7 @@ export function SettingsModal({
   onRefreshPreprocessors?: () => void | Promise<void>;
   detailerModels?: DetailerModelsResponse | null;
   onRefreshDetailerModels?: () => void | Promise<void>;
+  onRefreshCatalog?: () => Promise<void>;
   appVersion: string; updateStatus: UpdateStatus; updateInfo: UpdateSummary | null;
   updateProgress: number | null; updateError: string | null;
   onCheckUpdate: () => Promise<void>; onInstallUpdate: () => Promise<void>;
@@ -97,9 +103,39 @@ export function SettingsModal({
   const [restarting, setRestarting] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [taesdModels, setTaesdModels] = useState<{ dir: string; models: { id: string; name: string; file: string; installed: boolean }[] } | null>(null);
+  const [taesdDownloadingId, setTaesdDownloadingId] = useState<string | null>(null);
+
+  const refreshTaesdModels = async () => {
+    try { setTaesdModels(await api.getTaesdModels()); } catch { /* ignore */ }
+  };
+
+  const taesdBusy = taesdDownloadingId !== null;
+  const formatTaesdError = (e: unknown) => {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/^HTTP \d+/.test(msg)) return t.taesdErrHttp;
+    if (/exceeds the size limit/i.test(msg)) return t.taesdErrTooLarge;
+    if (/unexpectedly small|not a valid|No tensors|pickle|ZIP|Skipped/i.test(msg)) return t.taesdErrInvalid;
+    if (/Unknown TAESD model/i.test(msg)) return t.taesdErrUnknown;
+    if (/TAESD download (request )?failed/i.test(msg)) return t.taesdErrNetwork;
+    return t.taesdDownloadFailed;
+  };
+  const downloadTaesdModel = async (id: string) => {
+    if (taesdBusy) return;
+    if (!taesdModels?.dir) { setError(t.noModelFolder); return; }
+    setTaesdDownloadingId(id); setError(null);
+    try {
+      await api.downloadTaesdModel(id);
+      try {
+        if (onRefreshCatalog) await onRefreshCatalog(); else await api.refreshCatalog();
+        await refreshTaesdModels();
+      } catch { setError(t.taesdRefreshFailed); }
+    } catch (e) { setError(formatTaesdError(e)); }
+    finally { setTaesdDownloadingId(null); }
+  };
 
   useEffect(() => {
-    const refresh = () => { if (tab === "paths") { void onRefreshPreprocessors?.(); void onRefreshDetailerModels?.(); } };
+    const refresh = () => { if (tab === "paths") { void onRefreshPreprocessors?.(); void onRefreshDetailerModels?.(); void refreshTaesdModels(); } };
     refresh();
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
@@ -109,11 +145,11 @@ export function SettingsModal({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !saving) { if (confirmRestart) setConfirmRestart(false); else onClose(); }
+      if (e.key === "Escape" && !saving && !taesdBusy) { if (confirmRestart) setConfirmRestart(false); else onClose(); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [saving, confirmRestart, onClose]);
+  }, [saving, taesdBusy, confirmRestart, onClose]);
 
   const parsedExtra = useMemo(() => extraText.split(/\s+/).map((s) => s.trim()).filter(Boolean), [extraText]);
   const needsEngineRestart = useMemo(() => (
@@ -157,14 +193,15 @@ export function SettingsModal({
       title={t.settingsTitle}
       icon={<Settings aria-hidden="true" className="h-icon-md w-icon-md text-fg-accent" />}
       closeLabel={t.close}
-      onClose={() => !saving && onClose()}
-      backdropDismiss={!saving}
-      widthClass="w-[760px]"
-      maxHeightClass="relative h-[560px] max-h-[88vh] overflow-hidden"
+      closeDisabled={saving || taesdBusy}
+      onClose={() => !saving && !taesdBusy && onClose()}
+      backdropDismiss={!saving && !taesdBusy}
+      widthClass="w-[920px]"
+      maxHeightClass="relative h-[680px] max-h-[88vh] overflow-hidden"
       footer={
         <>
-          <button type="button" disabled={saving} onClick={onClose} className="ds-focus-ring rounded-control px-3.5 py-1.5 text-xs text-fg-muted transition hover:bg-state-hover hover:text-fg-strong disabled:opacity-50">{t.cancel}</button>
-          <button type="button" disabled={saving} onClick={() => needsEngineRestart ? setConfirmRestart(true) : void commitSave(false)} className="ds-focus-ring inline-flex items-center gap-1.5 rounded-control bg-accent-solid px-4 py-1.5 text-xs font-medium text-fg-on-accent transition hover:bg-accent-solid-hover active:bg-accent-solid-active disabled:opacity-50">
+          <button type="button" disabled={saving || taesdBusy} onClick={onClose} className="ds-focus-ring rounded-control px-3.5 py-1.5 text-xs text-fg-muted transition hover:bg-state-hover hover:text-fg-strong disabled:opacity-50">{t.cancel}</button>
+          <button type="button" disabled={saving || taesdBusy} onClick={() => needsEngineRestart ? setConfirmRestart(true) : void commitSave(false)} className="ds-focus-ring inline-flex items-center gap-1.5 rounded-control bg-accent-solid px-4 py-1.5 text-xs font-medium text-fg-on-accent transition hover:bg-accent-solid-hover active:bg-accent-solid-active disabled:opacity-50">
             {saving ? <Loader2 aria-hidden="true" className="h-icon-sm w-icon-sm animate-spin" /> : <Save aria-hidden="true" className="h-icon-sm w-icon-sm" />}
             {t.saveOnly}
           </button>
@@ -269,6 +306,19 @@ export function SettingsModal({
                 items={(detailerModels?.models ?? []).map((m) => ({
                   key: m.id, name: m.name, installed: m.installed, url: m.url || undefined, manualText: t.detailerManualDownload,
                   sub: <>{m.kind === "face" ? t.faceFix : t.handFix} · <span className="font-mono">{m.file}</span>{m.requires && <> + <span className="font-mono">{m.requires}</span></>}</>,
+                }))}
+              />
+              <ModelAssetSection
+                title={t.settingsTaesdModels} t={t}
+                dir={taesdModels?.dir || (draft.modelDirs[0] ? `${draft.modelDirs[0]}/vae_approx` : "—")}
+                onOpenDir={() => {
+                  if (!taesdModels?.dir) { setError(t.noModelFolder); return; }
+                  void api.openTaesdFolder().catch(() => setError(t.taesdFolderFailed));
+                }}
+                items={(taesdModels?.models ?? []).map((m) => ({
+                  key: m.id, name: m.id === "wan" ? t.taesdWanName : m.name, installed: m.installed,
+                  busy: taesdDownloadingId === m.id, disabled: taesdBusy && taesdDownloadingId !== m.id, onDownload: () => void downloadTaesdModel(m.id),
+                  sub: <>{m.id === "wan" && <>Anima · Qwen Image · </>}<span className="font-mono">{m.file}</span></>,
                 }))}
               />
 

@@ -5,6 +5,7 @@ export function ModalShell({
   title,
   icon,
   closeLabel,
+  closeDisabled = false,
   onClose,
   widthClass = "w-[520px]",
   maxHeightClass = "",
@@ -17,6 +18,7 @@ export function ModalShell({
   title: string;
   icon?: ReactNode;
   closeLabel: string;
+  closeDisabled?: boolean;
   onClose: () => void;
   widthClass?: string;
   maxHeightClass?: string;
@@ -48,9 +50,10 @@ export function ModalShell({
             {headerExtra}
             <button
               type="button"
+              disabled={closeDisabled}
               onClick={onClose}
               aria-label={closeLabel}
-              className="ds-focus-ring inline-flex h-control-sm w-control-sm items-center justify-center rounded-control text-fg-muted hover:bg-state-hover hover:text-fg-strong"
+              className="ds-focus-ring inline-flex h-control-sm w-control-sm items-center justify-center rounded-control text-fg-muted hover:bg-state-hover hover:text-fg-strong disabled:pointer-events-none disabled:opacity-40"
             >
               <X aria-hidden="true" className="h-icon-md w-icon-md" />
             </button>

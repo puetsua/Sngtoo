@@ -56,6 +56,10 @@ pub struct DetailerModelsResponse { pub dir: String, pub models: Vec<DetailerMod
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TaesdModelsResponse { pub dir: String, pub models: Vec<crate::taesd_convert::TaesdCatalogEntry> }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PollJobResponse {
     pub raw: Value,
     pub saved_items: Vec<GalleryItem>,
@@ -551,6 +555,41 @@ pub async fn get_detailer_models(state: State<'_, AppState>) -> Result<DetailerM
     Ok(DetailerModelsResponse { models: detailer_model_catalog(&dir), dir: dir.to_string_lossy().into() })
 }
 
+#[tauri::command]
+pub async fn get_taesd_models(state: State<'_, AppState>) -> Result<TaesdModelsResponse, String> {
+    let cfg = state.config.lock().await.clone();
+    let cache_root = AppConfig::resolve_base_dir().join("cache").join("taesd");
+    let model_dirs = cfg.model_dirs.clone();
+    let cache_root_for_sync = cache_root.clone();
+    let _ = tokio::task::spawn_blocking(move || crate::taesd_convert::sync_comfy_taesd_cache(&model_dirs, &cache_root_for_sync)).await;
+    Ok(TaesdModelsResponse {
+        dir: crate::taesd_convert::taesd_target_dir(&cfg.model_dirs)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        models: crate::taesd_convert::taesd_catalog(&cfg.model_dirs, &cache_root),
+    })
+}
+
+#[tauri::command]
+pub async fn download_taesd_model(state: State<'_, AppState>, id: String) -> Result<String, String> {
+    let (client, model_dirs) = {
+        let cfg = state.config.lock().await;
+        (state.client.clone(), cfg.model_dirs.clone())
+    };
+    let path = crate::taesd_convert::download_taesd_model(&client, &model_dirs, &id).await?;
+    let cache_root = AppConfig::resolve_base_dir().join("cache").join("taesd");
+    let dirs_for_cache = model_dirs.clone();
+    let cache_root_for_sync = cache_root.clone();
+    let (_, logs) = tokio::task::spawn_blocking(move || crate::taesd_convert::sync_comfy_taesd_cache(&dirs_for_cache, &cache_root_for_sync))
+        .await
+        .unwrap_or((None, vec!["TAESD conversion task failed".to_string()]));
+    let installed = crate::taesd_convert::taesd_catalog(&model_dirs, &cache_root).iter().any(|e| e.id == id && e.installed);
+    if !installed {
+        return Err(logs.last().cloned().unwrap_or_else(|| "TAESD conversion failed".to_string()));
+    }
+    Ok(path.to_string_lossy().into())
+}
+
 fn open_folder(dir: PathBuf) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     #[cfg(target_os = "windows")]
@@ -573,6 +612,14 @@ pub async fn open_detectors_folder(state: State<'_, AppState>) -> Result<(), Str
 #[tauri::command]
 pub async fn open_preprocessors_folder(state: State<'_, AppState>) -> Result<(), String> {
     open_folder(state.config.lock().await.preprocessors_dir())
+}
+
+#[tauri::command]
+pub async fn open_taesd_folder(state: State<'_, AppState>) -> Result<(), String> {
+    let cfg = state.config.lock().await;
+    let dir = crate::taesd_convert::taesd_target_dir(&cfg.model_dirs)
+        .ok_or_else(|| "No model folder configured. Add one in Settings → Paths first.".to_string())?;
+    open_folder(dir)
 }
 
 #[tauri::command]
