@@ -111,16 +111,26 @@ export function SettingsModal({
   };
 
   const taesdBusy = taesdDownloadingId !== null;
+  const formatTaesdError = (e: unknown) => {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/^HTTP \d+/.test(msg)) return t.taesdErrHttp;
+    if (/exceeds the size limit/i.test(msg)) return t.taesdErrTooLarge;
+    if (/unexpectedly small|not a valid/i.test(msg)) return t.taesdErrInvalid;
+    if (/Unknown TAESD model/i.test(msg)) return t.taesdErrUnknown;
+    if (/TAESD download (request )?failed/i.test(msg)) return t.taesdErrNetwork;
+    return msg;
+  };
   const downloadTaesdModel = async (id: string) => {
     if (taesdBusy) return;
     if (!taesdModels?.dir) { setError(t.noModelFolder); return; }
     setTaesdDownloadingId(id); setError(null);
     try {
       await api.downloadTaesdModel(id);
-      await refreshTaesdModels();
-      try { if (onRefreshCatalog) await onRefreshCatalog(); else await api.refreshCatalog(); }
-      catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    } catch (e) { setError(`${t.taesdDownloadFailed}: ${e instanceof Error ? e.message : String(e)}`); }
+      try {
+        if (onRefreshCatalog) await onRefreshCatalog(); else await api.refreshCatalog();
+        await refreshTaesdModels();
+      } catch (e) { setError(formatTaesdError(e)); }
+    } catch (e) { setError(`${t.taesdDownloadFailed}: ${formatTaesdError(e)}`); }
     finally { setTaesdDownloadingId(null); }
   };
 
@@ -183,6 +193,7 @@ export function SettingsModal({
       title={t.settingsTitle}
       icon={<Settings aria-hidden="true" className="h-icon-md w-icon-md text-fg-accent" />}
       closeLabel={t.close}
+      closeDisabled={saving || taesdBusy}
       onClose={() => !saving && !taesdBusy && onClose()}
       backdropDismiss={!saving && !taesdBusy}
       widthClass="w-[920px]"
@@ -302,7 +313,7 @@ export function SettingsModal({
                 dir={taesdModels?.dir || (draft.modelDirs[0] ? `${draft.modelDirs[0]}/vae_approx` : "—")}
                 onOpenDir={() => {
                   if (!taesdModels?.dir) { setError(t.noModelFolder); return; }
-                  void api.openTaesdFolder().catch((e) => setError(String(e)));
+                  void api.openTaesdFolder().catch((e) => setError(formatTaesdError(e)));
                 }}
                 items={(taesdModels?.models ?? []).map((m) => ({
                   key: m.id, name: m.id === "wan" ? t.taesdWanName : m.name, installed: m.installed,

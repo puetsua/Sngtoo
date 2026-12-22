@@ -574,6 +574,9 @@ pub async fn download_taesd_model(state: State<'_, AppState>, id: String) -> Res
         (state.client.clone(), cfg.model_dirs.clone())
     };
     let path = crate::taesd_convert::download_taesd_model(&client, &model_dirs, &id).await?;
+    let cache_root = AppConfig::resolve_base_dir().join("cache").join("taesd");
+    let dirs_for_cache = model_dirs.clone();
+    let _ = tokio::task::spawn_blocking(move || crate::taesd_convert::sync_comfy_taesd_cache(&dirs_for_cache, &cache_root)).await;
     Ok(path.to_string_lossy().into())
 }
 

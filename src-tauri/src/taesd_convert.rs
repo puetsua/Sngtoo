@@ -1,6 +1,6 @@
 //! Converts ComfyUI split TAESD `.pth` files into Diffusers `.safetensors` for `stable-diffusion.cpp`.
 
-use crate::util::write_atomic;
+use crate::util::{write_atomic, write_atomic_strict};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -417,6 +417,28 @@ fn validate_safetensors_header(bytes: &[u8]) -> Result<(), String> {
 const TAESD_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 const TAESD_MAX_DOWNLOAD_BYTES: usize = 128 * 1024 * 1024;
 
+fn append_chunk_limited(buf: &mut Vec<u8>, chunk: &[u8], limit: usize) -> Result<(), String> {
+    if buf.len().saturating_add(chunk.len()) > limit {
+        return Err("Downloaded TAESD file exceeds the size limit".into());
+    }
+    buf.extend_from_slice(chunk);
+    Ok(())
+}
+
+fn write_downloaded_files(dir: &Path, files: Vec<(&str, Vec<u8>)>) -> Result<(), String> {
+    let mut created: Vec<PathBuf> = Vec::new();
+    for (file, bytes) in files {
+        let path = dir.join(file);
+        let existed = path.exists();
+        if let Err(e) = write_atomic_strict(&path, &bytes) {
+            for p in &created { let _ = fs::remove_file(p); }
+            return Err(e);
+        }
+        if !existed { created.push(path); }
+    }
+    Ok(())
+}
+
 pub async fn download_taesd_model(client: &reqwest::Client, model_dirs: &[String], id: &str) -> Result<PathBuf, String> {
     let variant = TAESD_VARIANTS.iter().find(|v| v.id == id)
         .ok_or_else(|| format!("Unknown TAESD model: {id}"))?;
@@ -427,35 +449,25 @@ pub async fn download_taesd_model(client: &reqwest::Client, model_dirs: &[String
     let mut downloaded: Vec<(&str, Vec<u8>)> = Vec::with_capacity(variant.files.len());
     for file in variant.files {
         let url = format!("{}/{}", variant.base_url.trim_end_matches('/'), file);
-        let resp = client.get(&url).timeout(TAESD_REQUEST_TIMEOUT).send().await.map_err(|e| format!("TAESD download request failed: {e}"))?;
+        let mut resp = client.get(&url).timeout(TAESD_REQUEST_TIMEOUT).send().await.map_err(|e| format!("TAESD download request failed: {e}"))?;
         if !resp.status().is_success() {
             return Err(format!("HTTP {} from {}", resp.status(), url));
         }
         if resp.content_length().is_some_and(|len| len > TAESD_MAX_DOWNLOAD_BYTES as u64) {
             return Err("Downloaded TAESD file exceeds the size limit".into());
         }
-        let bytes = resp.bytes().await.map_err(|e| format!("TAESD download failed: {e}"))?;
-        if bytes.len() > TAESD_MAX_DOWNLOAD_BYTES {
-            return Err("Downloaded TAESD file exceeds the size limit".into());
+        let mut bytes = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(|e| format!("TAESD download failed: {e}"))? {
+            append_chunk_limited(&mut bytes, &chunk, TAESD_MAX_DOWNLOAD_BYTES)?;
         }
         if file.ends_with(".safetensors") {
             validate_safetensors_header(&bytes)?;
         } else if !bytes.starts_with(b"PK\x03\x04") {
             return Err("Downloaded file is not a valid TAESD .pth archive".into());
         }
-        downloaded.push((file, bytes.to_vec()));
+        downloaded.push((file, bytes));
     }
-    let mut created: Vec<PathBuf> = Vec::new();
-    for (file, bytes) in downloaded {
-        let path = dir.join(file);
-        let existed = path.exists();
-        if let Err(e) = write_atomic(&path, &bytes) {
-            if !existed { created.push(path); }
-            for p in &created { let _ = fs::remove_file(p); }
-            return Err(e);
-        }
-        if !existed { created.push(path); }
-    }
+    write_downloaded_files(&dir, downloaded)?;
     Ok(dir)
 }
 
@@ -593,5 +605,23 @@ mod tests {
         let client = reqwest::Client::new();
         let err = download_taesd_model(&client, &["/tmp".into()], "nope").await.unwrap_err();
         assert!(err.contains("Unknown TAESD model"));
+    }
+
+    #[test]
+    fn enforces_chunk_limit_and_rolls_back_failed_writes() {
+        let mut buf = Vec::new();
+        append_chunk_limited(&mut buf, b"abc", 4).unwrap();
+        assert_eq!(buf, b"abc");
+        assert!(append_chunk_limited(&mut buf, b"de", 4).is_err());
+        assert_eq!(buf, b"abc");
+
+        let tmp = std::env::temp_dir().join(format!("sngtoo_taesd_rollback_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("b.bin")).unwrap();
+        let files = vec![("a.bin", b"1".to_vec()), ("b.bin", b"2".to_vec())];
+        assert!(write_downloaded_files(&tmp, files).is_err());
+        assert!(!tmp.join("a.bin").exists());
+        assert!(tmp.join("b.bin").is_dir());
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

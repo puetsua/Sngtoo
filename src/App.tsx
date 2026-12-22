@@ -87,6 +87,7 @@ export default function App() {
   const [catalogLoadFailed, setCatalogLoadFailed] = useState(false);
   const [catalogRefreshing, setCatalogRefreshing] = useState(false);
   const catalogRefreshingRef = useRef(false);
+  const catalogRefreshSeqRef = useRef(0);
   const pendingSessionRef = useRef<PersistedSession | null>(null);
   const [sessionLoadDone, setSessionLoadDone] = useState(false);
   const sessionRestoreStartedRef = useRef(false);
@@ -263,17 +264,21 @@ export default function App() {
   }, [dismissToast]);
   const pushError = useCallback((text: string) => pushToast("error", text), [pushToast]);
   const refreshCatalogNow = useCallback(async () => {
+    const seq = ++catalogRefreshSeqRef.current;
     const cat = await api.refreshCatalog();
-    setCatalogLoadFailed(false);
-    setCatalog(cat);
+    if (seq === catalogRefreshSeqRef.current) { setCatalogLoadFailed(false); setCatalog(cat); }
   }, []);
   const refreshCatalogInBackground = useCallback(() => {
     if (catalogRefreshingRef.current) return;
     catalogRefreshingRef.current = true;
     const showTimer = window.setTimeout(() => setCatalogRefreshing(true), 1000);
     void (async () => {
-      try { setCatalog(await api.refreshCatalog()); }
-      catch (e) { pushError(String(e)); }
+      const seq = ++catalogRefreshSeqRef.current;
+      try {
+        const cat = await api.refreshCatalog();
+        if (seq === catalogRefreshSeqRef.current) { setCatalogLoadFailed(false); setCatalog(cat); }
+      }
+      catch (e) { if (seq === catalogRefreshSeqRef.current) pushError(String(e)); }
       finally { window.clearTimeout(showTimer); catalogRefreshingRef.current = false; setCatalogRefreshing(false); }
     })();
   }, [pushError]);
@@ -336,6 +341,8 @@ export default function App() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const promptHelpRef = useRef<HTMLDivElement | null>(null);
   const menuBarRef = useRef<HTMLDivElement | null>(null);
+  const menuTriggerRefs = useRef<Partial<Record<"file" | "edit" | "view" | "help", HTMLButtonElement | null>>>({});
+  const menuTypeaheadRef = useRef({ text: "", at: 0 });
 
   const openContextMenu = useCallback((x: number, y: number, items: ContextMenuItem[]) => { setOpenMenu(null); setContextMenu({ x, y, items }); }, []);
 
@@ -1487,6 +1494,7 @@ export default function App() {
         if (showUpdateModal) { if (updateStatus !== "downloading" && updateStatus !== "installing") setShowUpdateModal(false); return; }
         if (showLoraBrowser) return;
         if (promptViewerItem) return setPromptViewerItem(null);
+        if (openMenu) menuTriggerRefs.current[openMenu]?.focus();
         const hadPop = showComponents || showMcp || showPromptHelp || openMenu !== null || contextMenu !== null;
         setShowComponents(false); setShowMcp(false); setShowPromptHelp(false); setOpenMenu(null); setContextMenu(null);
         if (!hadPop && !lightboxOpen && !showSettings && !isEditable(target) && !isBusy && (activeItem || previewB64) && mode !== "gallery") {
@@ -1909,8 +1917,30 @@ export default function App() {
   ];
 
   const handleMenuKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!openMenu) return;
     const target = e.target as HTMLElement;
+    const topTriggers = Array.from(menuBarRef.current?.querySelectorAll<HTMLButtonElement>("button[data-menu]") ?? []);
+    const topIdx = topTriggers.indexOf(target as HTMLButtonElement);
+    if (topIdx >= 0 && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+      e.preventDefault();
+      const next = topTriggers[(topIdx + (e.key === "ArrowRight" ? 1 : -1) + topTriggers.length) % topTriggers.length];
+      next.focus();
+      const menuId = next.dataset.menu as "file" | "edit" | "view" | "help" | undefined;
+      if (openMenu && menuId) { setOpenMenu(menuId); setRecentSubOpen(false); }
+      return;
+    }
+    if (e.key === "ArrowRight" && openMenu) {
+      const trigger = target.closest<HTMLButtonElement>('button[aria-haspopup="menu"][aria-expanded]');
+      if (trigger && trigger.closest('[role="menu"]')) {
+        e.preventDefault();
+        if (trigger.getAttribute("aria-expanded") === "false") setRecentSubOpen(true);
+        window.requestAnimationFrame(() => {
+          const submenu = trigger.parentElement?.querySelector('[role="menu"]');
+          submenu?.querySelector<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)')?.focus();
+        });
+      }
+      return;
+    }
+    if (!openMenu) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
       const menu = target.closest('[role="menu"]') ?? menuBarRef.current?.querySelector('[role="menu"]');
       if (!menu) return;
@@ -1920,16 +1950,6 @@ export default function App() {
       const idx = items.indexOf(document.activeElement as HTMLButtonElement);
       const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : e.key === "ArrowDown" ? (idx < 0 ? 0 : (idx + 1) % items.length) : (idx <= 0 ? items.length - 1 : idx - 1);
       items[next]?.focus();
-    } else if (e.key === "ArrowRight") {
-      const trigger = target.closest<HTMLButtonElement>('button[aria-haspopup="menu"][aria-expanded]');
-      if (trigger && trigger.getAttribute("aria-expanded") === "false" && trigger.closest('[role="menu"]')) {
-        e.preventDefault();
-        setRecentSubOpen(true);
-        window.requestAnimationFrame(() => {
-          const submenu = trigger.parentElement?.querySelector('[role="menu"]');
-          submenu?.querySelector<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)')?.focus();
-        });
-      }
     } else if (e.key === "ArrowLeft") {
       const submenu = target.closest('[role="menu"]');
       const wrapper = submenu?.parentElement?.parentElement;
@@ -1939,6 +1959,26 @@ export default function App() {
         setRecentSubOpen(false);
         trigger.focus();
       }
+    } else if (e.key === "Enter" || e.key === " ") {
+      const item = target.closest('[role^="menuitem"]');
+      const trigger = menuTriggerRefs.current[openMenu];
+      if (item && trigger) {
+        window.requestAnimationFrame(() => {
+          const menuStillOpen = menuBarRef.current?.querySelector('[role="menu"]');
+          const modalOpen = document.querySelector('[role="dialog"],[role="alertdialog"]');
+          if (!menuStillOpen && !modalOpen && (!document.activeElement || document.activeElement === document.body)) trigger.focus();
+        });
+      }
+    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const menu = target.closest('[role="menu"]') ?? menuBarRef.current?.querySelector('[role="menu"]');
+      if (!menu) return;
+      const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)'));
+      if (!items.length) return;
+      const now = Date.now();
+      const buf = (now - menuTypeaheadRef.current.at < 700 ? menuTypeaheadRef.current.text : "") + e.key.toLowerCase();
+      menuTypeaheadRef.current = { text: buf, at: now };
+      const match = items.find((el) => (el.textContent ?? "").trim().toLowerCase().startsWith(buf));
+      if (match) { e.preventDefault(); match.focus(); }
     }
   };
 
@@ -1963,7 +2003,7 @@ export default function App() {
         </div>
         <div ref={menuBarRef} onKeyDown={handleMenuKeyDown} className="flex items-center gap-0.5">
         <div className="relative flex">
-          <button type="button" aria-haspopup="menu" aria-expanded={openMenu === "file"} className={MENU_BTN(openMenu === "file")}
+          <button type="button" data-menu="file" ref={(el) => { menuTriggerRefs.current.file = el; }} aria-haspopup="menu" aria-expanded={openMenu === "file"} className={MENU_BTN(openMenu === "file")}
             onMouseEnter={() => { if (openMenu && openMenu !== "file") { setOpenMenu("file"); setRecentSubOpen(false); setShowComponents(false); setShowPromptHelp(false); } }}
             onClick={() => { setOpenMenu((v) => (v === "file" ? null : "file")); setRecentSubOpen(false); setShowComponents(false); setShowPromptHelp(false); }}
           >{t.fileMenu}</button>
@@ -2002,7 +2042,7 @@ export default function App() {
         {!isWelcome && (
           <>
             <div className="relative flex">
-              <button type="button" aria-haspopup="menu" aria-expanded={openMenu === "edit"} className={MENU_BTN(openMenu === "edit")}
+              <button type="button" data-menu="edit" ref={(el) => { menuTriggerRefs.current.edit = el; }} aria-haspopup="menu" aria-expanded={openMenu === "edit"} className={MENU_BTN(openMenu === "edit")}
                 onMouseEnter={() => { if (openMenu && openMenu !== "edit") { setOpenMenu("edit"); setRecentSubOpen(false); setShowComponents(false); setShowPromptHelp(false); } }}
                 onClick={() => { setOpenMenu((v) => (v === "edit" ? null : "edit")); setShowComponents(false); setShowPromptHelp(false); }}
               >{t.editMenu}</button>
@@ -2014,7 +2054,7 @@ export default function App() {
               )}
             </div>
             <div className="relative flex">
-              <button type="button" aria-haspopup="menu" aria-expanded={openMenu === "view"} className={MENU_BTN(openMenu === "view")}
+              <button type="button" data-menu="view" ref={(el) => { menuTriggerRefs.current.view = el; }} aria-haspopup="menu" aria-expanded={openMenu === "view"} className={MENU_BTN(openMenu === "view")}
                 onMouseEnter={() => { if (openMenu && openMenu !== "view") { setOpenMenu("view"); setRecentSubOpen(false); setShowComponents(false); setShowPromptHelp(false); } }}
                 onClick={() => { setOpenMenu((v) => (v === "view" ? null : "view")); setShowComponents(false); setShowPromptHelp(false); }}
               >{t.viewMenu}</button>
@@ -2042,7 +2082,7 @@ export default function App() {
         )}
 
         <div className="relative flex">
-          <button type="button" aria-haspopup="menu" aria-expanded={openMenu === "help"} className={MENU_BTN(openMenu === "help")}
+          <button type="button" data-menu="help" ref={(el) => { menuTriggerRefs.current.help = el; }} aria-haspopup="menu" aria-expanded={openMenu === "help"} className={MENU_BTN(openMenu === "help")}
             onMouseEnter={() => { if (openMenu && openMenu !== "help") { setOpenMenu("help"); setRecentSubOpen(false); setShowComponents(false); setShowPromptHelp(false); } }}
             onClick={() => { setOpenMenu((v) => (v === "help" ? null : "help")); setShowComponents(false); setShowPromptHelp(false); }}
           >{t.helpMenu}</button>
