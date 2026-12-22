@@ -68,10 +68,16 @@ export interface SngtooDocument extends PromptFields, SamplingCore {
   inpaintMaskFeather?: number;
 }
 
+export interface FileStamp {
+  modified: string;
+  size: number;
+}
+
 export interface SngtooFilePayload {
   path: string;
   fileName: string;
   data: Partial<SngtooDocument> & Record<string, unknown>;
+  stamp?: FileStamp | null;
 }
 
 export interface AppConfig {

@@ -3,6 +3,26 @@ use crate::util::{is_sngtoo_path, write_atomic};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SngtooFileStamp {
+    pub modified: String,
+    pub size: u64,
+}
+
+pub fn sngtoo_file_stamp(path: &Path) -> Option<SngtooFileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    Some(SngtooFileStamp {
+        modified: format!("{}.{:09}", modified.as_secs(), modified.subsec_nanos()),
+        size: meta.len(),
+    })
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -10,6 +30,7 @@ pub struct SngtooFilePayload {
     pub path: String,
     pub file_name: String,
     pub data: Value,
+    pub stamp: Option<SngtooFileStamp>,
 }
 
 pub fn ensure_sngtoo_extension(path: &Path) -> PathBuf {
@@ -48,6 +69,7 @@ pub fn read_sngtoo_document(path: &Path) -> Result<SngtooFilePayload, String> {
         path: path.to_string_lossy().to_string(),
         file_name: file_name_or_default(path),
         data,
+        stamp: sngtoo_file_stamp(path),
     })
 }
 
@@ -62,6 +84,7 @@ pub fn write_sngtoo_document(path: &Path, data: &Value) -> Result<SngtooFilePayl
         path: target.to_string_lossy().to_string(),
         file_name: file_name_or_default(&target),
         data: data.clone(),
+        stamp: sngtoo_file_stamp(&target),
     })
 }
 
@@ -283,6 +306,23 @@ mod tests {
         let loaded = read_sngtoo_document(Path::new(&saved.path)).expect("read failed");
         assert_eq!(loaded.data["prompt"], "1girl, anime");
         assert_eq!(loaded.data["steps"], 28);
+        assert!(saved.stamp.is_some());
+        assert_eq!(loaded.stamp, saved.stamp);
+        let first_stamp = saved.stamp.expect("stamp missing");
+        let larger = json!({ "format": "sngtoo", "version": 1, "prompt": "1girl, anime, longer content", "steps": 30 });
+        let rewritten = write_sngtoo_document(Path::new(&saved.path), &larger).expect("rewrite failed");
+        let second_stamp = rewritten.stamp.expect("stamp missing after rewrite");
+        assert_ne!(first_stamp, second_stamp);
+        assert_eq!(sngtoo_file_stamp(Path::new(&saved.path)), Some(second_stamp));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stamp_is_none_for_missing_or_directory_paths() {
+        let dir = std::env::temp_dir().join(format!("sngtoo_stamp_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        assert_eq!(sngtoo_file_stamp(&dir), None);
+        assert_eq!(sngtoo_file_stamp(&dir.join("missing.sngtoo")), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

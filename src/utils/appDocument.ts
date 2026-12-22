@@ -4,7 +4,7 @@ import type { OutpaintPadding } from "../components/InpaintCanvas";
 import type { ControlPreprocessor } from "./imagePreprocess";
 import { clonePromptLayers, createPromptLayer, mergePromptLayers, normalizeJoiner, normalizePromptLayers } from "./promptLayers";
 import type {
-  CircularMode, DetailerOptions, GenerateRequest, HiresOptions, LoraInfo, LoraSelection,
+  CircularMode, DetailerOptions, FileStamp, GenerateRequest, HiresOptions, LoraInfo, LoraSelection,
   PromptLayer, PromptLayerJoiner, SmartModelOption, SngtooDocument,
 } from "../types";
 
@@ -55,7 +55,7 @@ export interface DocumentTab {
   id: string; path: string | null; fileName: string | null; savedKey: string | null;
   history: TabHistory | null; currentKey: string | null; mode: WorkspaceMode; createTab: CreateTab;
   sidebarScrollTop: number; promptCursor: TabCursorState | null; negativeCursor: TabCursorState | null;
-  attachments: TabAttachments;
+  attachments: TabAttachments; fileStamp: FileStamp | null;
 }
 
 export interface DocumentTabMeta { id: string; path: string | null; fileName: string | null; dirty: boolean; canUndo: boolean; canRedo: boolean }
@@ -184,6 +184,7 @@ export function createDocumentTab(init: Partial<DocumentTab> = {}): DocumentTab 
     mode: init.mode ?? "create", createTab: init.createTab ?? "prompt", sidebarScrollTop: init.sidebarScrollTop ?? 0,
     promptCursor: init.promptCursor ?? null, negativeCursor: init.negativeCursor ?? null,
     attachments: init.attachments ? cloneAttachments(init.attachments) : createDefaultAttachments(),
+    fileStamp: init.fileStamp ?? null,
   };
 }
 

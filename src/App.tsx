@@ -35,7 +35,7 @@ import { preprocessControlImage, prepareImageDataUrl, type ControlPreprocessor }
 import {
   buildSmartModels, loraCompatStatus, type AppConfig, type CatalogResponse, type CircularMode, type ComponentSlotId,
   type DetailerCropProgress, type DetailerModelsResponse, type DetailerOptions, type DetectDetailerCropsResponse,
-  type GalleryItem, type HiresOptions, type LoraIndexEntry, type LoraSelection, type ModelStatus,
+  type FileStamp, type GalleryItem, type HiresOptions, type LoraIndexEntry, type LoraSelection, type ModelStatus,
   type PromptLayer, type PromptLayerJoiner, type ServerStatus, type SmartModelOption, type SngtooDocument, type UiPrefsPatch,
 } from "./types";
 import {
@@ -56,6 +56,8 @@ const MIN_SIDEBAR_WIDTH = 320;
 const MIN_PREVIEW_WIDTH = 300;
 const RESTORE_LOADING_TIMEOUT_MS = 20_000;
 type PendingWelcomeAction = { kind: "new" } | { kind: "openPath"; path: string };
+type ExternalFileChange = { tabId: string; fileName: string; stamp: FileStamp; dirty: boolean };
+const fileStampKey = (stamp: FileStamp) => `${stamp.modified}|${stamp.size}`;
 const SLOT_LABELS: Record<string, string> = { clip_l: "CLIP-L", clip_g: "CLIP-G", t5xxl: "T5XXL", llm: "LLM", vae: "VAE" };
 const REQUIRED_SLOTS: Partial<Record<string, string[]>> = {
   flux: ["clip_l", "t5xxl", "vae"], sd3: ["clip_l", "clip_g", "t5xxl", "vae"],
@@ -358,6 +360,12 @@ export default function App() {
   const [closeConfirmTabId, setCloseConfirmTabId] = useState<string | null>(null);
   const [closeWindowConfirm, setCloseWindowConfirm] = useState(false);
   const closeWindowConfirmedRef = useRef(false);
+  const [externalFileChange, setExternalFileChange] = useState<ExternalFileChange | null>(null);
+  const externalFileChangeRef = useRef<ExternalFileChange | null>(null);
+  const [externalReloading, setExternalReloading] = useState(false);
+  const setExternalWarning = useCallback((change: ExternalFileChange | null) => {
+    externalFileChangeRef.current = change; setExternalFileChange(change);
+  }, []);
   const [savingDoc, setSavingDoc] = useState(false);
   const savingDocRef = useRef(false);
   const [recentFiles, setRecentFiles] = useState<string[]>([]);
@@ -1137,6 +1145,43 @@ export default function App() {
   const buildSnapshotFromDocument = useCallback((d: Partial<SngtooDocument> & Record<string, unknown>, cur: EditorSnapshot) =>
     documentToSnapshot(d, cur, parsedCatalog.models, parsedCatalog.loras, modeRef.current, t), [parsedCatalog.models, parsedCatalog.loras, t]);
 
+  const handleKeepExternalFileChange = useCallback(() => {
+    if (externalReloading) return;
+    const change = externalFileChangeRef.current;
+    if (change) {
+      const tab = tabsRef.current.find((item) => item.id === change.tabId);
+      if (tab) tab.fileStamp = change.stamp;
+    }
+    setExternalWarning(null);
+  }, [externalReloading, setExternalWarning]);
+
+  const loadExternalFileChangeFromDisk = useCallback(async () => {
+    const change = externalFileChangeRef.current;
+    if (!change || externalReloading) return;
+    const tab = tabsRef.current.find((item) => item.id === change.tabId);
+    if (!tab?.path) { setExternalWarning(null); return; }
+    setExternalReloading(true);
+    try {
+      const loaded = await api.readSngtooFile(tab.path);
+      const curTab = tabsRef.current.find((item) => item.id === change.tabId);
+      if (!curTab) { setExternalWarning(null); return; }
+      const { snapshot, docMode, modelMissingName } = buildSnapshotFromDocument(loaded.data, curTab.history?.present ?? latestSnapshotRef.current);
+      const history = makeTabHistory(snapshot);
+      if (historyTimerRef.current !== null) { window.clearTimeout(historyTimerRef.current); historyTimerRef.current = null; }
+      curTab.history = history; curTab.savedKey = history.presentKey; curTab.currentKey = history.presentKey;
+      curTab.mode = docMode; curTab.fileStamp = loaded.stamp ?? change.stamp;
+      if (curTab.id === activeTabIdRef.current) { isApplyingHistoryRef.current = false; loadTabIntoEditor(curTab); }
+      else syncHistoryFlags();
+      setExternalWarning(null);
+      showApplyFeedback(modelMissingName ? t.applyModelMissing.replace("{model}", modelMissingName) : t.fileReloaded.replace("{name}", loaded.fileName), Boolean(modelMissingName));
+    } catch (e) {
+      const curTab = tabsRef.current.find((item) => item.id === change.tabId);
+      if (curTab) curTab.fileStamp = change.stamp;
+      setExternalWarning(null);
+      pushError(String(e));
+    } finally { setExternalReloading(false); }
+  }, [buildSnapshotFromDocument, externalReloading, loadTabIntoEditor, pushError, setExternalWarning, showApplyFeedback, syncHistoryFlags, t.applyModelMissing, t.fileReloaded]);
+
   const handleNewDocument = useCallback(() => {
     if (restoreLoadingRef.current) return;
     setOpenMenu(null);
@@ -1147,11 +1192,11 @@ export default function App() {
     showApplyFeedback(t.docCreated);
   }, [abandonSessionRestore, buildBlankSnapshot, appendAndActivateTab, showApplyFeedback, t.docCreated]);
 
-  const openSngtooDocument = useCallback((loaded: { path: string | null; fileName: string; data: Partial<SngtooDocument> & Record<string, unknown> }) => {
+  const openSngtooDocument = useCallback((loaded: { path: string | null; fileName: string; stamp?: FileStamp | null; data: Partial<SngtooDocument> & Record<string, unknown> }) => {
     if (loaded.path) { const ex = findTabByPath(loaded.path); if (ex) return switchToTab(ex.id); }
     const { snapshot, docMode, modelMissingName } = buildSnapshotFromDocument(loaded.data, latestSnapshotRef.current);
     const history = makeTabHistory(snapshot);
-    const tab = createDocumentTab({ path: loaded.path, fileName: loaded.fileName, history, savedKey: history.presentKey, currentKey: history.presentKey, mode: docMode, createTab: "prompt" });
+    const tab = createDocumentTab({ path: loaded.path, fileName: loaded.fileName, history, savedKey: history.presentKey, currentKey: history.presentKey, mode: docMode, createTab: "prompt", fileStamp: loaded.path ? loaded.stamp ?? null : null });
     const only = tabsRef.current.length === 1 ? tabsRef.current[0] : null;
     if (only) captureTabUi(only);
     if (only?.history && !only.path && only.savedKey === only.currentKey && only.currentKey === only.history.presentKey && only.currentKey === latestSnapshotKeyRef.current &&
@@ -1209,7 +1254,8 @@ export default function App() {
       const snap = wasActive ? latestSnapshotRef.current : tab.history?.present ?? latestSnapshotRef.current;
       const savedKey = wasActive ? latestSnapshotKeyRef.current : tab.history?.presentKey ?? JSON.stringify(snap);
       const saved = await api.writeSngtooFile(targetPath, buildSngtooDocument(snap, wasActive ? modeRef.current : tab.mode));
-      tab.path = saved.path; tab.fileName = saved.fileName; tab.savedKey = savedKey;
+      tab.path = saved.path; tab.fileName = saved.fileName; tab.savedKey = savedKey; tab.fileStamp = saved.stamp ?? null;
+      if (externalFileChangeRef.current?.tabId === tab.id) setExternalWarning(null);
       const stillActive = tab.id === activeTabIdRef.current;
       tab.currentKey = stillActive ? latestSnapshotKeyRef.current : (tab.history?.presentKey ?? savedKey);
       syncHistoryFlags(stillActive ? latestSnapshotKeyRef.current : undefined);
@@ -1218,13 +1264,14 @@ export default function App() {
       return true;
     } catch (e) { pushError(String(e)); return false; }
     finally { docDialogOpenRef.current = false; savingDocRef.current = false; setSavingDoc(false); }
-  }, [buildSngtooDocument, config?.outputDir, pushRecentFile, showApplyFeedback, syncHistoryFlags, t.docSaved, pushError]);
+  }, [buildSngtooDocument, config?.outputDir, pushRecentFile, setExternalWarning, showApplyFeedback, syncHistoryFlags, t.docSaved, pushError]);
 
   const handleSaveDocument = useCallback((saveAs = false) => saveDocumentTab(activeTabIdRef.current, saveAs), [saveDocumentTab]);
 
   const closeTabNow = useCallback((tabId: string) => {
     const list = tabsRef.current, idx = list.findIndex((tb) => tb.id === tabId);
     if (idx < 0) return;
+    if (externalFileChangeRef.current?.tabId === tabId) setExternalWarning(null);
     const tab = list[idx], isActive = tab.id === activeTabIdRef.current;
     if (isActive && historyTimerRef.current !== null) { window.clearTimeout(historyTimerRef.current); historyTimerRef.current = null; }
     const curKey = isActive ? latestSnapshotKeyRef.current : tab.currentKey ?? tab.history?.presentKey ?? null;
@@ -1244,7 +1291,7 @@ export default function App() {
     tabsRef.current = remaining;
     if (isActive) { const nextTab = remaining[Math.min(idx, remaining.length - 1)]; activeTabIdRef.current = nextTab.id; setActiveTabId(nextTab.id); loadTabIntoEditor(nextTab); }
     else syncHistoryFlags();
-  }, [loadTabIntoEditor, syncHistoryFlags]);
+  }, [loadTabIntoEditor, setExternalWarning, syncHistoryFlags]);
 
   const requestCloseTab = useCallback((tabId: string) => {
     setOpenMenu(null);
@@ -1273,6 +1320,7 @@ export default function App() {
         appendAndActivateTab(createDocumentTab({
           path: loaded.path, fileName: loaded.fileName, history, savedKey: history.presentKey, currentKey: history.presentKey,
           mode: docMode, createTab: entry.createTab, attachments: fromPersistedAttachments(entry.attachments),
+          fileStamp: loaded.stamp ?? null,
         }));
         if (modelMissingName) showApplyFeedback(t.applyModelMissing.replace("{model}", modelMissingName), true);
       }
@@ -1311,7 +1359,7 @@ export default function App() {
           const { snapshot, modelMissingName } = buildSnapshotFromDocument(loaded.data, fallback);
           if (!missingModelName && modelMissingName) missingModelName = modelMissingName;
           const history = makeTabHistory(snapshot);
-          pushRestored(i, createDocumentTab({ path: loaded.path, fileName: loaded.fileName, history, savedKey: history.presentKey, currentKey: history.presentKey, mode: entryMode, createTab: entryCreateTab, attachments: fromPersistedAttachments(entry.attachments) }));
+          pushRestored(i, createDocumentTab({ path: loaded.path, fileName: loaded.fileName, history, savedKey: history.presentKey, currentKey: history.presentKey, mode: entryMode, createTab: entryCreateTab, attachments: fromPersistedAttachments(entry.attachments), fileStamp: loaded.stamp ?? null }));
         } catch { /* skip missing file */ }
       }
     }
@@ -1467,13 +1515,44 @@ export default function App() {
     return () => { window.removeEventListener("dragover", onDragOver); window.removeEventListener("drop", onDrop); };
   }, [abandonSessionRestore, pushError]);
 
+  useEffect(() => {
+    let alive = true, inFlight = false;
+    const check = async () => {
+      if (inFlight || !sessionRestoreDoneRef.current) return;
+      const tabs = tabsRef.current.filter((tab) => tab.path);
+      if (!tabs.length) return;
+      inFlight = true;
+      try {
+        const bases = tabs.map((tab) => tab.fileStamp);
+        const stamps = await api.getSngtooFileStamps(tabs.map((tab) => tab.path!));
+        if (!alive) return;
+        for (let i = 0; i < tabs.length; i++) {
+          const tab = tabs[i], stamp = stamps[i], base = bases[i];
+          if (!stamp || !tabsRef.current.includes(tab)) continue;
+          if (!base) { if (!tab.fileStamp) tab.fileStamp = stamp; continue; }
+          if (!tab.fileStamp || fileStampKey(tab.fileStamp) !== fileStampKey(base)) continue;
+          if (fileStampKey(base) === fileStampKey(stamp)) continue;
+          if (externalFileChangeRef.current) break;
+          const keyNow = tab.id === activeTabIdRef.current ? latestSnapshotKeyRef.current : tab.currentKey ?? tab.history?.presentKey ?? null;
+          const dirty = tab.savedKey !== null && keyNow !== tab.savedKey;
+          setExternalWarning({ tabId: tab.id, fileName: tab.fileName ?? fileNameFromPath(tab.path!), stamp, dirty });
+          break;
+        }
+      } catch { /* ignore transient stamp errors */ }
+      finally { inFlight = false; }
+    };
+    const timer = window.setInterval(() => void check(), 2000);
+    void check();
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [setExternalWarning]);
+
   // Global keyboard shortcuts
   useEffect(() => {
     const isEditable = (el: HTMLElement | null) => el?.tagName === "INPUT" || el?.tagName === "TEXTAREA" || el?.tagName === "SELECT" || Boolean(el?.isContentEditable);
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing) return;
       const mod = (e.ctrlKey || e.metaKey) && !e.altKey, key = e.key.toLowerCase();
-      const modalOpen = showSettings || showLoraBrowser || showMcp || showUpdateModal || lightboxOpen || Boolean(promptViewerItem) || Boolean(closeConfirmTabId) || closeWindowConfirm;
+      const modalOpen = showSettings || showLoraBrowser || showMcp || showUpdateModal || lightboxOpen || Boolean(promptViewerItem) || Boolean(closeConfirmTabId) || closeWindowConfirm || Boolean(externalFileChange);
       const target = e.target as HTMLElement | null;
       const inOtherField = target !== promptTextareaRef.current && target !== negativeTextareaRef.current && isEditable(target);
       const hasDoc = tabsRef.current.length > 0;
@@ -1489,6 +1568,7 @@ export default function App() {
         else if (key === "z" && !e.shiftKey && hasDoc && !e.defaultPrevented && !inOtherField) { e.preventDefault(); handleUndo(); }
         else if ((key === "y" || (key === "z" && e.shiftKey)) && hasDoc && !e.defaultPrevented && !inOtherField) { e.preventDefault(); handleRedo(); }
       } else if (e.key === "Escape") {
+        if (externalFileChange) { if (!externalReloading) handleKeepExternalFileChange(); return; }
         if (closeWindowConfirm) { if (!savingDocRef.current) setCloseWindowConfirm(false); return; }
         if (closeConfirmTabId) { if (!savingDocRef.current) setCloseConfirmTabId(null); return; }
         if (showUpdateModal) { if (updateStatus !== "downloading" && updateStatus !== "installing") setShowUpdateModal(false); return; }
@@ -1507,6 +1587,7 @@ export default function App() {
   }, [
     handleGenerate, handleSaveDocument, handleOpenDocument, handleNewDocument, handleUndo, handleRedo, requestCloseTab, cycleTab, reopenClosedTab,
     mode, activeItem, previewB64, isBusy, lightboxOpen, showSettings, showLoraBrowser, showUpdateModal, updateStatus, closeConfirmTabId, closeWindowConfirm, showComponents, showMcp, showPromptHelp, promptViewerItem, openMenu, contextMenu,
+    externalFileChange, externalReloading, handleKeepExternalFileChange,
   ]);
 
   useEffect(() => {
@@ -3074,6 +3155,27 @@ export default function App() {
       </footer>
       </>
       )}
+
+      {/* External File Change Warning */}
+      {externalFileChange && (() => {
+        const change = externalFileChange;
+        const message = (change.dirty ? t.fileChangedDirtyMessage : t.fileChangedMessage).replace("{name}", change.fileName);
+        return (
+          <ModalShell alert title={t.fileChangedTitle} icon={<AlertTriangle aria-hidden="true" className="h-icon-md w-icon-md shrink-0 text-fg-warning" />} closeLabel={t.close} closeDisabled={externalReloading} onClose={handleKeepExternalFileChange} backdropDismiss={!externalReloading} widthClass="w-[420px]"
+            footer={
+              <>
+                <button type="button" autoFocus disabled={externalReloading} onClick={handleKeepExternalFileChange} className="ds-focus-ring rounded-control px-3 py-1.5 text-xs text-fg-muted hover:bg-state-hover hover:text-fg-strong disabled:opacity-50">{t.fileChangedKeep}</button>
+                <button type="button" disabled={externalReloading} onClick={() => void loadExternalFileChangeFromDisk()} className="ds-focus-ring inline-flex items-center gap-1.5 rounded-control bg-accent-solid px-3.5 py-1.5 text-xs font-medium text-fg-on-accent hover:bg-accent-solid-hover disabled:opacity-50">
+                  {externalReloading && <Loader2 aria-hidden="true" className="h-icon-sm w-icon-sm animate-spin" />}
+                  {t.fileChangedLoad}
+                </button>
+              </>
+            }
+          >
+            <div className="px-5 py-4 text-xs leading-relaxed text-fg-muted">{message}</div>
+          </ModalShell>
+        );
+      })()}
 
       {/* Unsaved Tab / Window Confirm Dialogs */}
       {(closeConfirmTabId || closeWindowConfirm) && (() => {
