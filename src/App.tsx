@@ -1556,7 +1556,7 @@ export default function App() {
     } catch (e) { pushError(String(e)); }
   };
 
-  const openImageInNewTab = (item: GalleryItem) => {
+  const openImageInNewFile = (item: GalleryItem) => {
     const m = item.meta; if (!m) return;
     const primaryId = m.modelSlots?.diffusion_model ?? m.modelSlots?.model;
     const found = (primaryId ? parsedCatalog.models.find((x) => x.fileId === primaryId) : undefined)
@@ -1584,7 +1584,7 @@ export default function App() {
     const history = makeTabHistory(snapshot);
     setPreviewB64(null); setActiveItem(item);
     appendAndActivateTab(createDocumentTab({ history, savedKey: RESTORED_DIRTY_KEY, currentKey: history.presentKey, mode: docMode, createTab: "prompt" }));
-    showApplyFeedback(modelMissingName ? t.applyModelMissing.replace("{model}", modelMissingName) : t.openedInNewTab, Boolean(modelMissingName));
+    showApplyFeedback(modelMissingName ? t.applyModelMissing.replace("{model}", modelMissingName) : t.openedInNewFile, Boolean(modelMissingName));
   };
 
   const handleDelete = async (item: GalleryItem) => {
@@ -1682,14 +1682,18 @@ export default function App() {
 
   const openGalleryItemMenu = (item: GalleryItem, x: number, y: number, inPreview = false) => {
     openContextMenu(x, y, [
+      ...(item.meta ? [
+        { label: t.openInNewFile, onSelect: () => { setPreviewB64(null); openImageInNewFile(item); } },
+        { label: t.viewPrompt, onSelect: () => setPromptViewerItem(item) },
+      ] : []),
+      { label: t.showInExplorer, onSelect: () => void api.revealFile(item.filePath) },
+      { separator: true },
       { label: t.copyImage, onSelect: () => void copyImageToClipboard(convertFileSrc(item.filePath)) },
       { separator: true },
       { label: t.img2img, onSelect: () => { setPreviewB64(null); void sendToImg2Img(item); } },
       { label: t.modeInpaint, onSelect: () => { setPreviewB64(null); void openInInpaint(item); } },
       { label: t.modeRefine, onSelect: () => { setPreviewB64(null); setActiveItem(item); setMode("refine"); } },
-      ...(item.meta ? [{ separator: true }, { label: t.openInNewTab, onSelect: () => { setPreviewB64(null); openImageInNewTab(item); } }, { label: t.viewPrompt, onSelect: () => setPromptViewerItem(item) }] : []),
       { separator: true },
-      { label: t.showInExplorer, onSelect: () => void api.revealFile(item.filePath) },
       { label: t.delete, danger: true, onSelect: () => void handleDelete(item) },
       ...(inPreview ? [{ separator: true }, { label: t.clearPreview, onSelect: () => { setPreviewB64(null); setActiveItem(null); setBrowseWhileBusy(false); } }] : []),
     ]);
