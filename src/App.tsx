@@ -1530,7 +1530,7 @@ export default function App() {
       const modalOpen = document.querySelector('[role="dialog"],[role="alertdialog"]');
       if (trigger && !modalOpen && (!active || active === document.body)) trigger.focus();
     }
-  }, [openMenu]);
+  }, [openMenu, recentSubOpen]);
 
   useEffect(() => { if (!activeItem && lightboxOpen) setLightboxOpen(false); }, [activeItem, lightboxOpen]);
 
@@ -1929,6 +1929,21 @@ export default function App() {
     { label: t.docSaveAs, shortcut: "Ctrl+Shift+S", disabled: savingDoc || isWelcome, onClick: () => void handleSaveDocument(true) },
   ];
 
+  const activateMenu = (menu: "file" | "edit" | "view" | "help") => {
+    setOpenMenu(menu);
+    setRecentSubOpen(false);
+    setShowComponents(false);
+    setShowPromptHelp(false);
+    menuTypeaheadRef.current = { text: "", at: 0 };
+  };
+  const toggleMenu = (menu: "file" | "edit" | "view" | "help") => {
+    if (openMenu === menu) { setOpenMenu(null); setRecentSubOpen(false); }
+    else activateMenu(menu);
+    setShowComponents(false);
+    setShowPromptHelp(false);
+    menuTypeaheadRef.current = { text: "", at: 0 };
+  };
+
   const handleMenuKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     const topTriggers = Array.from(menuBarRef.current?.querySelectorAll<HTMLButtonElement>("button[data-menu]") ?? []);
@@ -1947,7 +1962,7 @@ export default function App() {
       if (!openMenu) {
         const id = menuIdOf(target);
         if (!id) return;
-        setOpenMenu(id); setRecentSubOpen(false); menuTypeaheadRef.current = { text: "", at: 0 };
+        activateMenu(id);
         window.requestAnimationFrame(() => focusFirstItem(menuBarRef.current?.querySelector('[role="menu"]'), isLast));
       } else {
         focusFirstItem(target.closest('[role="menu"]') ?? menuBarRef.current?.querySelector('[role="menu"]'), isLast);
@@ -1977,7 +1992,7 @@ export default function App() {
           next.focus();
           const nextId = menuIdOf(next);
           if (openMenu && nextId) {
-            setOpenMenu(nextId); setRecentSubOpen(false); menuTypeaheadRef.current = { text: "", at: 0 };
+            activateMenu(nextId);
             window.requestAnimationFrame(() => focusFirstItem(menuBarRef.current?.querySelector('[role="menu"]')));
           }
         }
@@ -1994,7 +2009,7 @@ export default function App() {
       const idx = items.indexOf(document.activeElement as HTMLButtonElement);
       const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : e.key === "ArrowDown" ? (idx < 0 ? 0 : (idx + 1) % items.length) : (idx <= 0 ? items.length - 1 : idx - 1);
       items[next]?.focus();
-    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    } else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const menu = target.closest('[role="menu"]') ?? menuBarRef.current?.querySelector('[role="menu"]');
       if (!menu) return;
       const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)'));
@@ -2029,8 +2044,8 @@ export default function App() {
         <div ref={menuBarRef} onKeyDown={handleMenuKeyDown} className="flex items-center gap-0.5">
         <div className="relative flex">
           <button type="button" data-menu="file" ref={(el) => { menuTriggerRefs.current.file = el; }} aria-haspopup="menu" aria-expanded={openMenu === "file"} className={MENU_BTN(openMenu === "file")}
-            onMouseEnter={() => { if (openMenu && openMenu !== "file") { setOpenMenu("file"); setRecentSubOpen(false); setShowComponents(false); setShowPromptHelp(false); } }}
-            onClick={() => { setOpenMenu((v) => (v === "file" ? null : "file")); setRecentSubOpen(false); setShowComponents(false); setShowPromptHelp(false); }}
+            onMouseEnter={() => { if (openMenu && openMenu !== "file") activateMenu("file"); }}
+            onClick={() => toggleMenu("file")}
           >{t.fileMenu}</button>
           {openMenu === "file" && (
             <div role="menu" className="absolute top-full left-0 z-50 mt-1 w-64 rounded-card border border-line-strong bg-raised p-1 shadow-2xl">
@@ -2068,8 +2083,8 @@ export default function App() {
           <>
             <div className="relative flex">
               <button type="button" data-menu="edit" ref={(el) => { menuTriggerRefs.current.edit = el; }} aria-haspopup="menu" aria-expanded={openMenu === "edit"} className={MENU_BTN(openMenu === "edit")}
-                onMouseEnter={() => { if (openMenu && openMenu !== "edit") { setOpenMenu("edit"); setRecentSubOpen(false); setShowComponents(false); setShowPromptHelp(false); } }}
-                onClick={() => { setOpenMenu((v) => (v === "edit" ? null : "edit")); setShowComponents(false); setShowPromptHelp(false); }}
+                onMouseEnter={() => { if (openMenu && openMenu !== "edit") activateMenu("edit"); }}
+                onClick={() => toggleMenu("edit")}
               >{t.editMenu}</button>
               {openMenu === "edit" && (
                 <div role="menu" className="absolute top-full left-0 z-50 mt-1 w-56 rounded-card border border-line-strong bg-raised p-1 shadow-2xl">
@@ -2080,8 +2095,8 @@ export default function App() {
             </div>
             <div className="relative flex">
               <button type="button" data-menu="view" ref={(el) => { menuTriggerRefs.current.view = el; }} aria-haspopup="menu" aria-expanded={openMenu === "view"} className={MENU_BTN(openMenu === "view")}
-                onMouseEnter={() => { if (openMenu && openMenu !== "view") { setOpenMenu("view"); setRecentSubOpen(false); setShowComponents(false); setShowPromptHelp(false); } }}
-                onClick={() => { setOpenMenu((v) => (v === "view" ? null : "view")); setShowComponents(false); setShowPromptHelp(false); }}
+                onMouseEnter={() => { if (openMenu && openMenu !== "view") activateMenu("view"); }}
+                onClick={() => toggleMenu("view")}
               >{t.viewMenu}</button>
               {openMenu === "view" && (
                 <div role="menu" className="absolute top-full left-0 z-50 mt-1 w-56 rounded-card border border-line-strong bg-raised p-1 shadow-2xl">
@@ -2108,8 +2123,8 @@ export default function App() {
 
         <div className="relative flex">
           <button type="button" data-menu="help" ref={(el) => { menuTriggerRefs.current.help = el; }} aria-haspopup="menu" aria-expanded={openMenu === "help"} className={MENU_BTN(openMenu === "help")}
-            onMouseEnter={() => { if (openMenu && openMenu !== "help") { setOpenMenu("help"); setRecentSubOpen(false); setShowComponents(false); setShowPromptHelp(false); } }}
-            onClick={() => { setOpenMenu((v) => (v === "help" ? null : "help")); setShowComponents(false); setShowPromptHelp(false); }}
+            onMouseEnter={() => { if (openMenu && openMenu !== "help") activateMenu("help"); }}
+            onClick={() => toggleMenu("help")}
           >{t.helpMenu}</button>
           {openMenu === "help" && (
             <div role="menu" className="absolute top-full left-0 z-50 mt-1 w-56 rounded-card border border-line-strong bg-raised p-1 shadow-2xl">
