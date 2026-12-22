@@ -2067,7 +2067,7 @@ export default function App() {
                   ))}
                 </select>
                 {currentModel && (
-                  <button type="button" onClick={() => setShowComponents((v) => !v)} aria-label={t.components} title={`${t.components} (${currentModel.family.toUpperCase()})`}
+                  <button type="button" onClick={() => setShowComponents((v) => !v)} aria-expanded={showComponents} aria-label={t.components} title={`${t.components} (${currentModel.family.toUpperCase()})`}
                     className={`ds-focus-ring inline-flex w-8 shrink-0 items-center justify-center rounded-control border text-xs transition ${showComponents ? "border-line-accent bg-accent-soft text-fg-accent" : "border-line-control bg-state-hover text-fg hover:bg-state-active"}`}
                   ><SlidersHorizontal aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
                 )}
@@ -2076,31 +2076,26 @@ export default function App() {
                   className="ds-focus-ring inline-flex w-8 shrink-0 items-center justify-center rounded-control border border-line-control bg-state-hover text-fg-muted transition hover:bg-state-active hover:text-fg-strong"
                 ><RefreshCw aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
 
-                {showComponents && currentModel && (
-                  <div className="absolute top-full right-3 left-3 z-40 mt-1 rounded-overlay border border-line-strong bg-raised p-3.5 shadow-2xl">
-                    <div className="mb-2.5 flex items-center justify-between">
-                      <span className="text-xs font-semibold text-fg-strong">{t.components} ({currentModel.recipeId})</span>
-                      <button type="button" onClick={() => setShowComponents(false)} aria-label={t.close} className="ds-focus-ring rounded-chip p-0.5 text-fg-muted hover:text-fg-strong"><X aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
-                    </div>
-                    <div className="space-y-2.5">
-                      {currentModel.componentSlotIds.map((slotId: ComponentSlotId) => {
-                        const isVae = slotId === "vae", isTae = slotId === "tae";
-                        const opts = isVae ? parsedCatalog.vaes : isTae ? parsedCatalog.taes : parsedCatalog.textEncoders;
-                        const labels: Record<ComponentSlotId, string> = { llm: t.llmTextEncoder, clip_l: t.clipLSlot, clip_g: t.clipGSlot, t5xxl: t.t5xxlSlot, vae: `${t.vae} ${currentModel.primarySlot === "model" ? t.optional : ""}`, tae: t.taeSlot };
-                        return (
-                          <div key={slotId}>
-                            <label className="mb-1 block text-xs text-fg-muted">{labels[slotId]}</label>
-                            <select aria-label={labels[slotId]} value={effectiveSlots[slotId] ?? ""} onChange={(e) => setSlotOverrides((prev) => ({ ...prev, [slotId]: e.target.value }))} className={SELECT_FIELD}>
-                              <option value="">{isVae ? t.builtInAuto : t.none}</option>
-                              {opts.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-                            </select>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
               </div>
+
+              {showComponents && currentModel && (
+                <div className="space-y-2.5 border-b border-line-subtle bg-sunken px-3.5 py-3 shadow-[inset_2px_0_0_var(--color-accent)]">
+                  {currentModel.componentSlotIds.map((slotId: ComponentSlotId) => {
+                    const isVae = slotId === "vae", isTae = slotId === "tae";
+                    const opts = isVae ? parsedCatalog.vaes : isTae ? parsedCatalog.taes : parsedCatalog.textEncoders;
+                    const labels: Record<ComponentSlotId, string> = { llm: t.llmTextEncoder, clip_l: t.clipLSlot, clip_g: t.clipGSlot, t5xxl: t.t5xxlSlot, vae: `${t.vae} ${currentModel.primarySlot === "model" ? t.optional : ""}`, tae: t.taeSlot };
+                    return (
+                      <div key={slotId}>
+                        <label className="mb-1 block text-xs text-fg-muted">{labels[slotId]}</label>
+                        <select aria-label={labels[slotId]} value={effectiveSlots[slotId] ?? ""} onChange={(e) => setSlotOverrides((prev) => ({ ...prev, [slotId]: e.target.value }))} className={SELECT_FIELD}>
+                          <option value="">{isVae ? t.builtInAuto : t.none}</option>
+                          {opts.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                        </select>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
               {(mode === "create" || mode === "img2img") && (
                 <div className="grid grid-cols-3 gap-1 border-b border-line-subtle p-2">
@@ -2481,11 +2476,9 @@ export default function App() {
                           </div>
                         )}
                       </div>
-                      {previewMode === "tae" && (
+                      {previewMode === "tae" && !effectiveSlots.tae && (
                         <div className="flex items-center justify-between gap-2 rounded-control border border-line-subtle bg-sunken px-2.5 py-1.5 text-xs">
-                          {effectiveSlots.tae ? (
-                            <span className="truncate text-fg-muted" title={effectiveSlots.tae}>TAESD: <span className="font-mono text-fg">{parsedCatalog.taes.find((f) => f.id === effectiveSlots.tae)?.name ?? effectiveSlots.tae}</span></span>
-                          ) : <span className="text-fg-warning">{t.taeMissingHint}</span>}
+                          <span className="text-fg-warning">{t.taeMissingHint}</span>
                           {currentModel?.componentSlotIds.includes("tae") && <button type="button" onClick={() => setShowComponents(true)} className="ds-focus-ring shrink-0 text-fg-accent hover:text-fg-strong">{t.components}</button>}
                         </div>
                       )}

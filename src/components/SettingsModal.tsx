@@ -34,7 +34,7 @@ function ModelAssetSection({
   title, items, dir, onOpenDir, t,
 }: {
   title: string;
-  items: { key: string; name: string; sub: ReactNode; installed: boolean; url?: string; manualText?: string }[];
+  items: { key: string; name: string; sub: ReactNode; installed: boolean; url?: string; manualText?: string; onDownload?: () => void; busy?: boolean }[];
   dir: string;
   onOpenDir: () => void;
   t: TranslationDict;
@@ -51,6 +51,10 @@ function ModelAssetSection({
             </div>
             {item.installed ? (
               <span className="shrink-0 text-xs text-fg-success">{t.prepInstalled}</span>
+            ) : item.onDownload ? (
+              <button type="button" disabled={item.busy} onClick={item.onDownload} className="ds-focus-ring inline-flex shrink-0 items-center gap-1 rounded-control border border-line-warning bg-warning-soft px-2 py-1 text-xs font-medium text-fg-warning transition hover:bg-state-hover disabled:opacity-50">
+                {item.busy ? <Loader2 aria-hidden="true" className="h-3 w-3 animate-spin" /> : <Download aria-hidden="true" className="h-3 w-3" />}{t.prepDownload}
+              </button>
             ) : item.url ? (
               <button type="button" onClick={() => void api.openExternalUrl(item.url!)} className="ds-focus-ring inline-flex shrink-0 items-center gap-1 rounded-control border border-line-warning bg-warning-soft px-2 py-1 text-xs font-medium text-fg-warning transition hover:bg-state-hover">
                 <Download aria-hidden="true" className="h-3 w-3" />{t.prepDownload}
@@ -97,9 +101,25 @@ export function SettingsModal({
   const [restarting, setRestarting] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [taesdModels, setTaesdModels] = useState<{ dir: string; models: { id: string; name: string; file: string; installed: boolean }[] } | null>(null);
+  const [taesdDownloadingId, setTaesdDownloadingId] = useState<string | null>(null);
+
+  const refreshTaesdModels = async () => {
+    try { setTaesdModels(await api.getTaesdModels()); } catch { /* ignore */ }
+  };
+
+  const downloadTaesdModel = async (id: string) => {
+    setTaesdDownloadingId(id); setError(null);
+    try {
+      await api.downloadTaesdModel(id);
+      await refreshTaesdModels();
+      void api.refreshCatalog().catch(() => undefined);
+    } catch (e) { setError(`${t.taesdDownloadFailed}: ${e instanceof Error ? e.message : String(e)}`); }
+    finally { setTaesdDownloadingId(null); }
+  };
 
   useEffect(() => {
-    const refresh = () => { if (tab === "paths") { void onRefreshPreprocessors?.(); void onRefreshDetailerModels?.(); } };
+    const refresh = () => { if (tab === "paths") { void onRefreshPreprocessors?.(); void onRefreshDetailerModels?.(); void refreshTaesdModels(); } };
     refresh();
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
@@ -269,6 +289,16 @@ export function SettingsModal({
                 items={(detailerModels?.models ?? []).map((m) => ({
                   key: m.id, name: m.name, installed: m.installed, url: m.url || undefined, manualText: t.detailerManualDownload,
                   sub: <>{m.kind === "face" ? t.faceFix : t.handFix} · <span className="font-mono">{m.file}</span>{m.requires && <> + <span className="font-mono">{m.requires}</span></>}</>,
+                }))}
+              />
+              <ModelAssetSection
+                title={t.settingsTaesdModels} t={t}
+                dir={taesdModels?.dir || `${draft.modelDirs[0] ?? ""}\\vae_approx`}
+                onOpenDir={() => void api.openTaesdFolder().catch((e) => setError(String(e)))}
+                items={(taesdModels?.models ?? []).map((m) => ({
+                  key: m.id, name: m.id === "wan" ? t.taesdWanName : m.name, installed: m.installed,
+                  busy: taesdDownloadingId === m.id, onDownload: () => void downloadTaesdModel(m.id),
+                  sub: <>{m.id === "wan" && <>Anima · Qwen Image · </>}<span className="font-mono">{m.file}</span></>,
                 }))}
               />
 

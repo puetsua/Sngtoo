@@ -332,6 +332,108 @@ pub fn sync_comfy_taesd_cache(model_dirs: &[String], cache_root: &Path) -> (Opti
     (any_available.then(|| cache_root.to_path_buf()), logs)
 }
 
+pub const WAN_TAESD_FILE: &str = "taew2_1.safetensors";
+
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaesdCatalogEntry {
+    pub id: String,
+    pub name: String,
+    pub file: String,
+    pub installed: bool,
+}
+
+struct TaesdVariant {
+    id: &'static str,
+    name: &'static str,
+    file_label: &'static str,
+    stem: &'static str,
+    base_url: &'static str,
+    files: &'static [&'static str],
+}
+
+const TAESD_PTH_BASE: &str = "https://raw.githubusercontent.com/madebyollin/taesd/main";
+const TAESD_VARIANTS: &[TaesdVariant] = &[
+    TaesdVariant { id: "wan", name: "TAESD for Anima / Qwen Image · Wan 2.1", file_label: "taew2_1.safetensors", stem: "taew2_1", base_url: "https://raw.githubusercontent.com/madebyollin/taehv/main/safetensors", files: &["taew2_1.safetensors"] },
+    TaesdVariant { id: "sd1", name: "TAESD · SD 1.x", file_label: "taesd_decoder.pth + taesd_encoder.pth", stem: "taesd", base_url: TAESD_PTH_BASE, files: &["taesd_decoder.pth", "taesd_encoder.pth"] },
+    TaesdVariant { id: "sdxl", name: "TAESD · SDXL", file_label: "taesdxl_decoder.pth + taesdxl_encoder.pth", stem: "taesdxl", base_url: TAESD_PTH_BASE, files: &["taesdxl_decoder.pth", "taesdxl_encoder.pth"] },
+    TaesdVariant { id: "sd3", name: "TAESD · SD 3", file_label: "taesd3_decoder.pth + taesd3_encoder.pth", stem: "taesd3", base_url: TAESD_PTH_BASE, files: &["taesd3_decoder.pth", "taesd3_encoder.pth"] },
+    TaesdVariant { id: "flux1", name: "TAESD · FLUX.1", file_label: "taef1_decoder.pth + taef1_encoder.pth", stem: "taef1", base_url: TAESD_PTH_BASE, files: &["taef1_decoder.pth", "taef1_encoder.pth"] },
+    TaesdVariant { id: "flux2", name: "TAESD · FLUX.2", file_label: "taef2_decoder.pth + taef2_encoder.pth", stem: "taef2", base_url: TAESD_PTH_BASE, files: &["taef2_decoder.pth", "taef2_encoder.pth"] },
+];
+
+fn taesd_variant_matches(variant: &TaesdVariant, file_name: &str) -> bool {
+    let lower = file_name.to_ascii_lowercase();
+    if variant.id == "wan" {
+        if !lower.ends_with(".safetensors") {
+            return false;
+        }
+        let stripped: String = lower.chars().filter(|c| *c != '_' && *c != '-').collect();
+        return stripped.contains("taew") || stripped.contains("taewan") || stripped.contains("taeqwen");
+    }
+    lower == format!("{}.safetensors", variant.stem) || lower == format!("{}_decoder.pth", variant.stem)
+}
+
+pub fn taesd_catalog(model_dirs: &[String], cache_root: &Path) -> Vec<TaesdCatalogEntry> {
+    let mut scan_dirs: Vec<PathBuf> = Vec::new();
+    for dir in model_dirs.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        scan_dirs.push(Path::new(dir).join("vae_approx"));
+        scan_dirs.push(Path::new(dir).join("vae"));
+    }
+    scan_dirs.push(cache_root.join("vae_approx"));
+    let names: Vec<String> = scan_dirs.iter().flat_map(|d| {
+        fs::read_dir(d).map(|rd| rd.flatten().filter_map(|e| e.file_name().into_string().ok()).collect::<Vec<_>>())
+            .unwrap_or_default()
+    }).collect();
+    TAESD_VARIANTS.iter().map(|v| TaesdCatalogEntry {
+        id: v.id.into(),
+        name: v.name.into(),
+        file: v.file_label.into(),
+        installed: names.iter().any(|n| taesd_variant_matches(v, n)),
+    }).collect()
+}
+
+pub fn taesd_target_dir(model_dirs: &[String]) -> Option<PathBuf> {
+    let dirs: Vec<&str> = model_dirs.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+    let chosen = dirs.iter().find(|d| Path::new(d).exists()).copied().or_else(|| dirs.first().copied())?;
+    Some(Path::new(chosen).join("vae_approx"))
+}
+
+fn validate_safetensors_header(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() < 16 {
+        return Err("Downloaded TAESD file is unexpectedly small".into());
+    }
+    let header_len = u64::from_le_bytes(bytes[0..8].try_into().unwrap()) as usize;
+    if header_len == 0 || header_len > bytes.len() - 8 {
+        return Err("Downloaded file is not a valid safetensors file".into());
+    }
+    serde_json::from_slice::<Value>(&bytes[8..8 + header_len])
+        .map_err(|_| "Downloaded file is not a valid safetensors file".to_string())?;
+    Ok(())
+}
+
+pub async fn download_taesd_model(client: &reqwest::Client, model_dirs: &[String], id: &str) -> Result<PathBuf, String> {
+    let variant = TAESD_VARIANTS.iter().find(|v| v.id == id)
+        .ok_or_else(|| format!("Unknown TAESD model: {id}"))?;
+    let dir = taesd_target_dir(model_dirs)
+        .ok_or_else(|| "No model folder configured. Add one in Settings → Paths first.".to_string())?;
+    for file in variant.files {
+        let url = format!("{}/{}", variant.base_url.trim_end_matches('/'), file);
+        let resp = client.get(&url).send().await.map_err(|e| format!("TAESD download request failed: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("HTTP {} from {}", resp.status(), url));
+        }
+        let bytes = resp.bytes().await.map_err(|e| format!("TAESD download failed: {e}"))?;
+        if file.ends_with(".safetensors") {
+            validate_safetensors_header(&bytes)?;
+        } else if !bytes.starts_with(b"PK\x03\x04") {
+            return Err("Downloaded file is not a valid TAESD .pth archive".into());
+        }
+        write_atomic(&dir.join(file), &bytes)?;
+    }
+    Ok(dir)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,6 +502,29 @@ mod tests {
         let off = 8 + hdr_len + hdr["decoder.layers.0.weight"]["data_offsets"][0].as_u64().unwrap() as usize;
         let f0 = f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
         assert!((f0 - 1.5).abs() < 1e-6);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn detects_installed_taesd_variants() {
+        let tmp = std::env::temp_dir().join(format!("sngtoo_taew_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let vae_approx = tmp.join("vae_approx");
+        fs::create_dir_all(&vae_approx).unwrap();
+        let dirs = vec![tmp.to_string_lossy().into_owned()];
+        let cache = tmp.join("cache");
+        let installed = |entries: &[TaesdCatalogEntry], id: &str| entries.iter().find(|e| e.id == id).unwrap().installed;
+        let cat = taesd_catalog(&dirs, &cache);
+        assert!(cat.iter().all(|e| !installed(&cat, &e.id)));
+        fs::write(vae_approx.join("taesdxl_decoder.pth"), b"x").unwrap();
+        let cat = taesd_catalog(&dirs, &cache);
+        assert!(installed(&cat, "sdxl"));
+        assert!(!installed(&cat, "sd1"));
+        assert!(!installed(&cat, "wan"));
+        fs::write(vae_approx.join(WAN_TAESD_FILE), b"x").unwrap();
+        let cat = taesd_catalog(&dirs, &cache);
+        assert!(installed(&cat, "wan"));
+        assert!(!installed(&cat, "flux1"));
         let _ = fs::remove_dir_all(&tmp);
     }
 }

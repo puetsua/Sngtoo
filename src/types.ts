@@ -240,6 +240,9 @@ export interface DetailerModelInfo {
 
 export interface DetailerModelsResponse { dir: string; models: DetailerModelInfo[] }
 
+export interface TaesdModelInfo { id: string; name: string; file: string; installed: boolean }
+export interface TaesdModelsResponse { dir: string; models: TaesdModelInfo[] }
+
 export interface GenerationMeta extends PromptFields, ModelTarget, SamplingCore {
   width: number;
   height: number;

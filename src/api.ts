@@ -4,7 +4,7 @@ import type {
   DetectDetailerCropsRequest, DetectDetailerCropsResponse, GalleryItem,
   GenerateRequest, LoraIndex, McpInfo, ModelStatus, PollJobResponse,
   RefineRequest, RefineResponse, ServerStatus, SngtooDocument,
-  SngtooFilePayload, UiPrefsPatch,
+  SngtooFilePayload, TaesdModelsResponse, UiPrefsPatch,
 } from "./types";
 
 export const api = {
@@ -41,6 +41,9 @@ export const api = {
   openDetectorsFolder: () => invoke<void>("open_detectors_folder"),
   getPreprocessorsStatus: () => invoke<{ rmbg: boolean; depth: boolean; dir: string }>("get_preprocessors_status"),
   openPreprocessorsFolder: () => invoke<void>("open_preprocessors_folder"),
+  getTaesdModels: () => invoke<TaesdModelsResponse>("get_taesd_models"),
+  downloadTaesdModel: (id: string) => invoke<string>("download_taesd_model", { id }),
+  openTaesdFolder: () => invoke<void>("open_taesd_folder"),
   listGallery: () => invoke<GalleryItem[]>("list_gallery"),
   deleteGalleryItem: (filePath: string) => invoke<void>("delete_gallery_item", { filePath }),
   openOutputFolder: () => invoke<void>("open_output_folder"),
