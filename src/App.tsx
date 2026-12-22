@@ -6,7 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
-  AlertTriangle, ArrowLeftRight, Bot, ChevronDown, ChevronRight, ChevronUp, Copy, Dices, Download,
+  AlertTriangle, ArrowLeftRight, Bot, Check, ChevronDown, ChevronRight, ChevronUp, Copy, Dices, Download,
   Eye, EyeOff, ExternalLink, FileText, FolderOpen, Grid2x2, Image as ImageIcon, ImagePlus,
   Images, Info, Layers, ListOrdered, Loader2, Maximize2, Minus, Network, Paintbrush, Plug,
   Plus, Power, RefreshCw, Search, SlidersHorizontal, Sparkles, Square, Upload, Wand2, X,
@@ -85,6 +85,8 @@ export default function App() {
   const [serverStatus, setServerStatus] = useState<ServerStatus>({ state: "starting", port: 17860, baseUrl: "http://127.0.0.1:17860", error: null, enginePath: "" });
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
   const [catalogLoadFailed, setCatalogLoadFailed] = useState(false);
+  const [catalogRefreshing, setCatalogRefreshing] = useState(false);
+  const catalogRefreshingRef = useRef(false);
   const pendingSessionRef = useRef<PersistedSession | null>(null);
   const [sessionLoadDone, setSessionLoadDone] = useState(false);
   const sessionRestoreStartedRef = useRef(false);
@@ -260,6 +262,16 @@ export default function App() {
     window.setTimeout(() => dismissToast(id), kind === "error" ? 6000 : 3200);
   }, [dismissToast]);
   const pushError = useCallback((text: string) => pushToast("error", text), [pushToast]);
+  const refreshCatalogInBackground = useCallback(() => {
+    if (catalogRefreshingRef.current) return;
+    catalogRefreshingRef.current = true;
+    const showTimer = window.setTimeout(() => setCatalogRefreshing(true), 1000);
+    void (async () => {
+      try { setCatalog(await api.refreshCatalog()); }
+      catch (e) { pushError(String(e)); }
+      finally { window.clearTimeout(showTimer); catalogRefreshingRef.current = false; setCatalogRefreshing(false); }
+    })();
+  }, [pushError]);
   const showApplyFeedback = useCallback((text: string, warn = false) => pushToast(warn ? "warn" : "success", text), [pushToast]);
 
   const runDetectCrops = useCallback(async (filePath: string, ff: DetailerOptions | null, hf: DetailerOptions | null) => {
@@ -314,10 +326,11 @@ export default function App() {
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [promptViewerItem, setPromptViewerItem] = useState<GalleryItem | null>(null);
   const [showPromptHelp, setShowPromptHelp] = useState(false);
-  const [openMenu, setOpenMenu] = useState<"file" | "edit" | null>(null);
+  const [openMenu, setOpenMenu] = useState<"file" | "edit" | "view" | "help" | null>(null);
+  const [recentSubOpen, setRecentSubOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const promptHelpRef = useRef<HTMLDivElement | null>(null);
-  const menuBarRef = useRef<HTMLDivElement | null>(null);
+
   const openContextMenu = useCallback((x: number, y: number, items: ContextMenuItem[]) => { setOpenMenu(null); setContextMenu({ x, y, items }); }, []);
 
   // Tabs & per-tab undo/redo history (empty tab list shows WelcomeScreen)
@@ -362,7 +375,6 @@ export default function App() {
   const createTabRef = useRef<CreateTab>(createTab); createTabRef.current = createTab;
   const sidebarScrollRef = useRef<HTMLDivElement | null>(null);
   const activeTabMeta = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? null;
-  const docPath = activeTabMeta?.path ?? null;
   const isWelcome = activeTabMeta === null;
   const welcomeLoading = (isWelcome && restoreLoading) || welcomeBusyWaiting;
   const welcomeRecentFiles = useMemo(() => recentFiles.map((path) => ({ path, fileName: fileNameFromPath(path), directory: parentDirFromPath(path) ?? "" })), [recentFiles]);
@@ -1486,7 +1498,7 @@ export default function App() {
   useEffect(() => {
     if (!openMenu && !showPromptHelp) return;
     const onDown = (e: MouseEvent) => {
-      if (openMenu && menuBarRef.current && !menuBarRef.current.contains(e.target as Node)) setOpenMenu(null);
+      if (openMenu && !(e.target as HTMLElement).closest("header")) setOpenMenu(null);
       if (showPromptHelp && promptHelpRef.current && !promptHelpRef.current.contains(e.target as Node)) setShowPromptHelp(false);
     };
     window.addEventListener("mousedown", onDown);
@@ -1881,13 +1893,13 @@ export default function App() {
     ...(vaeTiling ? [{ text: "VAE Tile", cls: "bg-info-soft text-fg-info" }] : []),
   ] : [];
 
-  const fileMenuItems: ({ sep: true } | { label: string; shortcut?: string; disabled?: boolean; onClick: () => void })[] = [
+  const fileMenuItems: ({ sep: true } | { recent: true } | { label: string; shortcut?: string; disabled?: boolean; onClick: () => void })[] = [
     { label: t.docNew, shortcut: "Ctrl+N", disabled: welcomeLoading, onClick: handleNewDocument },
     { label: t.docOpen, shortcut: "Ctrl+O", disabled: welcomeLoading, onClick: () => void handleOpenDocument() },
+    ...(recentFiles.length > 0 ? [{ recent: true } as const] : []),
     { sep: true },
     { label: t.docSave, shortcut: "Ctrl+S", disabled: savingDoc || isWelcome, onClick: () => void handleSaveDocument(false) },
     { label: t.docSaveAs, shortcut: "Ctrl+Shift+S", disabled: savingDoc || isWelcome, onClick: () => void handleSaveDocument(true) },
-    ...(docPath ? [{ label: t.showInExplorer, onClick: () => { setOpenMenu(null); void api.revealFile(docPath); } }] : []),
   ];
 
   const clearPreviewState = () => { setActiveItem(null); setPreviewB64(null); setBrowseWhileBusy(false); };
@@ -1904,12 +1916,108 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col bg-sunken text-fg" onContextMenu={(e) => { if (!(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) e.preventDefault(); }}>
       {/* Custom Title Bar */}
-      <header data-tauri-drag-region className="flex h-[34px] shrink-0 select-none items-center border-b border-line-subtle bg-canvas pl-3">
-        <div data-tauri-drag-region className="flex items-center gap-2 pr-2">
+      <header data-tauri-drag-region className="relative flex h-10 shrink-0 select-none items-center gap-0.5 border-b border-line-subtle bg-canvas px-2">
+        <div data-tauri-drag-region className="flex items-center gap-2 pr-1">
           <img src="/sngtoo-icon.svg" alt="Sngtoo" className="pointer-events-none h-[18px] w-[18px] rounded-chip" />
           <span className="pointer-events-none text-xs font-semibold tracking-tight text-fg-strong">Sngtoo</span>
         </div>
+        <div className="relative flex">
+          <button type="button" aria-haspopup="menu" aria-expanded={openMenu === "file"} className={MENU_BTN(openMenu === "file")}
+            onMouseEnter={() => { if (openMenu && openMenu !== "file") { setOpenMenu("file"); setRecentSubOpen(false); setShowComponents(false); setShowPromptHelp(false); } }}
+            onClick={() => { setOpenMenu((v) => (v === "file" ? null : "file")); setRecentSubOpen(false); setShowComponents(false); setShowPromptHelp(false); }}
+          >{t.fileMenu}</button>
+          {openMenu === "file" && (
+            <div role="menu" className="absolute top-full left-0 z-50 mt-1 w-64 rounded-card border border-line-strong bg-raised p-1 shadow-2xl">
+              {fileMenuItems.map((item, i) => "sep" in item ? <div key={i} className="my-1 border-t border-line-subtle" /> : "recent" in item ? (
+                <div key={i} className="relative" onMouseEnter={() => setRecentSubOpen(true)} onMouseLeave={() => setRecentSubOpen(false)}>
+                  <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded={recentSubOpen} disabled={welcomeLoading} onClick={() => setRecentSubOpen((v) => !v)} className={MENU_ITEM}>
+                    <span>{t.docRecent}</span>
+                    <ChevronRight aria-hidden="true" className="h-icon-sm w-icon-sm shrink-0 text-fg-subtle" />
+                  </button>
+                  {recentSubOpen && (
+                    <div className="absolute top-0 left-full z-50 pl-1">
+                      <div role="menu" className="w-64 rounded-card border border-line-strong bg-raised p-1 shadow-2xl">
+                        {recentFiles.map((p) => (
+                          <button key={p} type="button" role="menuitem" title={p} disabled={welcomeLoading} onClick={() => { setOpenMenu(null); setRecentSubOpen(false); void openSngtooFromPath(p); }} className="ds-focus-ring flex w-full items-center rounded-control px-2.5 py-1 text-left text-xs text-fg hover:bg-state-hover hover:text-fg-strong disabled:opacity-50">
+                            <span className="truncate">{fileNameFromPath(p)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <button key={item.label} type="button" role="menuitem" disabled={item.disabled} onClick={item.onClick} className={MENU_ITEM}>
+                  <span>{item.label}</span>
+                  {item.shortcut && <span className="shrink-0 font-mono text-2xs text-fg-subtle">{item.shortcut}</span>}
+                </button>
+              ))}
+              <div className="my-1 border-t border-line-subtle" />
+              <button type="button" role="menuitem" onClick={() => { setOpenMenu(null); openSettings(); }} className={MENU_ITEM}><span>{t.settings}…</span></button>
+            </div>
+          )}
+        </div>
+
+        {!isWelcome && (
+          <>
+            <div className="relative flex">
+              <button type="button" aria-haspopup="menu" aria-expanded={openMenu === "edit"} className={MENU_BTN(openMenu === "edit")}
+                onMouseEnter={() => { if (openMenu && openMenu !== "edit") { setOpenMenu("edit"); setRecentSubOpen(false); setShowComponents(false); setShowPromptHelp(false); } }}
+                onClick={() => { setOpenMenu((v) => (v === "edit" ? null : "edit")); setShowComponents(false); setShowPromptHelp(false); }}
+              >{t.editMenu}</button>
+              {openMenu === "edit" && (
+                <div role="menu" className="absolute top-full left-0 z-50 mt-1 w-56 rounded-card border border-line-strong bg-raised p-1 shadow-2xl">
+                  <button type="button" role="menuitem" disabled={!canUndo} onClick={() => { handleUndo(); setOpenMenu(null); }} className={MENU_ITEM}><span>{t.undoMenu}</span><span className="shrink-0 font-mono text-2xs text-fg-subtle">Ctrl+Z</span></button>
+                  <button type="button" role="menuitem" disabled={!canRedo} onClick={() => { handleRedo(); setOpenMenu(null); }} className={MENU_ITEM}><span>{t.redoMenu}</span><span className="shrink-0 font-mono text-2xs text-fg-subtle">Ctrl+Y</span></button>
+                </div>
+              )}
+            </div>
+            <div className="relative flex">
+              <button type="button" aria-haspopup="menu" aria-expanded={openMenu === "view"} className={MENU_BTN(openMenu === "view")}
+                onMouseEnter={() => { if (openMenu && openMenu !== "view") { setOpenMenu("view"); setRecentSubOpen(false); setShowComponents(false); setShowPromptHelp(false); } }}
+                onClick={() => { setOpenMenu((v) => (v === "view" ? null : "view")); setShowComponents(false); setShowPromptHelp(false); }}
+              >{t.viewMenu}</button>
+              {openMenu === "view" && (
+                <div role="menu" className="absolute top-full left-0 z-50 mt-1 w-56 rounded-card border border-line-strong bg-raised p-1 shadow-2xl">
+                  {([["create", t.modeCreate], ["img2img", t.modeImg2Img], ["inpaint", t.modeInpaint], ["refine", t.modeRefine], ["gallery", t.modeGallery]] as const).map(([id, label]) => (
+                    <button key={id} type="button" role="menuitem" aria-checked={mode === id} onClick={() => { setMode(id); setOpenMenu(null); }} className={MENU_ITEM}>
+                      <span>{label}</span>
+                      {mode === id && <Check aria-hidden="true" className="h-icon-sm w-icon-sm shrink-0 text-fg-accent" />}
+                    </button>
+                  ))}
+                  <div className="my-1 border-t border-line-subtle" />
+                  <button type="button" role="menuitemcheckbox" aria-checked={mergedPreviewOnly} onClick={() => { if (!mergedPreviewOnly) setShowPromptHelp(false); toggleMergedPreview(); setOpenMenu(null); }} className={MENU_ITEM}>
+                    <span>{t.promptLayersMergedPreview}</span>
+                    {mergedPreviewOnly && <Check aria-hidden="true" className="h-icon-sm w-icon-sm shrink-0 text-fg-accent" />}
+                  </button>
+                  <div className="my-1 border-t border-line-subtle" />
+                  <button type="button" role="menuitem" onClick={() => { void getCurrentWindow().toggleMaximize(); setOpenMenu(null); }} className={MENU_ITEM}><span>{isMaximized ? t.windowRestore : t.windowMaximize}</span></button>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        <div className="relative flex">
+          <button type="button" aria-haspopup="menu" aria-expanded={openMenu === "help"} className={MENU_BTN(openMenu === "help")}
+            onMouseEnter={() => { if (openMenu && openMenu !== "help") { setOpenMenu("help"); setRecentSubOpen(false); setShowComponents(false); setShowPromptHelp(false); } }}
+            onClick={() => { setOpenMenu((v) => (v === "help" ? null : "help")); setShowComponents(false); setShowPromptHelp(false); }}
+          >{t.helpMenu}</button>
+          {openMenu === "help" && (
+            <div role="menu" className="absolute top-full left-0 z-50 mt-1 w-56 rounded-card border border-line-strong bg-raised p-1 shadow-2xl">
+              <button type="button" role="menuitem" disabled={updateStatus === "checking" || updateStatus === "downloading" || updateStatus === "installing"} onClick={() => { setOpenMenu(null); void handleCheckUpdate(false); }} className={MENU_ITEM}><span>{t.checkForUpdates}</span></button>
+              <button type="button" role="menuitem" onClick={() => { setOpenMenu(null); void api.openExternalUrl("https://github.com/puetsua/Sngtoo"); }} className={MENU_ITEM}><span>{t.githubRepo}</span><ExternalLink aria-hidden="true" className="h-icon-sm w-icon-sm shrink-0 text-fg-subtle" /></button>
+              <div className="my-1 border-t border-line-subtle" />
+              <button type="button" role="menuitem" onClick={() => { setOpenMenu(null); openSettings("about"); }} className={MENU_ITEM}><span>{t.settingsTabAbout}</span></button>
+            </div>
+          )}
+        </div>
+
         <div data-tauri-drag-region className="h-full min-w-4 flex-1" />
+        <button type="button" onClick={() => openSettings("about")} title={t.settingsTabAbout} className="ds-focus-ring inline-flex shrink-0 items-center gap-1.5 rounded-control px-2 py-1 font-mono text-xs text-fg-subtle transition hover:bg-state-hover hover:text-fg-strong">
+          {updateStatus === "available" && <span className="h-1.5 w-1.5 shrink-0 rounded-pill bg-success" aria-hidden="true" />}
+          <span>v{appVersion.replace(/^v/i, "")}</span>
+        </button>
         <div className="flex h-full items-center">
           <button type="button" onClick={() => getCurrentWindow().minimize()} aria-label={t.windowMinimize} className="ds-focus-ring inline-flex h-full w-10 items-center justify-center text-fg-muted transition hover:bg-state-hover hover:text-fg-strong"><Minus aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
           <button type="button" onClick={() => getCurrentWindow().toggleMaximize()} aria-label={isMaximized ? t.windowRestore : t.windowMaximize} className="ds-focus-ring inline-flex h-full w-10 items-center justify-center text-fg-muted transition hover:bg-state-hover hover:text-fg-strong">
@@ -1918,52 +2026,6 @@ export default function App() {
           <button type="button" onClick={() => getCurrentWindow().close()} aria-label={t.close} className="ds-focus-ring inline-flex h-full w-10 items-center justify-center text-fg-muted transition hover:bg-danger hover:text-fg-on-accent"><X aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
         </div>
       </header>
-
-      {/* Menu Bar (wrappers around inline-flex buttons must be `relative flex`, not block div) */}
-      <div ref={menuBarRef} className="relative flex h-[30px] shrink-0 select-none items-center gap-0.5 border-b border-line-subtle bg-canvas px-2">
-        <div className="relative flex">
-          <button type="button" aria-haspopup="menu" aria-expanded={openMenu === "file"} className={MENU_BTN(openMenu === "file")}
-            onClick={() => { setOpenMenu((v) => (v === "file" ? null : "file")); setShowComponents(false); setShowPromptHelp(false); }}
-          >{t.fileMenu}</button>
-          {openMenu === "file" && (
-            <div role="menu" className="absolute top-full left-0 z-50 mt-1 w-64 rounded-card border border-line-strong bg-raised p-1 shadow-2xl">
-              {fileMenuItems.map((item, i) => "sep" in item ? <div key={i} className="my-1 border-t border-line-subtle" /> : (
-                <button key={item.label} type="button" role="menuitem" disabled={item.disabled} onClick={item.onClick} className={MENU_ITEM}>
-                  <span>{item.label}</span>
-                  {item.shortcut && <span className="shrink-0 font-mono text-2xs text-fg-subtle">{item.shortcut}</span>}
-                </button>
-              ))}
-              {recentFiles.length > 0 && (
-                <>
-                  <div className="my-1 border-t border-line-subtle" />
-                  <div className="px-2.5 py-1 text-2xs font-medium tracking-wide text-fg-subtle">{t.docRecent}</div>
-                  {recentFiles.map((p) => (
-                    <button key={p} type="button" role="menuitem" title={p} disabled={welcomeLoading} onClick={() => void openSngtooFromPath(p)} className="ds-focus-ring flex w-full items-center rounded-control px-2.5 py-1 text-left text-xs text-fg hover:bg-state-hover hover:text-fg-strong disabled:opacity-50">
-                      <span className="truncate">{fileNameFromPath(p)}</span>
-                    </button>
-                  ))}
-                </>
-              )}
-            </div>
-          )}
-        </div>
-
-        {!isWelcome && (
-          <div className="relative flex">
-            <button type="button" aria-haspopup="menu" aria-expanded={openMenu === "edit"} className={MENU_BTN(openMenu === "edit")}
-              onClick={() => { setOpenMenu((v) => (v === "edit" ? null : "edit")); setShowComponents(false); setShowPromptHelp(false); }}
-            >{t.editMenu}</button>
-            {openMenu === "edit" && (
-              <div role="menu" className="absolute top-full left-0 z-50 mt-1 w-56 rounded-card border border-line-strong bg-raised p-1 shadow-2xl">
-                <button type="button" role="menuitem" disabled={!canUndo} onClick={() => { handleUndo(); setOpenMenu(null); }} className={MENU_ITEM}><span>{t.undoMenu}</span><span className="shrink-0 font-mono text-2xs text-fg-subtle">Ctrl+Z</span></button>
-                <button type="button" role="menuitem" disabled={!canRedo} onClick={() => { handleRedo(); setOpenMenu(null); }} className={MENU_ITEM}><span>{t.redoMenu}</span><span className="shrink-0 font-mono text-2xs text-fg-subtle">Ctrl+Y</span></button>
-              </div>
-            )}
-          </div>
-        )}
-
-        <button type="button" className={MENU_BTN(showSettings)} onClick={() => { setOpenMenu(null); setShowComponents(false); setShowPromptHelp(false); openSettings(); }}>{t.settings}</button>
-      </div>
 
       {isWelcome ? (
         <WelcomeScreen
@@ -2055,26 +2117,30 @@ export default function App() {
             <aside style={{ width: sidebarWidth }} className="flex shrink-0 flex-col bg-surface">
               {/* Model & Component Slots Header */}
               <div className="relative flex items-stretch gap-1.5 border-b border-line-subtle px-3 py-2.5">
-                <select aria-label={t.modelDirsLabel} value={selectedModelKey} disabled={parsedCatalog.models.length === 0}
-                  onChange={(e) => { const m = parsedCatalog.models.find((x) => x.key === e.target.value); if (m) selectModel(m, true); }}
-                  className="ds-focus-ring min-h-8 min-w-0 flex-1 rounded-control border border-line-control bg-sunken px-2.5 py-1 text-xs font-medium text-fg-strong"
-                >
-                  {parsedCatalog.models.length === 0 && <option value="">{catalog === null && !catalogLoadFailed ? t.scanningModels : t.noModelsFound}</option>}
-                  {MODEL_FAMILY_ORDER.map(({ key, label }) => groupedModels[key].length > 0 && (
-                    <optgroup key={key} label={label}>
-                      {groupedModels[key].map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
-                    </optgroup>
-                  ))}
-                </select>
+                <div className="relative min-w-0 flex-1">
+                  <select aria-label={t.modelDirsLabel} value={selectedModelKey} disabled={parsedCatalog.models.length === 0}
+                    onMouseDown={() => refreshCatalogInBackground()} onFocus={() => refreshCatalogInBackground()}
+                    onChange={(e) => { const m = parsedCatalog.models.find((x) => x.key === e.target.value); if (m) selectModel(m, true); }}
+                    className="ds-focus-ring min-h-8 w-full rounded-control border border-line-control bg-sunken py-1 pr-10 pl-2.5 text-xs font-medium text-fg-strong"
+                  >
+                    {parsedCatalog.models.length === 0 && <option value="">{catalog === null && !catalogLoadFailed ? t.scanningModels : t.noModelsFound}</option>}
+                    {MODEL_FAMILY_ORDER.map(({ key, label }) => groupedModels[key].length > 0 && (
+                      <optgroup key={key} label={label}>
+                        {groupedModels[key].map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
+                      </optgroup>
+                    ))}
+                  </select>
+                  {catalogRefreshing && (
+                    <span role="status" aria-label={t.rescanModels} title={t.rescanModels} className="pointer-events-none absolute top-1/2 right-8 -translate-y-1/2 text-fg-accent">
+                      <Loader2 aria-hidden="true" className="h-icon-sm w-icon-sm animate-spin" />
+                    </span>
+                  )}
+                </div>
                 {currentModel && (
                   <button type="button" onClick={() => setShowComponents((v) => !v)} aria-expanded={showComponents} aria-label={t.components} title={`${t.components} (${currentModel.family.toUpperCase()})`}
                     className={`ds-focus-ring inline-flex w-8 shrink-0 items-center justify-center rounded-control border text-xs transition ${showComponents ? "border-line-accent bg-accent-soft text-fg-accent" : "border-line-control bg-state-hover text-fg hover:bg-state-active"}`}
                   ><SlidersHorizontal aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
                 )}
-                <button type="button" aria-label={t.rescanModels} title={t.rescanModels}
-                  onClick={async () => { try { setCatalog(await api.refreshCatalog()); } catch (e) { pushError(String(e)); } }}
-                  className="ds-focus-ring inline-flex w-8 shrink-0 items-center justify-center rounded-control border border-line-control bg-state-hover text-fg-muted transition hover:bg-state-active hover:text-fg-strong"
-                ><RefreshCw aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
 
               </div>
 

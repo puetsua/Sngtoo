@@ -179,8 +179,8 @@ export function SettingsModal({
       closeLabel={t.close}
       onClose={() => !saving && onClose()}
       backdropDismiss={!saving}
-      widthClass="w-[760px]"
-      maxHeightClass="relative h-[560px] max-h-[88vh] overflow-hidden"
+      widthClass="w-[920px]"
+      maxHeightClass="relative h-[680px] max-h-[88vh] overflow-hidden"
       footer={
         <>
           <button type="button" disabled={saving} onClick={onClose} className="ds-focus-ring rounded-control px-3.5 py-1.5 text-xs text-fg-muted transition hover:bg-state-hover hover:text-fg-strong disabled:opacity-50">{t.cancel}</button>
