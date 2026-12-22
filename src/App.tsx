@@ -32,6 +32,7 @@ import { fetchCivitaiInfo } from "./utils/civitai";
 import { SettingsModal, type SettingsTab, type UpdateStatus, type UpdateSummary } from "./components/SettingsModal";
 import { getDict, normalizeLang, type LanguageCode } from "./i18n";
 import { preprocessControlImage, prepareImageDataUrl, type ControlPreprocessor } from "./utils/imagePreprocess";
+import { applyLorasAction, applyParamsAction, applyPromptAction, buildWorkspaceState, type WorkspaceContext } from "./utils/mcpWorkspace";
 import {
   buildSmartModels, loraCompatStatus, type AppConfig, type CatalogResponse, type CircularMode, type ComponentSlotId,
   type DetailerCropProgress, type DetailerModelsResponse, type DetailerOptions, type DetectDetailerCropsResponse,
@@ -651,6 +652,24 @@ export default function App() {
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;
+    listen<{ requestId?: unknown; action?: unknown; args?: unknown }>("mcp-workspace-request", async ({ payload }) => {
+      const requestId = typeof payload?.requestId === "number" ? payload.requestId : null;
+      if (requestId === null) return;
+      try {
+        const action = typeof payload.action === "string" ? payload.action : "";
+        const args = isPlainObject(payload.args) ? payload.args : {};
+        const data = workspaceActionRef.current(action, args);
+        await api.respondMcpWorkspace(requestId, true, data ?? null, null);
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        await api.respondMcpWorkspace(requestId, false, null, message).catch(() => {});
+      }
+    }).then((fn) => { unlisten = fn; });
+    return () => { unlisten?.(); };
+  }, []);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
     listen<NonNullable<typeof mcpActivity> & { savedItems?: GalleryItem[]; error?: string }>("mcp-activity", ({ payload: p }) => {
       if (p.active) {
         setMcpActivity((prev) => ({
@@ -969,6 +988,46 @@ export default function App() {
   const currentSnapshotKey = useMemo(() => JSON.stringify(currentSnapshot), [currentSnapshot]);
   const latestSnapshotRef = useRef(currentSnapshot); latestSnapshotRef.current = currentSnapshot;
   const latestSnapshotKeyRef = useRef(currentSnapshotKey); latestSnapshotKeyRef.current = currentSnapshotKey;
+
+  const applyWorkspaceSnapshot = useCallback((next: EditorSnapshot) => {
+    const s = cloneSnapshot(next);
+    latestSnapshotRef.current = s; latestSnapshotKeyRef.current = JSON.stringify(s);
+    setSelectedModelKey(s.selectedModelKey); setSlotOverrides(s.slotOverrides);
+    setPositiveLayers(clonePromptLayers(s.positiveLayers)); setNegativeLayers(clonePromptLayers(s.negativeLayers));
+    setLayerJoiner(s.layerJoiner); setWidth(s.width); setHeight(s.height); setSteps(s.steps); setCfgScale(s.cfgScale);
+    setSamplingMethod(s.samplingMethod); setScheduler(s.scheduler); setClipSkip(s.clipSkip); setSeed(s.seed); setBatchCount(s.batchCount);
+    setPreviewMode((prev) => normalizePreviewMode(s.previewMode, prev));
+    setHires(s.hires); setFaceFix(s.faceFix); setHandFix(s.handFix); setSelectedLoras(s.selectedLoras);
+    setVaeTiling(s.vaeTiling); setCircularMode(s.circularMode); setStrength(s.strength); setUseInitImage(s.useInitImage);
+    setControlEnabled(s.controlEnabled); setControlNetId(s.controlNetId); setControlType(s.controlType); setControlStrength(s.controlStrength);
+    setControlPreprocessor(s.controlPreprocessor); setCannyLow(s.cannyLow); setCannyHigh(s.cannyHigh);
+    setInpaintStrength(s.inpaintStrength); setInpaintInvertMask(s.inpaintInvertMask); setInpaintMaskFeather(s.inpaintMaskFeather);
+  }, []);
+
+  const workspaceActionRef = useRef<(action: string, args: Record<string, unknown>) => unknown>(() => null);
+  workspaceActionRef.current = (action, args) => {
+    const tab = getActiveTab();
+    if (!tab) throw new Error("No document tab is open in Sngtoo.");
+    const buildContext = (snap: EditorSnapshot): WorkspaceContext => {
+      const snapKey = JSON.stringify(snap);
+      return {
+        snapshot: snap, mode, createTab,
+        tab: { id: tab.id, path: tab.path, fileName: tab.fileName, dirty: tab.savedKey !== null && snapKey !== tab.savedKey },
+        models: parsedCatalog.models, loraEntries, loraDisplayNames, samplers, schedulers,
+        hiresUpscalers, controlNets: parsedCatalog.controlNets, installedFaceModels, installedHandModels, t,
+      };
+    };
+    const current = latestSnapshotRef.current;
+    const ctx = buildContext(current);
+    if (action === "get_workspace_state") return buildWorkspaceState(ctx);
+    let next: EditorSnapshot;
+    if (action === "set_prompt") next = applyPromptAction(current, args, ctx);
+    else if (action === "set_loras") next = applyLorasAction(current, args, ctx);
+    else if (action === "set_generation_params") next = applyParamsAction(current, args, ctx);
+    else throw new Error(`Unknown workspace action: ${action}`);
+    applyWorkspaceSnapshot(next);
+    return buildWorkspaceState(buildContext(next));
+  };
 
   const syncHistoryFlags = useCallback((activeKey?: string) => {
     if (tabsRef.current.length > 0) preserveAbandonedSessionRef.current = false;

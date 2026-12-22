@@ -33,6 +33,7 @@ pub struct AppState {
     pub saved_jobs: Arc<Mutex<HashMap<String, (Vec<GalleryItem>, Vec<String>)>>>,
     pub saving_jobs: Arc<Mutex<HashSet<String>>>,
     pub mcp: crate::mcp::SharedMcpController,
+    pub mcp_workspace: crate::mcp::SharedWorkspaceBridge,
     pub startup_warning: Option<String>,
 }
 
@@ -141,6 +142,12 @@ async fn engine_base_url(state: &State<'_, AppState>) -> Result<String, String> 
         return Err(format!("Engine is not ready (state: {})", eng.state));
     }
     Ok(format!("http://127.0.0.1:{}", eng.port))
+}
+
+#[tauri::command]
+pub fn mcp_workspace_response(state: State<'_, AppState>, request_id: u64, ok: bool, data: Option<Value>, error: Option<String>) -> Result<(), String> {
+    state.mcp_workspace.respond(request_id, ok, data, error);
+    Ok(())
 }
 
 #[tauri::command]
