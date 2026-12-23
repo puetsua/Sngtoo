@@ -46,14 +46,8 @@ cache, then removes it on exit.
 | `scripts/e2e-mcp-workspace.mjs` | `npm run e2e:mcp` | Embedded MCP server: initialize/ping, 9-tool `tools/list`, MCP modal + Settings MCP tab, `get_workspace_state`, `set_prompt` (text + layers), `set_loras` replace/update/clear, `set_generation_params`, validation errors, `get_engine_status`, `list_gallery`, no-document error path |
 
 `scripts/e2e-welcome-screen.mjs` (`npm run e2e:welcome`) predates the unified
-menu bar and is not in the CI suite; run it manually after updating its copy
-expectations.
-
-Manual local run of the offline suite (with `npm run dev` already running):
-
-```bash
-npm run e2e:ci
-```
+menu bar and is not in the offline suite; run it manually after updating its
+copy expectations.
 
 ## Live generation E2E (manual, GPU + model required)
 

@@ -1,9 +1,9 @@
 // Runs the full offline e2e suite (no GPU, models or network needed) against
 // the debug app binary: Settings dev-build info, Settings General/Paths/Engine
-// persistence, LoRA browser, TAESD settings and MCP workspace tools. Used by
-// the `e2e` GitHub Actions workflow and locally via `npm run e2e:ci`.
-// (The legacy welcome-screen script targets pre-unified-menu copy and is
-// intentionally excluded; see docs/e2e.md.)
+// persistence, LoRA browser, TAESD settings and MCP workspace tools. Run
+// locally via `npm run e2e:ci` (hosted Windows CI runners are headless; see
+// docs/e2e.md). (The legacy welcome-screen script targets pre-unified-menu
+// copy and is intentionally excluded.)
 //
 // Prerequisites:
 //   - debug app binary at src-tauri/target/debug/sngtoo.exe
