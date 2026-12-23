@@ -2783,7 +2783,7 @@ export default function App() {
 
                     <div className="space-y-3 border-t border-line-subtle pt-3">
                       <div className="grid grid-cols-2 gap-3">
-                        <SliderField label={t.steps} value={steps} min={4} max={50} onChange={setSteps} />
+                        <SliderField label={t.steps} value={steps} min={1} max={50} onChange={setSteps} />
                         <SliderField label={t.cfg} valueText={cfgScale.toFixed(1)} value={cfgScale} min={1} max={12} step={0.5} onChange={setCfgScale} />
                       </div>
                       <div className="grid grid-cols-2 gap-2">
@@ -2871,7 +2871,7 @@ export default function App() {
                             <SliderField label={t.scale} valueText={`${hires.scale.toFixed(2)}×`} value={hires.scale} min={1.25} max={2.0} step={0.05} onChange={(scale) => setHires({ ...hires, scale })} />
                             <SliderField label={t.denoise} valueText={hires.denoisingStrength.toFixed(2)} value={hires.denoisingStrength} min={0.2} max={0.75} step={0.05} onChange={(denoisingStrength) => setHires({ ...hires, denoisingStrength })} />
                           </div>
-                          <SliderField label={t.secondPassSteps} value={hires.steps} min={6} max={30} onChange={(steps) => setHires({ ...hires, steps })} />
+                          <SliderField label={t.secondPassSteps} value={hires.steps} min={1} max={30} onChange={(steps) => setHires({ ...hires, steps })} />
                           <div className="text-xs text-fg-subtle">{t.outputApprox} {Math.round((width * hires.scale) / 64) * 64}×{Math.round((height * hires.scale) / 64) * 64}</div>
                         </div>
                       )}
