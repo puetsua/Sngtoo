@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { getVersion } from "@tauri-apps/api/app";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -411,6 +410,10 @@ export default function App() {
 
   // Auto-updater & window state
   const [appVersion, setAppVersion] = useState("0.2.0");
+  const [gitHash, setGitHash] = useState("");
+  const [isDevBuild, setIsDevBuild] = useState(false);
+  const devBuildRef = useRef(false);
+  const displayVersion = isDevBuild && gitHash ? `${appVersion.replace(/^v/i, "")}-${gitHash}` : appVersion.replace(/^v/i, "");
   const [isMaximized, setIsMaximized] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>("idle");
   const [updateInfo, setUpdateInfo] = useState<UpdateSummary | null>(null);
@@ -496,6 +499,7 @@ export default function App() {
   }, []);
 
   const handleCheckUpdate = useCallback(async (silent = false) => {
+    if (devBuildRef.current) return;
     if (!silent) { setUpdateStatus("checking"); setUpdateError(null); }
     try {
       const update = await check();
@@ -506,6 +510,7 @@ export default function App() {
   }, []);
 
   const handleInstallUpdate = useCallback(async () => {
+    if (devBuildRef.current) return;
     const update = pendingUpdateRef.current;
     if (!update) return;
     setUpdateError(null); setUpdateStatus("downloading"); setUpdateProgress(0);
@@ -592,8 +597,15 @@ export default function App() {
   // Boot & status poll
   useEffect(() => {
     let alive = true;
-    getVersion().then((v) => alive && setAppVersion(v)).catch(() => {});
-    const updateTimer = setTimeout(() => { if (alive) void handleCheckUpdate(true); }, 3000);
+    let updateTimer: ReturnType<typeof setTimeout> | undefined;
+    api.getBuildInfo().then((info) => {
+      if (!alive) return;
+      devBuildRef.current = info.isDev;
+      setAppVersion(info.version);
+      setGitHash(info.gitHash);
+      setIsDevBuild(info.isDev);
+      if (!info.isDev) updateTimer = setTimeout(() => { if (alive) void handleCheckUpdate(true); }, 3000);
+    }).catch(() => {});
     api.getConfig().then((c) => {
       if (!alive) return;
       const patch: UiPrefsPatch = {};
@@ -638,7 +650,7 @@ export default function App() {
     };
     const timer = setInterval(() => void pollStatus(), 1000);
     void pollStatus();
-    return () => { alive = false; clearTimeout(updateTimer); clearInterval(timer); };
+    return () => { alive = false; if (updateTimer) clearTimeout(updateTimer); clearInterval(timer); };
   }, [abandonSessionRestore, loadCatalogAndGallery, handleCheckUpdate, enqueuePendingLaunchFiles, clampSidebarWidth, pushError, refreshDetailerModels, refreshPreprocessorStatus]);
 
   useEffect(() => {
@@ -2268,7 +2280,7 @@ export default function App() {
           >{t.helpMenu}</button>
           {openMenu === "help" && (
             <div role="menu" className="absolute top-full left-0 z-50 mt-1 w-56 rounded-card border border-line-strong bg-raised p-1 shadow-2xl">
-              <button type="button" role="menuitem" disabled={updateStatus === "checking" || updateStatus === "downloading" || updateStatus === "installing"} onClick={() => { setOpenMenu(null); void handleCheckUpdate(false); }} className={MENU_ITEM}><span>{t.checkForUpdates}</span></button>
+              <button type="button" role="menuitem" disabled={isDevBuild || updateStatus === "checking" || updateStatus === "downloading" || updateStatus === "installing"} onClick={() => { setOpenMenu(null); void handleCheckUpdate(false); }} className={MENU_ITEM}><span>{t.checkForUpdates}</span></button>
               <button type="button" role="menuitem" onClick={() => { setOpenMenu(null); void api.openExternalUrl("https://github.com/puetsua/Sngtoo"); }} className={MENU_ITEM}><span>{t.githubRepo}</span><ExternalLink aria-hidden="true" className="h-icon-sm w-icon-sm shrink-0 text-fg-subtle" /></button>
               <div className="my-1 border-t border-line-subtle" />
               <button type="button" role="menuitem" onClick={() => { setOpenMenu(null); openSettings("about"); }} className={MENU_ITEM}><span>{t.settingsTabAbout}</span></button>
@@ -2278,10 +2290,6 @@ export default function App() {
         </div>
 
         <div data-tauri-drag-region className="h-full min-w-4 flex-1" />
-        <button type="button" onClick={() => { setOpenMenu(null); openSettings("about"); }} title={t.settingsTabAbout} className="ds-focus-ring inline-flex shrink-0 items-center gap-1.5 rounded-control px-2 py-1 font-mono text-xs text-fg-subtle transition hover:bg-state-hover hover:text-fg-strong">
-          {updateStatus === "available" && <span className="h-1.5 w-1.5 shrink-0 rounded-pill bg-success" aria-hidden="true" />}
-          <span>v{appVersion.replace(/^v/i, "")}</span>
-        </button>
         <div className="flex h-full items-center">
           <button type="button" onClick={() => getCurrentWindow().minimize()} aria-label={t.windowMinimize} className="ds-focus-ring inline-flex h-full w-10 items-center justify-center text-fg-muted transition hover:bg-state-hover hover:text-fg-strong"><Minus aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
           <button type="button" onClick={() => getCurrentWindow().toggleMaximize()} aria-label={isMaximized ? t.windowRestore : t.windowMaximize} className="ds-focus-ring inline-flex h-full w-10 items-center justify-center text-fg-muted transition hover:bg-state-hover hover:text-fg-strong">
@@ -3277,7 +3285,7 @@ export default function App() {
           config={config} t={t} initialTab={settingsInitialTab} preprocessorsReady={effectivePreprocessors}
           onRefreshPreprocessors={refreshPreprocessorStatus} detailerModels={detailerModels} onRefreshDetailerModels={refreshDetailerModels}
           onRefreshCatalog={refreshCatalogNow}
-          appVersion={appVersion} updateStatus={updateStatus} updateInfo={updateInfo} updateProgress={updateProgress} updateError={updateError}
+          appVersion={displayVersion} devBuild={isDevBuild} updateStatus={updateStatus} updateInfo={updateInfo} updateProgress={updateProgress} updateError={updateError}
           onCheckUpdate={() => handleCheckUpdate(false)} onInstallUpdate={handleInstallUpdate}
           onClose={() => { setShowSettings(false); void refreshPreprocessorStatus(); void refreshDetailerModels(); }}
           onSave={async (nextCfg, restart) => {
@@ -3311,7 +3319,7 @@ export default function App() {
             }
           >
             <div className="space-y-3 px-5 py-4 text-xs">
-              <div className="text-fg-muted">{appVersion.replace(/^v/i, "")} → <span className="font-mono font-semibold text-fg-success">{ver}</span></div>
+              <div className="text-fg-muted">{displayVersion} → <span className="font-mono font-semibold text-fg-success">{ver}</span></div>
               <button type="button" onClick={() => void api.openExternalUrl(`https://github.com/puetsua/Sngtoo/releases/tag/${ver}`)} className="ds-focus-ring inline-flex items-center gap-1.5 rounded-control px-1 py-0.5 text-sm text-fg-accent hover:bg-state-hover hover:text-fg-strong">
                 <ExternalLink aria-hidden="true" className="h-icon-sm w-icon-sm" />{t.viewReleaseNotes}
               </button>

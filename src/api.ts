@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  AppConfig, CatalogResponse, CivitaiInfo, DetailerModelsResponse,
+  BuildInfo, AppConfig, CatalogResponse, CivitaiInfo, DetailerModelsResponse,
   DetectDetailerCropsRequest, DetectDetailerCropsResponse, FileStamp, GalleryItem,
   GenerateRequest, LoraIndex, McpInfo, ModelStatus, PollJobResponse,
   RefineRequest, RefineResponse, ServerStatus, SngtooDocument,
@@ -8,6 +8,7 @@ import type {
 } from "./types";
 
 export const api = {
+  getBuildInfo: () => invoke<BuildInfo>("get_build_info"),
   getConfig: () => invoke<AppConfig>("get_config"),
   getStartupWarning: () => invoke<string | null>("get_startup_warning"),
   saveConfig: (config: AppConfig, restart: boolean) => invoke<ServerStatus>("save_config", { config, restart }),

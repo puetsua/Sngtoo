@@ -144,6 +144,23 @@ async fn engine_base_url(state: &State<'_, AppState>) -> Result<String, String> 
     Ok(format!("http://127.0.0.1:{}", eng.port))
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildInfo {
+    pub version: String,
+    pub git_hash: String,
+    pub is_dev: bool,
+}
+
+#[tauri::command]
+pub fn get_build_info() -> BuildInfo {
+    BuildInfo {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        git_hash: env!("SNGTOO_GIT_HASH").to_string(),
+        is_dev: cfg!(debug_assertions),
+    }
+}
+
 #[tauri::command]
 pub fn mcp_workspace_response(state: State<'_, AppState>, request_id: u64, ok: bool, data: Option<Value>, error: Option<String>) -> Result<(), String> {
     state.mcp_workspace.respond(request_id, ok, data, error);

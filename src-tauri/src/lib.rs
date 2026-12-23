@@ -107,7 +107,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            commands::get_config, commands::get_startup_warning, commands::take_pending_open_files,
+            commands::get_build_info, commands::get_config, commands::get_startup_warning, commands::take_pending_open_files,
             commands::mcp_workspace_response,
             commands::save_config, commands::get_server_status, commands::restart_server,
             commands::get_model_status, commands::unload_model, commands::prepare_for_update,
