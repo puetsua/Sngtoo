@@ -9,3 +9,6 @@ sngtoo.session.json
 .sngtoo.session.json.tmp-*
 *.log
 .tauri-keys/
+
+e2e-artifacts/
+e2e-*.png

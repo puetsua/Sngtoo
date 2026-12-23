@@ -19,3 +19,11 @@ npx tauri build --no-bundle
 ```
 
 The output is `src-tauri/target/release/sngtoo.exe`.
+
+## End-to-end tests
+
+See [e2e.md](e2e.md) for the offline E2E suite (`npm run e2e:ci`), fixture
+prerequisites, artifacts, the CI evaluation result (hosted Windows runners are
+headless, so the suite is manual), and the manual GPU generation E2E
+(`npm run e2e:generation`). Before opening a PR, run the checks listed in
+[AGENTS.md](../AGENTS.md) and `npm run e2e:ci`.
