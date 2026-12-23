@@ -468,7 +468,8 @@ export function buildSmartModels(catalog: CatalogResponse) {
       const turbo = l.includes("turbo");
       push(f, "diffusion_model", "zimage", turbo ? "z-image-turbo" : "z-image", { llm: zimageLlm, vae: fluxVae, tae: tae.flux1 }, ["llm", "vae", "tae"], D1024(turbo ? 8 : 24, turbo ? 1.0 : 4.0));
     } else {
-      push(f, "diffusion_model", "anima", "anima", { llm: animaLlm, vae: animaVae, tae: tae.wan }, ["llm", "vae", "tae"], { width: 832, height: 1216, steps: 24, cfgScale: 4.5, samplingMethod: "euler", scheduler: "discrete", clipSkip: -1 });
+      const turbo = l.includes("turbo");
+      push(f, "diffusion_model", "anima", "anima", { llm: animaLlm, vae: animaVae, tae: tae.wan }, ["llm", "vae", "tae"], { width: 832, height: 1216, steps: turbo ? 8 : 24, cfgScale: turbo ? 1.0 : 4.5, samplingMethod: "euler", scheduler: "discrete", clipSkip: -1 });
     }
   }
 

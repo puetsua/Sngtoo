@@ -643,7 +643,8 @@ pub async fn fetch_resolved_models(base_url: &str, client: &reqwest::Client) -> 
                 let turbo = lower.contains("turbo");
                 Some(("zimage", if turbo { "z-image-turbo" } else { "z-image" }, make_slots(("diffusion_model", &id), &[("llm", zimage_llm.as_ref()), ("vae", flux_vae.as_ref())]), if turbo { 8 } else { 24 }, if turbo { 1.0 } else { 4.0 }, "euler", "discrete", -1))
             } else {
-                Some(("anima", "anima", make_slots(("diffusion_model", &id), &[("llm", anima_llm.as_ref()), ("vae", anima_vae.as_ref())]), 24, 4.5, "euler", "discrete", -1))
+                let turbo = lower.contains("turbo");
+                Some(("anima", "anima", make_slots(("diffusion_model", &id), &[("llm", anima_llm.as_ref()), ("vae", anima_vae.as_ref())]), if turbo { 8 } else { 24 }, if turbo { 1.0 } else { 4.5 }, "euler", "discrete", -1))
             }
         } else if cat == "checkpoints" {
             let slots = HashMap::from([("model".into(), id.clone())]);
