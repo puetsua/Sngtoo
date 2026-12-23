@@ -22,8 +22,8 @@ The output is `src-tauri/target/release/sngtoo.exe`.
 
 ## End-to-end tests
 
-See [e2e.md](e2e.md) for the offline CI suite (`npm run e2e:ci`), fixture
-prerequisites, artifacts, and the manual GPU generation E2E
+See [e2e.md](e2e.md) for the offline E2E suite (`npm run e2e:ci`), fixture
+prerequisites, artifacts, the CI evaluation result (hosted Windows runners are
+headless, so the suite is manual), and the manual GPU generation E2E
 (`npm run e2e:generation`). Before opening a PR, run the checks listed in
-[AGENTS.md](../AGENTS.md) and `npm run e2e:ci` (or rely on the PR workflow
-`.github/workflows/e2e.yml`).
+[AGENTS.md](../AGENTS.md) and `npm run e2e:ci`.

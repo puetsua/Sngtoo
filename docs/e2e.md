@@ -7,14 +7,30 @@ script starts the debug binary itself and requires that **no other Sngtoo
 instance is running** (single-instance plugin), the UI language is `zh-TW`,
 and, for `tauri dev` binaries, Vite serving the frontend on `:1420`.
 
-## CI suite (offline, no GPU/model/engine)
+## Offline suite (no GPU/model/engine)
 
 `npm run e2e:ci` runs `scripts/e2e-ci.mjs` and writes screenshots/logs to
-`SNGTOO_E2E_OUT_DIR` (default `e2e-artifacts/`). The GitHub Actions workflow
-`.github/workflows/e2e.yml` runs it on every pull request on `windows-latest`:
-builds the frontend, builds the debug binary with `cargo build`, starts Vite,
-runs the suite, and uploads `e2e-artifacts/` (screenshots, logs) on success
-and failure.
+`SNGTOO_E2E_OUT_DIR` (default `e2e-artifacts/`).
+
+### CI evaluation result (2026-12-23)
+
+Running the GUI suite on GitHub Actions `windows-latest` was evaluated and
+**does not work in hosted CI**: the debug app binary builds, Vite serves
+`:1420`, and the Tauri MCP bridge port accepts connections, but the hosted
+Windows runner has no interactive window station, so the Tauri `main` window
+is never created and `execute_js` fails with `Window 'main' not found` /
+`Script execution timeout`. Native screenshot capture and single-instance
+assertions likewise need a real desktop session. The workflow is therefore
+not enabled; run the offline suite locally before opening a PR (checklist in
+`.github/pull_request_template.md`). A self-hosted runner with an interactive
+desktop session could run the same `npm run e2e:ci` command unchanged.
+
+Manual local run (Vite running via `npm run dev`, debug app built, no other
+Sngtoo instance open, UI language `zh-TW`):
+
+```bash
+npm run e2e:ci
+```
 
 Every fixture script creates its own temporary base directory with
 `sngtoo.json`, a placeholder `engine/sd-server.exe` (so the real backend uses
