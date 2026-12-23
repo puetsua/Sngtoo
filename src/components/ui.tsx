@@ -70,12 +70,22 @@ export function ModalShell({
   );
 }
 
+const decimalsForStep = (step: number) => {
+  if (!(step > 0 && step < 1)) return 0;
+  const fraction = String(step).split(".")[1] ?? "";
+  return Math.min(4, fraction.length);
+};
+
+const formatNumber = (value: number, decimals: number) => (decimals > 0 ? value.toFixed(decimals) : String(value));
+
 export function SliderField({
   label,
   valueText,
   value,
   min,
   max,
+  editMin,
+  editMax,
   step = 1,
   onChange,
   hint,
@@ -86,16 +96,36 @@ export function SliderField({
   value: number;
   min: number;
   max: number;
+  // Bounds for click-to-edit numeric entry. These may be wider than the
+  // slider thumb range (min/max) but must never exceed the theoretical
+  // limits accepted by the backend/workspace; defaults to the slider range.
+  editMin?: number;
+  editMax?: number;
   step?: number;
   onChange: (next: number) => void;
   hint?: string;
   className?: string;
 }) {
+  const decimals = decimalsForStep(step);
+  const textMin = editMin ?? min;
+  const textMax = editMax ?? max;
   return (
     <div className={className}>
-      <div className="mb-1 flex justify-between text-xs">
+      <div className="mb-1 flex items-center justify-between gap-2 text-xs">
         <span className="text-fg-muted">{label}</span>
-        <span className="font-mono text-fg">{valueText ?? value}</span>
+        <EditableNumber
+          value={value}
+          onChange={onChange}
+          min={textMin}
+          max={textMax}
+          step={step}
+          decimals={decimals}
+          allowNegative={textMin < 0}
+          ariaLabel={`${label} ${formatNumber(value, decimals)}`}
+          displayValue={valueText ?? formatNumber(value, decimals)}
+          className="ds-focus-ring -mr-1 inline-flex h-control-sm min-w-8 cursor-text items-center justify-end rounded-chip px-1 font-mono text-fg hover:bg-state-hover"
+          inputClassName="ds-focus-ring h-control-sm w-16 rounded-chip border border-line-control bg-sunken px-1.5 text-right font-mono text-xs text-fg-accent"
+        />
       </div>
       <input
         type="range"
@@ -103,7 +133,7 @@ export function SliderField({
         min={min}
         max={max}
         step={step}
-        value={value}
+        value={Math.min(max, Math.max(min, value))}
         onChange={(e) => onChange(Number(e.target.value))}
         className="ds-focus-ring h-control-sm w-full cursor-pointer"
       />
@@ -161,6 +191,8 @@ export function DraftNumberInput({
   decimals = 0,
   allowNegative = false,
   ariaLabel,
+  autoFocus = false,
+  onFinish,
   className = "ds-focus-ring w-14 rounded-chip border border-line-control bg-sunken px-1.5 py-0.5 text-right font-mono text-xs text-fg-accent",
 }: {
   value: number;
@@ -171,9 +203,11 @@ export function DraftNumberInput({
   decimals?: number;
   allowNegative?: boolean;
   ariaLabel: string;
+  autoFocus?: boolean;
+  onFinish?: () => void;
   className?: string;
 }) {
-  const fmt = (n: number) => (decimals > 0 ? n.toFixed(decimals) : String(n));
+  const fmt = (n: number) => formatNumber(n, decimals);
   const [text, setText] = useState(() => fmt(value));
   const [focused, setFocused] = useState(false);
   const cancelRef = useRef(false);
@@ -206,13 +240,15 @@ export function DraftNumberInput({
       type="text"
       inputMode={decimals > 0 ? "decimal" : "numeric"}
       aria-label={ariaLabel}
+      autoFocus={autoFocus}
       value={text}
       onFocus={(e) => { setFocused(true); e.currentTarget.select(); }}
       onChange={(e) => setText(e.target.value)}
       onBlur={() => {
         setFocused(false);
-        if (cancelRef.current) { cancelRef.current = false; setText(fmt(value)); return; }
+        if (cancelRef.current) { cancelRef.current = false; setText(fmt(value)); onFinish?.(); return; }
         commit(text);
+        onFinish?.();
       }}
       onKeyDown={(e) => {
         if (e.key === "Enter") e.currentTarget.blur();
@@ -220,5 +256,55 @@ export function DraftNumberInput({
       }}
       className={className}
     />
+  );
+}
+
+export function EditableNumber({
+  value,
+  onChange,
+  min,
+  max,
+  step = 1,
+  decimals = 0,
+  allowNegative = false,
+  ariaLabel,
+  displayValue,
+  className,
+  inputClassName,
+}: {
+  value: number;
+  onChange: (next: number) => void;
+  min: number;
+  max: number;
+  step?: number;
+  decimals?: number;
+  allowNegative?: boolean;
+  ariaLabel: string;
+  displayValue?: ReactNode;
+  className: string;
+  inputClassName: string;
+}) {
+  const [editing, setEditing] = useState(false);
+  if (editing) {
+    return (
+      <DraftNumberInput
+        autoFocus
+        value={value}
+        onChange={onChange}
+        min={min}
+        max={max}
+        step={step}
+        decimals={decimals}
+        allowNegative={allowNegative}
+        ariaLabel={ariaLabel}
+        onFinish={() => setEditing(false)}
+        className={inputClassName}
+      />
+    );
+  }
+  return (
+    <button type="button" aria-label={ariaLabel} onClick={() => setEditing(true)} className={className}>
+      {displayValue ?? formatNumber(value, decimals)}
+    </button>
   );
 }

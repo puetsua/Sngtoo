@@ -23,7 +23,7 @@ import { GalleryMasonry } from "./components/GalleryMasonry";
 import { ImageLightbox } from "./components/ImageLightbox";
 import { McpModal } from "./components/McpModal";
 import { Switch } from "./components/Switch";
-import { DraftNumberInput, ModalShell, SliderField } from "./components/ui";
+import { EditableNumber, ModalShell, SliderField } from "./components/ui";
 import { bboxFalloffEdges, CROP_GLOW_FACE, CROP_GLOW_HAND } from "./utils/canvasUtils";
 import { LoraBrowser } from "./components/LoraBrowser";
 import { WelcomeScreen } from "./components/WelcomeScreen";
@@ -2547,8 +2547,8 @@ export default function App() {
 
                     {mode === "inpaint" && (
                       <div className="space-y-2.5 rounded-card border border-line-subtle bg-sunken p-3">
-                        <SliderField label={t.inpaintStrength} valueText={inpaintStrength.toFixed(2)} value={inpaintStrength} min={0.2} max={1} step={0.05} onChange={setInpaintStrength} hint={t.inpaintStrengthHint} />
-                        <SliderField label={t.maskFeather} valueText={`${inpaintMaskFeather}px`} value={inpaintMaskFeather} min={0} max={48} step={2} onChange={setInpaintMaskFeather} hint={t.maskFeatherHint} className="border-t border-line-subtle pt-2.5" />
+                        <SliderField label={t.inpaintStrength} valueText={inpaintStrength.toFixed(2)} value={inpaintStrength} min={0.2} max={1} editMin={0} editMax={1} step={0.05} onChange={setInpaintStrength} hint={t.inpaintStrengthHint} />
+                        <SliderField label={t.maskFeather} valueText={`${inpaintMaskFeather}px`} value={inpaintMaskFeather} min={0} max={48} editMin={0} editMax={64} step={2} onChange={setInpaintMaskFeather} hint={t.maskFeatherHint} className="border-t border-line-subtle pt-2.5" />
                         <div className="flex items-center justify-between border-t border-line-subtle pt-2.5 text-xs text-fg">
                           <span>{t.invertMask}</span>
                           <Switch size="sm" checked={inpaintInvertMask} onChange={setInpaintInvertMask} label={t.invertMask} />
@@ -2598,9 +2598,9 @@ export default function App() {
                                     <>
                                       <input type="range" aria-label={displayName} min={-1.5} max={2} step={0.05} disabled={!enabled} value={l.multiplier} onChange={(e) => setMult(Number(e.target.value))} className="ds-focus-ring h-control-sm min-w-16 flex-1 cursor-pointer disabled:cursor-not-allowed" />
                                       {enabled ? (
-                                        <DraftNumberInput value={l.multiplier} min={-3} max={3} decimals={2} allowNegative ariaLabel={t.loraWeight} onChange={setMult} className="ds-focus-ring w-12 shrink-0 rounded-chip border border-line-control bg-sunken px-1 py-0.5 text-right font-mono text-2xs text-fg-accent" />
+                                        <EditableNumber value={l.multiplier} min={-3} max={3} decimals={2} allowNegative ariaLabel={t.loraWeight} onChange={setMult} displayValue={l.multiplier.toFixed(2)} className="ds-focus-ring inline-flex h-control-sm w-12 shrink-0 cursor-text items-center justify-end rounded-chip px-1 font-mono text-2xs text-fg-accent hover:bg-state-hover" inputClassName="ds-focus-ring h-control-sm w-12 shrink-0 rounded-chip border border-line-control bg-sunken px-1 text-right font-mono text-2xs text-fg-accent" />
                                       ) : (
-                                        <span className="w-12 shrink-0 rounded-chip border border-line-subtle bg-sunken px-1 py-0.5 text-right font-mono text-2xs text-fg-subtle">{l.multiplier.toFixed(2)}</span>
+                                        <span className="inline-flex h-control-sm w-12 shrink-0 items-center justify-end rounded-chip px-1 font-mono text-2xs text-fg-subtle">{l.multiplier.toFixed(2)}</span>
                                       )}
                                       <button type="button" onClick={() => toggleLora(l.path)} aria-label={t.loraRemove} className="ds-focus-ring shrink-0 rounded-chip text-fg-subtle hover:text-fg-danger"><X aria-hidden="true" className="h-3 w-3" /></button>
                                     </>
@@ -2627,7 +2627,7 @@ export default function App() {
                             <Switch size="sm" checked={useInitImage} onChange={setUseInitImage} label={t.img2imgInitToggle} />
                           </div>
                           {useInitImage ? (
-                            <SliderField label={t.strength} valueText={strength.toFixed(2)} value={strength} min={0.05} max={1} step={0.05} onChange={setStrength} className="mt-2.5 border-t border-line-subtle pt-2" />
+                            <SliderField label={t.strength} valueText={strength.toFixed(2)} value={strength} min={0.05} max={1} editMin={0} editMax={1} step={0.05} onChange={setStrength} className="mt-2.5 border-t border-line-subtle pt-2" />
                           ) : <p className="mt-1.5 text-xs text-fg-subtle">{t.img2imgInitHint}</p>}
                         </div>
 
@@ -2689,11 +2689,11 @@ export default function App() {
                                   )}
                                   {controlPreprocessor === "canny" && (
                                     <div className="grid grid-cols-2 gap-2 rounded-control border border-line-subtle bg-canvas p-2">
-                                      <SliderField label={t.cannyLow} value={cannyLow} min={10} max={200} onChange={setCannyLow} />
-                                      <SliderField label={t.cannyHigh} value={cannyHigh} min={40} max={300} onChange={setCannyHigh} />
+                                      <SliderField label={t.cannyLow} value={cannyLow} min={10} max={200} editMin={0} editMax={255} onChange={setCannyLow} />
+                                      <SliderField label={t.cannyHigh} value={cannyHigh} min={40} max={255} editMin={0} editMax={255} onChange={setCannyHigh} />
                                     </div>
                                   )}
-                                  <SliderField label={t.controlNetStrength} valueText={controlStrength.toFixed(2)} value={controlStrength} min={0.1} max={1.5} step={0.05} onChange={setControlStrength} />
+                                  <SliderField label={t.controlNetStrength} valueText={controlStrength.toFixed(2)} value={controlStrength} min={0.1} max={1.5} editMin={0} editMax={2} step={0.05} onChange={setControlStrength} />
                                   <div className="space-y-1.5">
                                     <div className="grid grid-cols-2 gap-1 rounded-control border border-line-subtle bg-sunken p-0.5 text-xs">
                                       {([[false, t.controlNetSourceCanvas], [true, t.controlNetSourceSeparate]] as const).map(([sep, label]) => (
@@ -2783,8 +2783,8 @@ export default function App() {
 
                     <div className="space-y-3 border-t border-line-subtle pt-3">
                       <div className="grid grid-cols-2 gap-3">
-                        <SliderField label={t.steps} value={steps} min={1} max={50} onChange={setSteps} />
-                        <SliderField label={t.cfg} valueText={cfgScale.toFixed(1)} value={cfgScale} min={1} max={12} step={0.5} onChange={setCfgScale} />
+                        <SliderField label={t.steps} value={steps} min={1} max={50} editMin={1} editMax={100} onChange={setSteps} />
+                        <SliderField label={t.cfg} valueText={cfgScale.toFixed(1)} value={cfgScale} min={1} max={12} editMin={0} editMax={30} step={0.5} onChange={setCfgScale} />
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         <div>
@@ -2868,10 +2868,10 @@ export default function App() {
                             </select>
                           </div>
                           <div className="grid grid-cols-2 gap-2.5">
-                            <SliderField label={t.scale} valueText={`${hires.scale.toFixed(2)}×`} value={hires.scale} min={1.25} max={2.0} step={0.05} onChange={(scale) => setHires({ ...hires, scale })} />
-                            <SliderField label={t.denoise} valueText={hires.denoisingStrength.toFixed(2)} value={hires.denoisingStrength} min={0.2} max={0.75} step={0.05} onChange={(denoisingStrength) => setHires({ ...hires, denoisingStrength })} />
+                            <SliderField label={t.scale} valueText={`${hires.scale.toFixed(2)}×`} value={hires.scale} min={1.25} max={2.0} editMin={1.1} editMax={4} step={0.05} onChange={(scale) => setHires({ ...hires, scale })} />
+                            <SliderField label={t.denoise} valueText={hires.denoisingStrength.toFixed(2)} value={hires.denoisingStrength} min={0.2} max={0.75} editMin={0.1} editMax={0.95} step={0.05} onChange={(denoisingStrength) => setHires({ ...hires, denoisingStrength })} />
                           </div>
-                          <SliderField label={t.secondPassSteps} value={hires.steps} min={1} max={30} onChange={(steps) => setHires({ ...hires, steps })} />
+                          <SliderField label={t.secondPassSteps} value={hires.steps} min={1} max={30} editMin={1} editMax={100} onChange={(steps) => setHires({ ...hires, steps })} />
                           <div className="text-xs text-fg-subtle">{t.outputApprox} {Math.round((width * hires.scale) / 64) * 64}×{Math.round((height * hires.scale) / 64) * 64}</div>
                         </div>
                       )}
