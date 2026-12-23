@@ -44,26 +44,58 @@ jobs:
             throw "Invalid release tag '$tag': expected a semver version like 0.7.0."
           }
           $version = $tag -replace '^v', ''
-          $tauriVersion = (Get-Content -Raw "src-tauri/tauri.conf.json" | ConvertFrom-Json).version
-          if ($version -ne $tauriVersion) {
-            throw "Tag version '$version' does not match src-tauri/tauri.conf.json version '$tauriVersion'."
-          }
-          $pkgVersion = (Get-Content -Raw "package.json" | ConvertFrom-Json).version
-          if ($version -ne $pkgVersion) {
-            throw "Tag version '$version' does not match package.json version '$pkgVersion'."
-          }
-          $cargoVersion = $null
-          $inPackage = $false
-          foreach ($line in (Get-Content "src-tauri/Cargo.toml")) {
-            if ($line -match '^\s*\[package\]\s*$') { $inPackage = $true; continue }
-            if ($inPackage -and $line -match '^\s*\[') { break }
-            if ($inPackage -and $line -match '^\s*version\s*=\s*"([^"]+)"') { $cargoVersion = $matches[1]; break }
-          }
-          if ($cargoVersion -ne $version) {
-            throw "Tag version '$version' does not match src-tauri/Cargo.toml version '$cargoVersion'."
-          }
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
           echo "version=$version" >> $env:GITHUB_OUTPUT
+
+      # The tag is the single source of truth for the release version:
+      # sync it into the version files in this checkout (discarded after
+      # the build) so publishing is just `git tag <version>` on main —
+      # no version-bump commit, release branch, or PR needed.
+      - name: Sync version files from tag
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $version = $env:VERSION
+          function Replace-VersionFields {
+            param([string]$Path, [int]$Count)
+            $text = Get-Content -Raw $Path
+            $pattern = '("version"\s*:\s*")[^"]+(")'
+            $found = [regex]::Matches($text, $pattern)
+            if ($found.Count -eq 0) { throw "No version field found in $Path" }
+            $sb = [System.Text.StringBuilder]::new()
+            $last = 0
+            $n = [Math]::Min($Count, $found.Count)
+            for ($i = 0; $i -lt $n; $i++) {
+              $m = $found[$i]
+              [void]$sb.Append($text.Substring($last, $m.Index - $last))
+              [void]$sb.Append($m.Groups[1].Value + $version + $m.Groups[2].Value)
+              $last = $m.Index + $m.Length
+            }
+            [void]$sb.Append($text.Substring($last))
+            Set-Content -Path $Path -Value $sb.ToString() -NoNewline -Encoding UTF8
+            Write-Host "Synced $Path"
+          }
+          Replace-VersionFields "package.json" 1
+          # Root version appears twice: top-level and packages."".
+          Replace-VersionFields "package-lock.json" 2
+          Replace-VersionFields "src-tauri/tauri.conf.json" 1
+          $cargoPath = "src-tauri/Cargo.toml"
+          $lines = Get-Content $cargoPath
+          $inPackage = $false
+          $synced = $false
+          for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^\s*\[package\]\s*$') { $inPackage = $true; continue }
+            if ($inPackage -and $lines[$i] -match '^\s*\[') { break }
+            if ($inPackage -and $lines[$i] -match '^\s*version\s*=\s*"[^"]+"') {
+              $lines[$i] = $lines[$i] -replace 'version\s*=\s*"[^"]+"', "version = `"$version`""
+              $synced = $true
+              break
+            }
+          }
+          if (-not $synced) { throw "No [package] version found in $cargoPath" }
+          Set-Content -Path $cargoPath -Value $lines
+          Write-Host "Synced $cargoPath"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
