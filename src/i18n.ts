@@ -423,6 +423,7 @@ const MESSAGES = {
   exposedTools: ["Exposed Tools", "提供的工具", "公開ツール"],
   copy: ["Copy", "複製", "コピー"],
   appUpdatesTitle: ["App Updates", "軟體更新", "アップデート"],
+  devBuildUpdatesDisabled: ["Updates are disabled in development builds.", "開發版本不提供更新。", "開発ビルドでは更新を行いません。"],
   checkForUpdates: ["Check for Updates", "檢查更新", "更新を確認"],
   checkingUpdates: ["Checking...", "檢查中...", "確認中..."],
   upToDate: ["You are on the latest version.", "目前已是最新版本。", "最新バージョンです。"],

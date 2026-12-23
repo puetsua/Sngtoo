@@ -78,7 +78,7 @@ function ModelAssetSection({
 export function SettingsModal({
   config, t, initialTab = "general", preprocessorsReady, onRefreshPreprocessors, detailerModels, onRefreshDetailerModels,
   onRefreshCatalog,
-  appVersion, updateStatus, updateInfo, updateProgress, updateError, onCheckUpdate, onInstallUpdate, onClose, onSave,
+  appVersion, devBuild = false, updateStatus, updateInfo, updateProgress, updateError, onCheckUpdate, onInstallUpdate, onClose, onSave,
 }: {
   config: AppConfig; t: TranslationDict; initialTab?: SettingsTab;
   preprocessorsReady?: { rmbg: boolean; depth: boolean; dir: string };
@@ -86,7 +86,7 @@ export function SettingsModal({
   detailerModels?: DetailerModelsResponse | null;
   onRefreshDetailerModels?: () => void | Promise<void>;
   onRefreshCatalog?: () => Promise<void>;
-  appVersion: string; updateStatus: UpdateStatus; updateInfo: UpdateSummary | null;
+  appVersion: string; devBuild?: boolean; updateStatus: UpdateStatus; updateInfo: UpdateSummary | null;
   updateProgress: number | null; updateError: string | null;
   onCheckUpdate: () => Promise<void>; onInstallUpdate: () => Promise<void>;
   onClose: () => void; onSave: (config: AppConfig, restart: boolean) => Promise<void>;
@@ -425,6 +425,7 @@ export function SettingsModal({
               <Section>
                 <div className="flex items-center justify-between gap-3">
                   <h3 className="text-sm font-semibold text-fg-strong">{t.appUpdatesTitle}</h3>
+                  {!devBuild && (
                   <div className="flex items-center gap-2">
                     {updateStatus === "available" && updateInfo && (
                       <button type="button" onClick={onInstallUpdate} className="ds-focus-ring inline-flex items-center gap-1.5 rounded-control bg-accent-solid px-3 py-1.5 text-xs font-medium text-fg-on-accent hover:bg-accent-solid-hover">
@@ -436,9 +437,11 @@ export function SettingsModal({
                       {updateStatus === "checking" ? t.checkingUpdates : t.checkForUpdates}
                     </button>
                   </div>
+                  )}
                 </div>
-                {updateStatus === "up_to_date" && <div role="status" className="text-xs text-fg-success">{t.upToDate}</div>}
-                {updateStatus === "available" && updateInfo && (
+                {devBuild && <div className="text-xs text-fg-muted">{t.devBuildUpdatesDisabled}</div>}
+                {!devBuild && updateStatus === "up_to_date" && <div role="status" className="text-xs text-fg-success">{t.upToDate}</div>}
+                {!devBuild && updateStatus === "available" && updateInfo && (
                   <div className="rounded-card border border-line-success bg-success-soft p-3 text-xs text-fg-success">
                     <div className="font-medium">{t.updateAvailable}: {cleanVersion(updateInfo.version)}</div>
                     {updateInfo.body && <div className="mt-1.5 max-h-28 overflow-y-auto whitespace-pre-wrap text-fg">{updateInfo.body}</div>}

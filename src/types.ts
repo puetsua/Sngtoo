@@ -130,6 +130,12 @@ export interface CivitaiInfo {
   nsfw: boolean;
 }
 
+export interface BuildInfo {
+  version: string;
+  gitHash: string;
+  isDev: boolean;
+}
+
 export interface ServerStatus {
   state: "stopped" | "starting" | "ready" | "error";
   port: number;
