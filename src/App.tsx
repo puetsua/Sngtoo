@@ -556,6 +556,9 @@ export default function App() {
     if (!arch) delete next[key]; else next[key] = arch;
     archOverridesRef.current = next;
     setArchOverrides(next);
+    // Component slots are family-specific; drop manual slot picks from the
+    // previous architecture instead of leaking them into the new one.
+    setSlotOverrides({});
     persistUiPrefs({ modelArchOverrides: next });
   }, [persistUiPrefs]);
   const parsedCatalog = useMemo(() => catalog ? buildSmartModels(catalog, archOverrides) : { models: [], vaes: [], taes: [], textEncoders: [], controlNets: [], loras: [], upscalers: [] }, [catalog, archOverrides]);
