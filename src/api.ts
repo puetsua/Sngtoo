@@ -12,6 +12,8 @@ export const api = {
   getStartupWarning: () => invoke<string | null>("get_startup_warning"),
   saveConfig: (config: AppConfig, restart: boolean) => invoke<ServerStatus>("save_config", { config, restart }),
   updateUiPrefs: (patch: UiPrefsPatch) => invoke<void>("update_ui_prefs", { patch }),
+  respondMcpWorkspace: (requestId: number, ok: boolean, data: unknown | null, error: string | null) =>
+    invoke<void>("mcp_workspace_response", { requestId, ok, data, error }),
   readSession: () => invoke<Record<string, unknown> | null>("read_session"),
   writeSession: (data: unknown) => invoke<void>("write_session", { data }),
   getServerStatus: () => invoke<ServerStatus>("get_server_status"),

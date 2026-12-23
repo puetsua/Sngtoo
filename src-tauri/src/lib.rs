@@ -1,3 +1,6 @@
+// The MCP tool schema `json!` literal exceeds the default macro recursion limit.
+#![recursion_limit = "512"]
+
 pub mod civitai;
 pub mod commands;
 pub mod config;
@@ -72,6 +75,7 @@ pub fn run() {
             let config_arc = Arc::new(Mutex::new(cfg.clone()));
             let client = reqwest::Client::new();
             let mcp = Arc::new(Mutex::new(McpController::default()));
+            let mcp_workspace = Arc::new(crate::mcp::WorkspaceBridge::default());
             app.manage(AppState {
                 config: Arc::clone(&config_arc),
                 engine: Arc::clone(&engine),
@@ -80,6 +84,7 @@ pub fn run() {
                 saved_jobs: Arc::new(Mutex::new(HashMap::new())),
                 saving_jobs: Arc::new(Mutex::new(HashSet::new())),
                 mcp: Arc::clone(&mcp),
+                mcp_workspace: Arc::clone(&mcp_workspace),
                 startup_warning,
             });
 
@@ -92,6 +97,7 @@ pub fn run() {
                 config: config_arc,
                 engine,
                 client,
+                workspace: mcp_workspace,
             };
             tauri::async_runtime::spawn(async move {
                 let mut ctrl = mcp.lock().await;
@@ -102,6 +108,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_config, commands::get_startup_warning, commands::take_pending_open_files,
+            commands::mcp_workspace_response,
             commands::save_config, commands::get_server_status, commands::restart_server,
             commands::get_model_status, commands::unload_model, commands::prepare_for_update,
             commands::get_logs, commands::get_mcp_info, commands::set_mcp_enabled,

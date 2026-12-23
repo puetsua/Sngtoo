@@ -19,15 +19,65 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tokio::net::TcpListener;
-use tokio::sync::Mutex;
+use tokio::sync::{oneshot, Mutex};
 
 fn installed_detailer_model(cfg: &AppConfig, kind: &str) -> Option<String> {
     detailer_model_catalog(&cfg.detectors_dir()).into_iter().find(|m| m.kind == kind && m.installed).map(|m| m.file)
+}
+
+#[derive(Default)]
+pub struct WorkspaceBridge {
+    next_id: AtomicU64,
+    pending: std::sync::Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>,
+}
+
+pub type SharedWorkspaceBridge = Arc<WorkspaceBridge>;
+
+struct PendingRequest<'a> {
+    pending: &'a std::sync::Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>,
+    id: u64,
+}
+
+impl Drop for PendingRequest<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.remove(&self.id);
+        }
+    }
+}
+
+impl WorkspaceBridge {
+    pub async fn request(&self, app: &AppHandle, action: &str, args: &Value) -> Result<Value, String> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().map_err(|_| "Workspace bridge is unavailable".to_string())?.insert(id, tx);
+        let _pending = PendingRequest { pending: &self.pending, id };
+        let payload = json!({ "requestId": id, "action": action, "args": args });
+        if let Err(e) = app.emit("mcp-workspace-request", payload) {
+            return Err(format!("Failed to contact the Sngtoo workspace window: {e}"));
+        }
+        match tokio::time::timeout(Duration::from_secs(15), rx).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err("Sngtoo workspace request was cancelled.".into()),
+            Err(_) => Err("Timed out waiting for the Sngtoo workspace window to respond.".into()),
+        }
+    }
+
+    pub fn respond(&self, request_id: u64, ok: bool, data: Option<Value>, error: Option<String>) {
+        let sender = self.pending.lock().ok().and_then(|mut p| p.remove(&request_id));
+        if let Some(tx) = sender {
+            let result = if ok { Ok(data.unwrap_or(Value::Null)) } else { Err(error.unwrap_or_else(|| "Workspace request failed".into())) };
+            let _ = tx.send(result);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -36,6 +86,7 @@ pub struct McpServerContext {
     pub config: Arc<Mutex<AppConfig>>,
     pub engine: Arc<Mutex<EngineState>>,
     pub client: reqwest::Client,
+    pub workspace: SharedWorkspaceBridge,
 }
 
 struct McpActivityGuard { ctx: McpServerContext, active: bool, tool: &'static str }
@@ -137,6 +188,129 @@ pub fn tool_definitions() -> Value {
             "name": "get_engine_status",
             "description": "Check Sngtoo engine health, active ports, model directories, and ONNX detector availability.",
             "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "get_workspace_state",
+            "description": "Read the workspace currently open in Sngtoo: active tab/document info, selected model and components, positive/negative prompt text and layers, selected LoRAs with multipliers/enabled flags, and generation parameters (dimensions, steps, CFG, sampler, scheduler, clip skip, seed, batch count, preview mode, Hires Fix, Face/Hand Fix, VAE tiling, circular mode, img2img, ControlNet, inpaint). Call this before editing the user's current setup.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "set_prompt",
+            "description": "Rewrite the positive and/or negative prompt in the user's current Sngtoo workspace. Use positive/negative to replace a whole prompt with a single layer, or positive_layers/negative_layers to provide an explicit prompt layer stack. Returns the updated workspace state.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "positive": { "type": "string", "description": "Replacement positive prompt text; replaces the positive layers with a single layer." },
+                    "negative": { "type": "string", "description": "Replacement negative prompt text; replaces the negative layers with a single layer." },
+                    "positive_layers": {
+                        "type": "array", "description": "Replacement positive prompt layer stack.",
+                        "items": { "type": "object", "properties": {
+                            "id": { "type": "string" }, "name": { "type": "string" }, "content": { "type": "string" },
+                            "enabled": { "type": "boolean" }, "collapsed": { "type": "boolean" }
+                        }, "required": ["content"] }
+                    },
+                    "negative_layers": {
+                        "type": "array", "description": "Replacement negative prompt layer stack.",
+                        "items": { "type": "object", "properties": {
+                            "id": { "type": "string" }, "name": { "type": "string" }, "content": { "type": "string" },
+                            "enabled": { "type": "boolean" }, "collapsed": { "type": "boolean" }
+                        }, "required": ["content"] }
+                    },
+                    "layer_joiner": { "type": "string", "enum": ["comma", "newline"], "description": "Join enabled prompt layers with commas or newlines." }
+                }
+            }
+        },
+        {
+            "name": "set_loras",
+            "description": "Edit selected LoRAs in the user's current Sngtoo workspace. Use loras to replace the whole selection (add/remove entries), or updates to toggle enabled or change the multiplier of matching selected LoRAs by path or name. Returns the updated workspace state.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "loras": {
+                        "type": "array", "description": "Full replacement list of selected LoRAs. Pass [] to clear.",
+                        "items": { "type": "object", "properties": {
+                            "path": { "type": "string", "description": "LoRA path from the index or workspace state." },
+                            "multiplier": { "type": "number", "description": "LoRA weight (-3 to 3, default keeps existing or 0.8)." },
+                            "enabled": { "type": "boolean", "description": "Whether this LoRA is applied (default true)." }
+                        }, "required": ["path"] }
+                    },
+                    "updates": {
+                        "type": "array", "description": "Patch existing selected LoRAs in place without resending the whole list.",
+                        "items": { "type": "object", "properties": {
+                            "path": { "type": "string", "description": "Exact path, filename, or display name of a selected LoRA." },
+                            "name": { "type": "string", "description": "Display name or unique name substring of a selected LoRA." },
+                            "multiplier": { "type": "number", "description": "New weight (-3 to 3)." },
+                            "enabled": { "type": "boolean", "description": "New enabled state." }
+                        } }
+                    }
+                }
+            }
+        },
+        {
+            "name": "set_generation_params",
+            "description": "Update generation settings in the user's current Sngtoo workspace without generating. All fields are optional; only provided fields change. Switching to a different model resets to that model's default steps, CFG, sampler, scheduler, and clip skip (selecting the current model again is a no-op). Unknown fields, empty nested patches, and ambiguous model/ControlNet selectors are rejected. Returns the updated workspace state.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "model": { "type": "string", "description": "Model key, label, file id, or unique substring to switch to." },
+                    "width": { "type": "integer", "description": "Image width in pixels (rounded to 64, 256-2048)." },
+                    "height": { "type": "integer", "description": "Image height in pixels (rounded to 64, 256-2048)." },
+                    "steps": { "type": "integer", "description": "Sampling steps (1-100)." },
+                    "cfg_scale": { "type": "number", "description": "CFG guidance scale (greater than 0, at most 30)." },
+                    "sampler": { "type": "string", "description": "Sampler name (e.g. 'euler', 'euler_a', 'dpm++2m')." },
+                    "scheduler": { "type": "string", "description": "Scheduler name (e.g. 'discrete', 'karras', 'beta')." },
+                    "clip_skip": { "type": "integer", "description": "CLIP skip (-1 to 4)." },
+                    "seed": { "type": "integer", "description": "Seed (-1 for random)." },
+                    "batch_count": { "type": "integer", "description": "Images per generation (1-8)." },
+                    "preview_mode": { "type": "string", "enum": ["none", "proj", "tae", "vae"], "description": "Live preview mode." },
+                    "hires_fix": {
+                        "type": "object", "description": "Hires Fix settings (partial update).",
+                        "properties": {
+                            "enabled": { "type": "boolean" }, "upscaler": { "type": "string" },
+                            "scale": { "type": "number" }, "steps": { "type": "integer" },
+                            "denoising_strength": { "type": "number" }, "upscale_tile_size": { "type": "integer" }
+                        }
+                    },
+                    "face_fix": {
+                        "type": "object", "description": "Face Fix detailer settings (partial update).",
+                        "properties": {
+                            "enabled": { "type": "boolean" }, "confidence": { "type": "number" },
+                            "denoising_strength": { "type": "number" }, "steps": { "type": "integer" },
+                            "padding": { "type": "number" }, "crop_size": { "type": "integer" },
+                            "max_detections": { "type": "integer" }, "prompt_override": { "type": "string" },
+                            "model": { "type": ["string", "null"], "description": "Installed face detailer model id or name; null clears it." }
+                        }
+                    },
+                    "hand_fix": {
+                        "type": "object", "description": "Hand Fix detailer settings (partial update).",
+                        "properties": {
+                            "enabled": { "type": "boolean" }, "confidence": { "type": "number" },
+                            "denoising_strength": { "type": "number" }, "steps": { "type": "integer" },
+                            "padding": { "type": "number" }, "crop_size": { "type": "integer" },
+                            "max_detections": { "type": "integer" }, "prompt_override": { "type": "string" },
+                            "model": { "type": ["string", "null"], "description": "Installed hand detailer model id or name; null clears it." }
+                        }
+                    },
+                    "vae_tiling": { "type": "boolean", "description": "Enable spatial VAE tiling." },
+                    "circular_mode": { "type": "string", "enum": ["none", "both", "x", "y"], "description": "Seamless circular tiling mode." },
+                    "img2img_strength": { "type": "number", "description": "Img2img denoising strength (0-1)." },
+                    "use_init_image": { "type": "boolean", "description": "Whether img2img uses the current draft image." },
+                    "control_net": {
+                        "type": "object", "description": "ControlNet settings (partial update).",
+                        "properties": {
+                            "enabled": { "type": "boolean" },
+                            "id": { "type": "string", "description": "ControlNet model id or label from the catalog." },
+                            "type": { "type": "string", "description": "ControlNet type: openpose, scribble, canny, anime_lineart, depth, normal, tile, repaint." },
+                            "strength": { "type": "number" },
+                            "preprocessor": { "type": "string", "enum": ["none", "canny", "invert_lineart", "scribble", "depth"] },
+                            "canny_low": { "type": "integer" }, "canny_high": { "type": "integer" }
+                        }
+                    },
+                    "inpaint_strength": { "type": "number", "description": "Inpaint strength (0-1)." },
+                    "inpaint_invert_mask": { "type": "boolean" },
+                    "inpaint_mask_feather": { "type": "number" }
+                }
+            }
         }
     ])
 }
@@ -222,6 +396,11 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
                 "handDetectorReady": det.join("hand_yolov8n.onnx").exists(),
             }))
         }
+
+        "get_workspace_state" => ctx.workspace.request(&ctx.app, "get_workspace_state", args).await,
+        "set_prompt" => ctx.workspace.request(&ctx.app, "set_prompt", args).await,
+        "set_loras" => ctx.workspace.request(&ctx.app, "set_loras", args).await,
+        "set_generation_params" => ctx.workspace.request(&ctx.app, "set_generation_params", args).await,
 
         "list_gallery" => {
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(20).clamp(1, 100) as usize;
@@ -602,7 +781,29 @@ async fn accept_loop(listener: TcpListener, ctx: McpServerContext, mut shutdown_
 
 #[cfg(test)]
 mod tests {
-    use super::{is_allowed_host, is_allowed_origin};
+    use super::{is_allowed_host, is_allowed_origin, tool_definitions, PendingRequest};
+
+    #[test]
+    fn exposes_workspace_tools() {
+        let names: Vec<String> = tool_definitions().as_array().unwrap().iter()
+            .filter_map(|t| t.get("name").and_then(|v| v.as_str()).map(String::from))
+            .collect();
+        for expected in ["get_workspace_state", "set_prompt", "set_loras", "set_generation_params"] {
+            assert!(names.iter().any(|n| n == expected), "missing tool {expected}");
+        }
+    }
+
+    #[test]
+    fn pending_request_guard_clears_entry_on_drop() {
+        let pending: std::sync::Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<Result<serde_json::Value, String>>>> = Default::default();
+        let (tx, _rx) = tokio::sync::oneshot::channel::<Result<serde_json::Value, String>>();
+        pending.lock().unwrap().insert(7, tx);
+        {
+            let _guard = PendingRequest { pending: &pending, id: 7 };
+            assert!(pending.lock().unwrap().contains_key(&7));
+        }
+        assert!(pending.lock().unwrap().is_empty());
+    }
 
     #[test]
     fn rejects_foreign_browser_origins() {
