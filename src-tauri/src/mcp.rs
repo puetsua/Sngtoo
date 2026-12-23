@@ -41,23 +41,33 @@ pub struct WorkspaceBridge {
 
 pub type SharedWorkspaceBridge = Arc<WorkspaceBridge>;
 
+struct PendingRequest<'a> {
+    pending: &'a std::sync::Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>,
+    id: u64,
+}
+
+impl Drop for PendingRequest<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.remove(&self.id);
+        }
+    }
+}
+
 impl WorkspaceBridge {
     pub async fn request(&self, app: &AppHandle, action: &str, args: &Value) -> Result<Value, String> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = oneshot::channel();
         self.pending.lock().map_err(|_| "Workspace bridge is unavailable".to_string())?.insert(id, tx);
+        let _pending = PendingRequest { pending: &self.pending, id };
         let payload = json!({ "requestId": id, "action": action, "args": args });
         if let Err(e) = app.emit("mcp-workspace-request", payload) {
-            self.pending.lock().ok().map(|mut p| p.remove(&id));
             return Err(format!("Failed to contact the Sngtoo workspace window: {e}"));
         }
         match tokio::time::timeout(Duration::from_secs(15), rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err("Sngtoo workspace request was cancelled.".into()),
-            Err(_) => {
-                self.pending.lock().ok().map(|mut p| p.remove(&id));
-                Err("Timed out waiting for the Sngtoo workspace window to respond.".into())
-            }
+            Err(_) => Err("Timed out waiting for the Sngtoo workspace window to respond.".into()),
         }
     }
 
@@ -227,8 +237,8 @@ pub fn tool_definitions() -> Value {
                     "updates": {
                         "type": "array", "description": "Patch existing selected LoRAs in place without resending the whole list.",
                         "items": { "type": "object", "properties": {
-                            "path": { "type": "string", "description": "Exact or partial path/filename of a selected LoRA." },
-                            "name": { "type": "string", "description": "Display name or name substring of a selected LoRA." },
+                            "path": { "type": "string", "description": "Exact path, filename, or display name of a selected LoRA." },
+                            "name": { "type": "string", "description": "Display name or unique name substring of a selected LoRA." },
                             "multiplier": { "type": "number", "description": "New weight (-3 to 3)." },
                             "enabled": { "type": "boolean", "description": "New enabled state." }
                         } }
@@ -238,7 +248,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "set_generation_params",
-            "description": "Update generation settings in the user's current Sngtoo workspace without generating. All fields are optional; only provided fields change. Changing model resets that model's default steps, CFG, sampler, scheduler, and clip skip unless those fields are provided in the same call. Returns the updated workspace state.",
+            "description": "Update generation settings in the user's current Sngtoo workspace without generating. All fields are optional; only provided fields change. Switching to a different model resets to that model's default steps, CFG, sampler, scheduler, and clip skip (selecting the current model again is a no-op). Unknown fields, empty nested patches, and ambiguous model/ControlNet selectors are rejected. Returns the updated workspace state.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -246,7 +256,7 @@ pub fn tool_definitions() -> Value {
                     "width": { "type": "integer", "description": "Image width in pixels (rounded to 64, 256-2048)." },
                     "height": { "type": "integer", "description": "Image height in pixels (rounded to 64, 256-2048)." },
                     "steps": { "type": "integer", "description": "Sampling steps (1-100)." },
-                    "cfg_scale": { "type": "number", "description": "CFG guidance scale." },
+                    "cfg_scale": { "type": "number", "description": "CFG guidance scale (greater than 0, at most 30)." },
                     "sampler": { "type": "string", "description": "Sampler name (e.g. 'euler', 'euler_a', 'dpm++2m')." },
                     "scheduler": { "type": "string", "description": "Scheduler name (e.g. 'discrete', 'karras', 'beta')." },
                     "clip_skip": { "type": "integer", "description": "CLIP skip (-1 to 4)." },

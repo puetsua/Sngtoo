@@ -989,9 +989,7 @@ export default function App() {
   const latestSnapshotRef = useRef(currentSnapshot); latestSnapshotRef.current = currentSnapshot;
   const latestSnapshotKeyRef = useRef(currentSnapshotKey); latestSnapshotKeyRef.current = currentSnapshotKey;
 
-  const applyWorkspaceSnapshot = useCallback((next: EditorSnapshot) => {
-    const s = cloneSnapshot(next);
-    latestSnapshotRef.current = s; latestSnapshotKeyRef.current = JSON.stringify(s);
+  const applySnapshotFields = useCallback((s: EditorSnapshot) => {
     setSelectedModelKey(s.selectedModelKey); setSlotOverrides(s.slotOverrides);
     setPositiveLayers(clonePromptLayers(s.positiveLayers)); setNegativeLayers(clonePromptLayers(s.negativeLayers));
     setLayerJoiner(s.layerJoiner); setWidth(s.width); setHeight(s.height); setSteps(s.steps); setCfgScale(s.cfgScale);
@@ -1003,6 +1001,13 @@ export default function App() {
     setControlPreprocessor(s.controlPreprocessor); setCannyLow(s.cannyLow); setCannyHigh(s.cannyHigh);
     setInpaintStrength(s.inpaintStrength); setInpaintInvertMask(s.inpaintInvertMask); setInpaintMaskFeather(s.inpaintMaskFeather);
   }, []);
+
+  const applyWorkspaceSnapshot = useCallback((next: EditorSnapshot) => {
+    const s = cloneSnapshot(next);
+    latestSnapshotRef.current = s; latestSnapshotKeyRef.current = JSON.stringify(s);
+    isApplyingHistoryRef.current = false;
+    applySnapshotFields(s);
+  }, [applySnapshotFields]);
 
   const workspaceActionRef = useRef<(action: string, args: Record<string, unknown>) => unknown>(() => null);
   workspaceActionRef.current = (action, args) => {
@@ -1045,18 +1050,9 @@ export default function App() {
   const applySnapshot = useCallback((rawSnap: EditorSnapshot, preKey?: string) => {
     const s = cloneSnapshot(rawSnap), key = preKey ?? JSON.stringify(s);
     latestSnapshotRef.current = s; latestSnapshotKeyRef.current = key; isApplyingHistoryRef.current = true;
-    setSelectedModelKey(s.selectedModelKey); setSlotOverrides(s.slotOverrides);
-    setPositiveLayers(clonePromptLayers(s.positiveLayers)); setNegativeLayers(clonePromptLayers(s.negativeLayers));
-    setLayerJoiner(s.layerJoiner); setWidth(s.width); setHeight(s.height); setSteps(s.steps); setCfgScale(s.cfgScale);
-    setSamplingMethod(s.samplingMethod); setScheduler(s.scheduler); setClipSkip(s.clipSkip); setSeed(s.seed); setBatchCount(s.batchCount);
-    setPreviewMode((prev) => normalizePreviewMode(s.previewMode, prev));
-    setHires(s.hires); setFaceFix(s.faceFix); setHandFix(s.handFix); setSelectedLoras(s.selectedLoras);
-    setVaeTiling(s.vaeTiling); setCircularMode(s.circularMode); setStrength(s.strength); setUseInitImage(s.useInitImage);
-    setControlEnabled(s.controlEnabled); setControlNetId(s.controlNetId); setControlType(s.controlType); setControlStrength(s.controlStrength);
-    setControlPreprocessor(s.controlPreprocessor); setCannyLow(s.cannyLow); setCannyHigh(s.cannyHigh);
-    setInpaintStrength(s.inpaintStrength); setInpaintInvertMask(s.inpaintInvertMask); setInpaintMaskFeather(s.inpaintMaskFeather);
+    applySnapshotFields(s);
     setHistoryApplySeq((n) => n + 1);
-  }, []);
+  }, [applySnapshotFields]);
 
   const applyAttachments = useCallback((att: TabAttachments) => {
     const n = cloneAttachments(att);

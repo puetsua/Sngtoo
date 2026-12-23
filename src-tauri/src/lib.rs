@@ -1,3 +1,4 @@
+// The MCP tool schema `json!` literal exceeds the default macro recursion limit.
 #![recursion_limit = "512"]
 
 pub mod civitai;

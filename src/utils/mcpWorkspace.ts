@@ -69,6 +69,29 @@ function optionalObject(value: unknown, field: string): Record<string, unknown> 
   return value;
 }
 
+const PROMPT_KEYS = ["positive", "negative", "positive_layers", "negative_layers", "layer_joiner"] as const;
+const LORA_ACTION_KEYS = ["loras", "updates"] as const;
+const LORA_ENTRY_KEYS = ["path", "name", "multiplier", "enabled"] as const;
+const PARAM_KEYS = [
+  "model", "width", "height", "steps", "cfg_scale", "sampler", "scheduler", "clip_skip", "seed", "batch_count", "preview_mode",
+  "hires_fix", "face_fix", "hand_fix", "vae_tiling", "circular_mode", "img2img_strength", "use_init_image",
+  "control_net", "inpaint_strength", "inpaint_invert_mask", "inpaint_mask_feather",
+] as const;
+const HIRES_KEYS = ["enabled", "upscaler", "scale", "steps", "denoising_strength", "upscale_tile_size"] as const;
+const DETAILER_KEYS = ["enabled", "confidence", "denoising_strength", "steps", "padding", "crop_size", "max_detections", "prompt_override", "model"] as const;
+const CONTROL_NET_KEYS = ["enabled", "id", "type", "strength", "preprocessor", "canny_low", "canny_high"] as const;
+
+function rejectUnknownKeys(raw: Record<string, unknown>, allowed: readonly string[], field: string) {
+  const unknown = Object.keys(raw).filter((key) => !allowed.includes(key));
+  if (unknown.length) {
+    throw new Error(`Unknown ${field} field${unknown.length === 1 ? "" : "s"}: ${unknown.map((key) => `'${key}'`).join(", ")}. Allowed: ${allowed.join(", ")}.`);
+  }
+}
+
+function rejectEmptyPatch(raw: Record<string, unknown>, field: string) {
+  if (!Object.keys(raw).length) throw new Error(`${field} must include at least one field.`);
+}
+
 function findLoraEntry(raw: string, entries: LoraIndexEntry[]): LoraIndexEntry | null {
   const n = norm(raw);
   if (!n) return null;
@@ -95,43 +118,60 @@ function loraDisplayName(selection: LoraSelection, ctx: WorkspaceContext): strin
 }
 
 function resolveLoraPath(raw: string, snapshot: EditorSnapshot, ctx: WorkspaceContext): string {
-  const n = norm(raw);
+  const trimmed = raw.trim();
+  const n = norm(trimmed);
   const current = snapshot.selectedLoras.find((l) =>
-    norm(l.path) === n || normBase(l.path) === normBase(raw)
+    norm(l.path) === n || normBase(l.path) === normBase(trimmed)
     || loraDisplayName(l, ctx).toLowerCase() === n);
   if (current) return current.path;
-  const entry = findLoraEntry(raw, ctx.loraEntries);
+  const entry = findLoraEntry(trimmed, ctx.loraEntries);
   if (entry) {
     const hit = snapshot.selectedLoras.find((l) => norm(l.path) === norm(entry.path));
     return hit?.path ?? entry.path;
   }
-  return raw.trim();
+  const examples = ctx.loraEntries.slice(0, 5).map((e) => e.path).join(", ");
+  throw new Error(`Unknown LoRA '${trimmed}'. Use a path from the LoRA index or a currently selected LoRA.${examples ? ` Examples: ${examples}` : ""}`);
+}
+
+function uniqueSelectedIndex(matches: { index: number; lora: LoraSelection }[], selector: string, ctx: WorkspaceContext): number {
+  if (matches.length === 1) return matches[0].index;
+  if (matches.length > 1) {
+    const labels = matches.map(({ lora }) => `${loraDisplayName(lora, ctx)} (${lora.path})`).join(", ");
+    throw new Error(`LoRA selector '${selector}' is ambiguous. Matches: ${labels}`);
+  }
+  return -1;
 }
 
 function matchSelectedLora(selector: { path?: string; name?: string }, list: LoraSelection[], ctx: WorkspaceContext): number {
-  const selectorPath = selector.path;
+  const selectorPath = selector.path?.trim();
   if (selectorPath) {
     const n = norm(selectorPath);
-    let idx = list.findIndex((l) => norm(l.path) === n);
-    if (idx >= 0) return idx;
+    const exactPath = list.findIndex((l) => norm(l.path) === n);
+    if (exactPath >= 0) return exactPath;
     const entry = findLoraEntry(selectorPath, ctx.loraEntries);
     if (entry) {
-      idx = list.findIndex((l) => norm(l.path) === norm(entry.path));
-      if (idx >= 0) return idx;
+      const entryPath = list.findIndex((l) => norm(l.path) === norm(entry.path));
+      if (entryPath >= 0) return entryPath;
     }
-    idx = list.findIndex((l) => normBase(l.path) === normBase(selectorPath) || loraDisplayName(l, ctx).toLowerCase() === n);
-    if (idx >= 0) return idx;
+    const pathMatch = uniqueSelectedIndex(
+      list.map((lora, index) => ({ index, lora })).filter(({ lora }) =>
+        normBase(lora.path) === normBase(selectorPath) || loraDisplayName(lora, ctx).toLowerCase() === n),
+      selectorPath,
+      ctx,
+    );
+    if (pathMatch >= 0) return pathMatch;
   }
-  if (selector.name) {
-    const n = selector.name.trim().toLowerCase();
-    if (n) {
-      let idx = list.findIndex((l) => {
-        const display = loraDisplayName(l, ctx).toLowerCase();
-        return display === n || normBase(l.path) === norm(stripExt(n)) || l.path.toLowerCase() === n;
-      });
-      if (idx < 0) idx = list.findIndex((l) => loraDisplayName(l, ctx).toLowerCase().includes(n) || norm(l.path).includes(norm(n)));
-      if (idx >= 0) return idx;
-    }
+  const selectorName = selector.name?.trim();
+  if (selectorName) {
+    const n = selectorName.toLowerCase();
+    const exact = list.map((lora, index) => ({ index, lora })).filter(({ lora }) => {
+      const display = loraDisplayName(lora, ctx).toLowerCase();
+      return display === n || normBase(lora.path) === norm(stripExt(n)) || lora.path.toLowerCase() === n;
+    });
+    if (exact.length) return uniqueSelectedIndex(exact, selectorName, ctx);
+    const partial = list.map((lora, index) => ({ index, lora })).filter(({ lora }) =>
+      loraDisplayName(lora, ctx).toLowerCase().includes(n) || norm(lora.path).includes(norm(n)));
+    return uniqueSelectedIndex(partial, selectorName, ctx);
   }
   return -1;
 }
@@ -158,6 +198,8 @@ function parsePromptLayers(raw: unknown, field: string, defaultName: string, ctx
 }
 
 function parseHiresPatch(raw: Record<string, unknown>, current: HiresOptions, ctx: WorkspaceContext): HiresOptions {
+  rejectUnknownKeys(raw, HIRES_KEYS, "hires_fix");
+  rejectEmptyPatch(raw, "hires_fix");
   const next = { ...current };
   if (isSet(raw.enabled)) next.enabled = requireBoolean(raw.enabled, "hires_fix.enabled");
   if (isSet(raw.upscaler)) {
@@ -184,6 +226,8 @@ function parseDetailerPatch(
   prefix: string,
   installed: DetailerModelInfo[],
 ): DetailerOptions {
+  rejectUnknownKeys(raw, DETAILER_KEYS, prefix);
+  rejectEmptyPatch(raw, prefix);
   const next: DetailerOptions = { ...current };
   if (isSet(raw.enabled)) next.enabled = requireBoolean(raw.enabled, `${prefix}.enabled`);
   const confidence = optionalNumber(raw.confidence, `${prefix}.confidence`);
@@ -199,17 +243,24 @@ function parseDetailerPatch(
   const maxDet = optionalNumber(raw.max_detections, `${prefix}.max_detections`);
   if (maxDet !== undefined) next.maxDetections = clampInt(maxDet, current.maxDetections, 1, 20);
   if (isSet(raw.prompt_override)) next.promptOverride = requireString(raw.prompt_override, `${prefix}.prompt_override`);
-  if (isSet(raw.model)) {
+  if (raw.model !== undefined) {
     if (raw.model === null || raw.model === "") {
       next.model = null;
     } else {
-      const needle = requireString(raw.model, `${prefix}.model`).trim().toLowerCase();
-      const hit = installed.find((m) => m.id.toLowerCase() === needle || m.name.toLowerCase() === needle)
-        ?? installed.find((m) => m.id.toLowerCase().includes(needle) || m.name.toLowerCase().includes(needle) || m.file.toLowerCase().includes(needle));
-      if (!hit) {
+      const requested = requireString(raw.model, `${prefix}.model`).trim();
+      if (!requested) throw new Error(`${prefix}.model must not be empty. Use null or "" to clear it.`);
+      const needle = requested.toLowerCase();
+      const exact = installed.filter((m) => m.id.toLowerCase() === needle || m.name.toLowerCase() === needle);
+      const matches = exact.length
+        ? exact
+        : installed.filter((m) => m.id.toLowerCase().includes(needle) || m.name.toLowerCase().includes(needle) || m.file.toLowerCase().includes(needle));
+      if (!matches.length) {
         throw new Error(`${prefix}.model '${raw.model}' is not installed. Available: ${installed.map((m) => `${m.name} (${m.id})`).join(", ") || "(none)"}`);
       }
-      next.model = hit.id;
+      if (matches.length > 1) {
+        throw new Error(`${prefix}.model '${raw.model}' is ambiguous. Matches: ${matches.map((m) => `${m.name} (${m.id})`).join(", ")}`);
+      }
+      next.model = matches[0].id;
     }
   }
   return next;
@@ -260,6 +311,7 @@ export function buildWorkspaceState(ctx: WorkspaceContext) {
 }
 
 export function applyPromptAction(snapshot: EditorSnapshot, args: Record<string, unknown>, ctx: WorkspaceContext): EditorSnapshot {
+  rejectUnknownKeys(args, PROMPT_KEYS, "set_prompt");
   const hasPositive = isSet(args.positive);
   const hasNegative = isSet(args.negative);
   const hasPositiveLayers = isSet(args.positive_layers);
@@ -274,13 +326,15 @@ export function applyPromptAction(snapshot: EditorSnapshot, args: Record<string,
   const next = cloneSnapshot(snapshot);
   if (hasPositive) {
     const text = requireString(args.positive, "positive");
-    next.positiveLayers = [createPromptLayer(ctx.t.promptLayersPositiveDefault, text)];
+    const reuseId = next.positiveLayers.length === 1 ? next.positiveLayers[0].id : undefined;
+    next.positiveLayers = [createPromptLayer(ctx.t.promptLayersPositiveDefault, text, reuseId ? { id: reuseId } : {})];
   } else if (hasPositiveLayers) {
     next.positiveLayers = parsePromptLayers(args.positive_layers, "positive_layers", ctx.t.promptLayersPositiveDefault, ctx);
   }
   if (hasNegative) {
     const text = requireString(args.negative, "negative");
-    next.negativeLayers = [createPromptLayer(ctx.t.promptLayersNegativeDefault, text)];
+    const reuseId = next.negativeLayers.length === 1 ? next.negativeLayers[0].id : undefined;
+    next.negativeLayers = [createPromptLayer(ctx.t.promptLayersNegativeDefault, text, reuseId ? { id: reuseId } : {})];
   } else if (hasNegativeLayers) {
     next.negativeLayers = parsePromptLayers(args.negative_layers, "negative_layers", ctx.t.promptLayersNegativeDefault, ctx);
   }
@@ -295,6 +349,7 @@ export function applyPromptAction(snapshot: EditorSnapshot, args: Record<string,
 }
 
 export function applyLorasAction(snapshot: EditorSnapshot, args: Record<string, unknown>, ctx: WorkspaceContext): EditorSnapshot {
+  rejectUnknownKeys(args, LORA_ACTION_KEYS, "set_loras");
   const hasLoras = isSet(args.loras);
   const hasUpdates = isSet(args.updates);
   if (!hasLoras && !hasUpdates) throw new Error("Provide loras to replace the selection or updates to modify selected LoRAs.");
@@ -308,7 +363,7 @@ export function applyLorasAction(snapshot: EditorSnapshot, args: Record<string, 
       const rawPath = requireString(raw.path, `loras[${index}].path`).trim();
       if (!rawPath) throw new Error(`loras[${index}].path must not be empty.`);
       const path = resolveLoraPath(rawPath, snapshot, ctx);
-      const key = path.toLowerCase();
+      const key = norm(path);
       if (seen.has(key)) throw new Error(`Duplicate LoRA in loras: ${path}`);
       seen.add(key);
       const existing = snapshot.selectedLoras.find((l) => norm(l.path) === norm(path));
@@ -325,6 +380,7 @@ export function applyLorasAction(snapshot: EditorSnapshot, args: Record<string, 
     next.selectedLoras = next.selectedLoras.map((l) => ({ ...l }));
     args.updates.forEach((raw, index) => {
       if (!isPlainObject(raw)) throw new Error(`updates[${index}] must be an object.`);
+      rejectUnknownKeys(raw, LORA_ENTRY_KEYS, `updates[${index}]`);
       const path = optionalString(raw.path, `updates[${index}].path`)?.trim();
       const name = optionalString(raw.name, `updates[${index}].name`)?.trim();
       if (!path && !name) throw new Error(`updates[${index}] must include path or name.`);
@@ -349,28 +405,40 @@ export function applyLorasAction(snapshot: EditorSnapshot, args: Record<string, 
 }
 
 export function applyParamsAction(snapshot: EditorSnapshot, args: Record<string, unknown>, ctx: WorkspaceContext): EditorSnapshot {
+  rejectUnknownKeys(args, PARAM_KEYS, "set_generation_params");
   const next = cloneSnapshot(snapshot);
   let changed = false;
 
   if (isSet(args.model)) {
-    const request = requireString(args.model, "model").trim().toLowerCase();
-    if (!request) throw new Error("model must not be empty.");
+    const requested = requireString(args.model, "model").trim();
+    if (!requested) throw new Error("model must not be empty.");
+    const request = requested.toLowerCase();
     const models = ctx.models;
-    const hit = models.find((m) => m.key.toLowerCase() === request)
-      ?? models.find((m) => m.fileId.toLowerCase() === request)
-      ?? models.find((m) => m.label.toLowerCase() === request)
-      ?? models.find((m) => `${m.label} ${m.fileId} ${m.key}`.toLowerCase().includes(request));
-    if (!hit) {
+    const exactMatches = models.filter((m) =>
+      m.key.toLowerCase() === request || m.fileId.toLowerCase() === request || m.label.toLowerCase() === request);
+    const uniqueExact = exactMatches.filter((m, index) => exactMatches.findIndex((x) => x.key === m.key) === index);
+    let matches = uniqueExact;
+    if (!matches.length) {
+      const needle = request.replace(/\\/g, "/");
+      matches = models.filter((m) => `${m.label} ${m.fileId} ${m.key}`.toLowerCase().replace(/\\/g, "/").includes(needle));
+    }
+    if (!matches.length) {
       throw new Error(`Model '${args.model}' not found. Available: ${models.map((m) => m.label).slice(0, 30).join(", ") || "(none)"}`);
     }
-    next.selectedModelKey = hit.key;
-    next.slotOverrides = {};
-    next.steps = hit.defaults.steps;
-    next.cfgScale = hit.defaults.cfgScale;
-    next.samplingMethod = hit.defaults.samplingMethod;
-    next.scheduler = hit.defaults.scheduler;
-    next.clipSkip = hit.defaults.clipSkip;
-    changed = true;
+    if (matches.length > 1) {
+      throw new Error(`Model '${args.model}' is ambiguous. Matches: ${matches.slice(0, 10).map((m) => `${m.label} (${m.key})`).join(", ")}`);
+    }
+    const hit = matches[0];
+    if (hit.key !== next.selectedModelKey) {
+      next.selectedModelKey = hit.key;
+      next.slotOverrides = {};
+      next.steps = hit.defaults.steps;
+      next.cfgScale = hit.defaults.cfgScale;
+      next.samplingMethod = hit.defaults.samplingMethod;
+      next.scheduler = hit.defaults.scheduler;
+      next.clipSkip = hit.defaults.clipSkip;
+      changed = true;
+    }
   }
 
   const width = optionalNumber(args.width, "width");
@@ -381,7 +449,7 @@ export function applyParamsAction(snapshot: EditorSnapshot, args: Record<string,
   if (steps !== undefined) { next.steps = clampInt(steps, snapshot.steps, 1, 100); changed = true; }
   const cfg = optionalNumber(args.cfg_scale, "cfg_scale");
   if (cfg !== undefined) {
-    if (cfg <= 0 || cfg > 50) throw new Error("cfg_scale must be greater than 0 and at most 50.");
+    if (cfg <= 0 || cfg > 30) throw new Error("cfg_scale must be greater than 0 and at most 30.");
     next.cfgScale = cfg; changed = true;
   }
   if (isSet(args.sampler)) {
@@ -429,18 +497,30 @@ export function applyParamsAction(snapshot: EditorSnapshot, args: Record<string,
 
   const control = optionalObject(args.control_net, "control_net");
   if (control) {
-    if (isSet(control.enabled)) next.controlEnabled = requireBoolean(control.enabled, "control_net.enabled");
+    rejectUnknownKeys(control, CONTROL_NET_KEYS, "control_net");
+    rejectEmptyPatch(control, "control_net");
+    let selectedControlNet: ControlNetOption | undefined;
     if (isSet(control.id)) {
-      const raw = requireString(control.id, "control_net.id").trim().toLowerCase();
-      const hit = ctx.controlNets.find((c) => c.id.toLowerCase() === raw || c.label.toLowerCase() === raw)
-        ?? ctx.controlNets.find((c) => c.id.toLowerCase().includes(raw) || c.label.toLowerCase().includes(raw));
-      if (!hit) throw new Error(`Unknown control_net.id '${control.id}'. Available: ${ctx.controlNets.map((c) => `${c.label} (${c.id})`).join(", ") || "(none)"}`);
-      next.controlNetId = hit.id;
+      const requested = requireString(control.id, "control_net.id").trim();
+      if (!requested) throw new Error("control_net.id must not be empty.");
+      const request = requested.toLowerCase();
+      const exactMatches = ctx.controlNets.filter((c) => c.id.toLowerCase() === request || c.label.toLowerCase() === request);
+      const uniqueExact = exactMatches.filter((c, index) => exactMatches.findIndex((x) => x.id === c.id) === index);
+      const matches = uniqueExact.length
+        ? uniqueExact
+        : ctx.controlNets.filter((c) => c.id.toLowerCase().includes(request) || c.label.toLowerCase().includes(request));
+      if (!matches.length) throw new Error(`Unknown control_net.id '${control.id}'. Available: ${ctx.controlNets.map((c) => `${c.label} (${c.id})`).join(", ") || "(none)"}`);
+      if (matches.length > 1) throw new Error(`control_net.id '${control.id}' is ambiguous. Matches: ${matches.map((c) => `${c.label} (${c.id})`).join(", ")}`);
+      selectedControlNet = matches[0];
     }
+    if (isSet(control.enabled)) next.controlEnabled = requireBoolean(control.enabled, "control_net.enabled");
+    if (selectedControlNet) next.controlNetId = selectedControlNet.id;
     if (isSet(control.type)) {
       const type = requireString(control.type, "control_net.type");
       if (!CONTROL_TYPES.some((ct) => ct.id === type)) throw new Error(`Unknown control_net.type '${type}'. Available: ${CONTROL_TYPES.map((ct) => ct.id).join(", ")}`);
       next.controlType = type;
+    } else if (selectedControlNet && !selectedControlNet.isUnion && selectedControlNet.defaultType) {
+      next.controlType = selectedControlNet.defaultType;
     }
     const controlStrength = optionalNumber(control.strength, "control_net.strength");
     if (controlStrength !== undefined) next.controlStrength = clampNumber(controlStrength, 0, 2);
@@ -464,6 +544,6 @@ export function applyParamsAction(snapshot: EditorSnapshot, args: Record<string,
   const feather = optionalNumber(args.inpaint_mask_feather, "inpaint_mask_feather");
   if (feather !== undefined) { next.inpaintMaskFeather = clampNumber(feather, 0, 64); changed = true; }
 
-  if (!changed) throw new Error("No generation parameter changes provided.");
+  if (!changed && !isSet(args.model)) throw new Error("No generation parameter changes provided.");
   return next;
 }
