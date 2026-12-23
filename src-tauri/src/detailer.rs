@@ -596,7 +596,7 @@ pub async fn run_detailer_pass(
         let crop_b64 = encode_png_b64(&DynamicImage::ImageRgb8(crop_rgb).resize_exact(crop_size, crop_size, FilterType::Lanczos3))?;
         let refined = run_crop_img2img(
             ctx, &crop_b64, crop_size, &detail_prompt,
-            opts.steps.clamp(6, 40), opts.denoising_strength.clamp(0.15, 0.85),
+            opts.steps.clamp(1, 40), opts.denoising_strength.clamp(0.15, 0.85),
             ctx.seed.wrapping_add(1000 + idx as i64),
         ).await?;
         let patch = refined.resize_exact(crop.size, crop.size, FilterType::Lanczos3).to_rgb8();
