@@ -446,13 +446,10 @@ export function applyParamsAction(snapshot: EditorSnapshot, args: Record<string,
     }
     const hit = matches[0];
     if (hit.key !== next.selectedModelKey) {
+      // Sampling settings are one global set and deliberately keep their
+      // current values when switching models.
       next.selectedModelKey = hit.key;
       next.slotOverrides = {};
-      next.steps = hit.defaults.steps;
-      next.cfgScale = hit.defaults.cfgScale;
-      next.samplingMethod = hit.defaults.samplingMethod;
-      next.scheduler = hit.defaults.scheduler;
-      next.clipSkip = hit.defaults.clipSkip;
       changed = true;
     }
   }

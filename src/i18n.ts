@@ -65,6 +65,8 @@ const MESSAGES = {
   fileChangedLoad: ["Reload", "重新載入", "再読み込み"],
   fileReloaded: ["Reloaded {name}", "已重新載入 {name}", "{name} を再読み込みしました"],
   components: ["Components", "元件配置", "コンポーネント"],
+  modelArch: ["Architecture", "架構", "アーキテクチャ"],
+  modelArchAuto: ["Auto", "自動偵測", "自動検出"],
   llmTextEncoder: ["LLM / Text Encoder", "LLM / 文字編碼器", "LLM / テキストエンコーダー"],
   vae: "VAE",
   optional: ["(optional)", "（選填）", "（任意）"],

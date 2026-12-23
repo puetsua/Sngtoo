@@ -411,7 +411,7 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
         "list_models" => {
             let base = ctx.engine_base_url().await?;
             let (models, cap, files_val) = tokio::try_join!(
-                fetch_resolved_models(&base, &ctx.client),
+                fetch_resolved_models(&base, &ctx.client, &cfg.model_dirs, &cfg.model_arch_overrides),
                 get_json::<Value>(&ctx.client, format!("{base}/sdcpp/v1/capabilities")),
                 async { Ok(get_json::<Value>(&ctx.client, format!("{base}/sdcpp/v1/model-files")).await.unwrap_or(json!({}))) },
             )?;
@@ -441,11 +441,13 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
             }
             let a: McpGenerateArgs = serde_json::from_value(args.clone()).map_err(|e| format!("Invalid arguments: {e}"))?;
             let base = ctx.engine_base_url().await?;
-            let chosen = pick_model(&fetch_resolved_models(&base, &ctx.client).await?, a.model.as_deref())?;
+            let chosen = pick_model(&fetch_resolved_models(&base, &ctx.client, &cfg.model_dirs, &cfg.model_arch_overrides).await?, a.model.as_deref())?;
 
             let negative_prompt = a.negative_prompt.unwrap_or_else(|| "lowres, bad anatomy, bad hands, worst quality, low quality, blurry".into());
             let (width, height) = (a.width.unwrap_or(832), a.height.unwrap_or(1216));
-            let steps = a.steps.unwrap_or(chosen.default_steps);
+            // One global sampling set saved in config wins over the
+            // filename-derived family defaults when the caller omits them.
+            let steps = a.steps.or(cfg.steps).unwrap_or(chosen.default_steps);
             let loras: Vec<LoraSelection> = a.loras.unwrap_or_default().into_iter().map(|l| LoraSelection {
                 path: l.path, multiplier: l.multiplier.unwrap_or(0.8), enabled: l.enabled.unwrap_or(true),
             }).collect();
@@ -494,9 +496,9 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
             let req = GenerateRequest {
                 prompt: a.prompt, negative_prompt, prompt_layers: None, negative_prompt_layers: None, prompt_layer_joiner: None,
                 recipe: chosen_recipe, model_label: chosen.name, model_slots: chosen_slots,
-                width, height, steps, cfg_scale: a.cfg_scale.unwrap_or(chosen.default_cfg),
-                sampling_method: a.sampler.unwrap_or(chosen.default_sampler), scheduler: a.scheduler.unwrap_or(chosen.default_scheduler),
-                clip_skip: chosen.default_clip_skip, seed: a.seed.unwrap_or(-1), batch_count: a.batch_count.unwrap_or(1).clamp(1, 4),
+                width, height, steps, cfg_scale: a.cfg_scale.or(cfg.cfg_scale).unwrap_or(chosen.default_cfg),
+                sampling_method: a.sampler.or(cfg.sampling_method.clone()).unwrap_or(chosen.default_sampler), scheduler: a.scheduler.or(cfg.scheduler.clone()).unwrap_or(chosen.default_scheduler),
+                clip_skip: cfg.clip_skip.unwrap_or(chosen.default_clip_skip), seed: a.seed.unwrap_or(-1), batch_count: a.batch_count.unwrap_or(1).clamp(1, 4),
                 loras, init_image, mask_image: None, ref_images: Vec::new(),
                 control_strength: a.control_strength.or_else(|| control_image.as_ref().map(|_| 0.9)),
                 control_image, control_type: a.control_type, strength: a.strength.unwrap_or(0.65),
@@ -555,7 +557,7 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
                 existing.as_ref().map(|m| m.model_slots.clone()).unwrap_or_default(),
             );
             if face_on || hand_on {
-                let models = fetch_resolved_models(&base, &ctx.client).await?;
+                let models = fetch_resolved_models(&base, &ctx.client, &cfg.model_dirs, &cfg.model_arch_overrides).await?;
                 let chosen = if let Some(req_m) = a.model.as_deref().filter(|s| !s.is_empty()) {
                     let needle = req_m.to_lowercase();
                     models.into_iter().find(|m| m.name.to_lowercase().contains(&needle))

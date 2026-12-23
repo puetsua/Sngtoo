@@ -90,6 +90,22 @@ pub struct AppConfig {
     pub lora_browser_right_open: bool,
     #[serde(default = "default_preview_mode")]
     pub preview_mode: String,
+    /// The one global sampling set, saved like other UI settings.
+    /// Switching base models never changes it; None until first edited.
+    #[serde(default)]
+    pub steps: Option<u32>,
+    #[serde(default)]
+    pub cfg_scale: Option<f32>,
+    #[serde(default)]
+    pub sampling_method: Option<String>,
+    #[serde(default)]
+    pub scheduler: Option<String>,
+    #[serde(default)]
+    pub clip_skip: Option<i32>,
+    /// Per-model architecture overrides keyed by model file id, chosen in
+    /// the Components panel when header/filename detection disagrees.
+    #[serde(default)]
+    pub model_arch_overrides: HashMap<String, String>,
 }
 
 fn default_sidebar_width() -> u32 { 480 }
@@ -182,6 +198,12 @@ impl AppConfig {
             lora_browser_left_open: true,
             lora_browser_right_open: true,
             preview_mode: default_preview_mode(),
+            steps: None,
+            cfg_scale: None,
+            sampling_method: None,
+            scheduler: None,
+            clip_skip: None,
+            model_arch_overrides: HashMap::new(),
         }
     }
 

@@ -111,11 +111,19 @@ export interface AppConfig {
   loraBrowserLeftOpen?: boolean;
   loraBrowserRightOpen?: boolean;
   previewMode?: string;
+  /** The one global sampling set; switching models never changes it. */
+  steps?: number;
+  cfgScale?: number;
+  samplingMethod?: string;
+  scheduler?: string;
+  clipSkip?: number;
+  /** Per-model architecture overrides by model file id (Components panel). */
+  modelArchOverrides?: Record<string, string>;
 }
 
 export type UiPrefsPatch = Pick<
   AppConfig,
-  "recentFiles" | "sidebarWidth" | "filmstripCollapsed" | "mergedPreviewOnly" | "loraBrowserLeftOpen" | "loraBrowserRightOpen" | "previewMode"
+  "recentFiles" | "sidebarWidth" | "filmstripCollapsed" | "mergedPreviewOnly" | "loraBrowserLeftOpen" | "loraBrowserRightOpen" | "previewMode" | "steps" | "cfgScale" | "samplingMethod" | "scheduler" | "clipSkip" | "modelArchOverrides"
 >;
 
 export interface CivitaiInfo {
@@ -152,6 +160,8 @@ export interface ModelFileEntry {
   root?: string;
   relative_path?: string;
   path?: string;
+  /** Architecture detected from the safetensors header by the backend. */
+  arch?: string;
 }
 
 export interface LoraInfo { name: string; path: string; display_path?: string }
@@ -386,7 +396,7 @@ export function formatControlNetOption(f: ModelFileEntry): ControlNetOption {
   return { id: f.id, label, isUnion: hay.includes("union") || hay.includes("promax"), defaultType };
 }
 
-export function buildSmartModels(catalog: CatalogResponse) {
+export function buildSmartModels(catalog: CatalogResponse, archOverrides?: Record<string, string>) {
   const files = catalog.files?.files ?? [];
   const byCat = (c: string) => files.filter((f) => f.category === c);
   const checkpoints = byCat("checkpoints");
@@ -442,8 +452,78 @@ export function buildSmartModels(catalog: CatalogResponse) {
   const D1024 = (steps: number, cfgScale: number, scheduler = "discrete") =>
     ({ width: 1024, height: 1024, steps, cfgScale, samplingMethod: "euler", scheduler, clipSkip: -1 });
 
+  // Architecture resolution: explicit per-model override (Components
+  // panel) wins, then the backend-detected safetensors header signature,
+  // then filename heuristics (the loop fallbacks below).
+  const KNOWN_ARCHES = new Set(["anima", "sdxl", "sd1", "qwen", "flux", "flux2", "sd3", "chroma", "zimage"]);
+  const effArch = (f: ModelFileEntry): string | null => {
+    const forced = archOverrides?.[f.id];
+    if (forced && KNOWN_ARCHES.has(forced)) return forced;
+    return f.arch && KNOWN_ARCHES.has(f.arch) ? f.arch : null;
+  };
+  const pushAnima = (f: ModelFileEntry) => {
+    const turbo = f.name.toLowerCase().includes("turbo");
+    push(f, "diffusion_model", "anima", "anima", { llm: animaLlm, vae: animaVae, tae: tae.wan }, ["llm", "vae", "tae"], { width: 832, height: 1216, steps: turbo ? 8 : 24, cfgScale: turbo ? 1.0 : 4.5, samplingMethod: "euler", scheduler: "discrete", clipSkip: -1 });
+  };
+  const pushQwen = (f: ModelFileEntry) => {
+    const l = f.name.toLowerCase();
+    const isTurbo = l.includes("turbo"), is21 = l.includes("2.1") || l.includes("2_1");
+    const recipe = l.includes("edit") ? (l.includes("2511") ? "qwen-image-edit-2511" : l.includes("2509") ? "qwen-image-edit-2509" : "qwen-image-edit")
+      : is21 ? (isTurbo ? "qwen-image-21-turbo" : "qwen-image-21") : "qwen-image";
+    push(f, "diffusion_model", "qwen", recipe, { llm: qwen21Llm, vae: qwen21Vae, tae: tae.wan }, ["llm", "vae", "tae"], D1024(isTurbo ? 8 : 20, is21 || isTurbo ? 1.0 : 4.0));
+  };
+  const pushFlux2 = (f: ModelFileEntry) => {
+    const l = f.name.toLowerCase();
+    const klein = l.includes("klein"), base = l.includes("base");
+    const llm = klein ? (l.includes("9b") ? flux2Klein9bLlm : flux2Klein4bLlm) : flux2DevLlm;
+    const recipe = klein && l.includes("4b") ? (base ? "flux2-klein-base-4b" : "flux2-klein-4b")
+      : klein && l.includes("9b") ? (base ? "flux2-klein-base-9b" : "flux2-klein-9b") : "flux2-dev";
+    push(f, "diffusion_model", "flux", recipe, { llm, vae: flux2Vae, tae: tae.flux2 }, ["llm", "vae", "tae"], D1024(klein && !base ? 4 : 20, 1.0));
+  };
+  const pushFlux = (f: ModelFileEntry) => {
+    const l = f.name.toLowerCase();
+    const schnell = l.includes("schnell");
+    const recipe = schnell ? "flux1-schnell" : l.includes("kontext") ? "flux1-kontext" : l.includes("fill") ? "flux1-fill" : l.includes("canny") ? "flux1-canny" : l.includes("depth") ? "flux1-depth" : "flux1-dev";
+    push(f, "diffusion_model", "flux", recipe, { clip_l: clipL, t5xxl, vae: fluxVae, tae: tae.flux1 }, ["clip_l", "t5xxl", "vae", "tae"], D1024(schnell ? 4 : 20, 1.0));
+  };
+  const pushSd3Diffusion = (f: ModelFileEntry) => {
+    push(f, "diffusion_model", "sd3", f.name.toLowerCase().includes("medium") ? "sd35-medium" : "sd35-large", { clip_l: clipL, clip_g: clipG, t5xxl, vae: sd3Vae, tae: tae.sd3 }, ["clip_l", "clip_g", "t5xxl", "vae", "tae"], D1024(24, 4.5));
+  };
+  const pushChroma = (f: ModelFileEntry) => {
+    const rad = f.name.toLowerCase().includes("radiance");
+    push(f, "diffusion_model", "chroma", rad ? "chroma-radiance" : "chroma", rad ? { t5xxl } : { t5xxl, vae: fluxVae, tae: tae.flux1 }, rad ? ["t5xxl"] : ["t5xxl", "vae", "tae"], D1024(24, 4.0, "beta"));
+  };
+  const pushZimage = (f: ModelFileEntry) => {
+    const turbo = f.name.toLowerCase().includes("turbo");
+    push(f, "diffusion_model", "zimage", turbo ? "z-image-turbo" : "z-image", { llm: zimageLlm, vae: fluxVae, tae: tae.flux1 }, ["llm", "vae", "tae"], D1024(turbo ? 8 : 24, turbo ? 1.0 : 4.0));
+  };
+  const pushSd3Checkpoint = (f: ModelFileEntry) => {
+    const l = f.name.toLowerCase();
+    const isSd35 = /sd3[._-]?5(?=$|[^0-9a-z])|stable[-_ ]?diffusion[-_ ]?3[._-]?5(?=$|[^0-9a-z])/i.test(l);
+    push(f, "model", "sd3", isSd35 ? (l.includes("medium") ? "sd35-medium" : "sd35-large") : "sd3-medium", { tae: tae.sd3 }, ["vae", "tae"], D1024(24, 4.5));
+  };
+  const pushSd1 = (f: ModelFileEntry) => {
+    push(f, "model", "sd1", f.name.toLowerCase().includes("inpaint") ? "sd1-inpainting" : "sd1-checkpoint", { tae: tae.sd1 }, ["vae", "tae"], { width: 512, height: 768, steps: 24, cfgScale: 7.0, samplingMethod: "euler_a", scheduler: "karras", clipSkip: 2 });
+  };
+  const pushSdxl = (f: ModelFileEntry) => {
+    const l = f.name.toLowerCase();
+    const turbo = l.includes("turbo");
+    const recipe = l.includes("inpaint") ? "sdxl-inpainting" : turbo ? "sdxl-turbo" : "sdxl-checkpoint";
+    push(f, "model", "sdxl", recipe, { tae: tae.sdxl }, ["vae", "tae"], { width: 832, height: 1216, steps: turbo ? 6 : 24, cfgScale: turbo ? 2.0 : 5.5, samplingMethod: "euler_a", scheduler: "karras", clipSkip: 2 });
+  };
+
   for (const f of diffModels) {
     const l = f.name.toLowerCase();
+    const eff = effArch(f);
+    if (eff === "sdxl") { pushSdxl(f); continue; }
+    if (eff === "sd1") { pushSd1(f); continue; }
+    if (eff === "anima") { pushAnima(f); continue; }
+    if (eff === "qwen") { pushQwen(f); continue; }
+    if (eff === "flux2") { pushFlux2(f); continue; }
+    if (eff === "flux") { pushFlux(f); continue; }
+    if (eff === "sd3") { pushSd3Diffusion(f); continue; }
+    if (eff === "chroma") { pushChroma(f); continue; }
+    if (eff === "zimage") { pushZimage(f); continue; }
     if (l.includes("qwen")) {
       const isTurbo = l.includes("turbo"), is21 = l.includes("2.1") || l.includes("2_1");
       const recipe = l.includes("edit") ? (l.includes("2511") ? "qwen-image-edit-2511" : l.includes("2509") ? "qwen-image-edit-2509" : "qwen-image-edit")
@@ -468,12 +548,23 @@ export function buildSmartModels(catalog: CatalogResponse) {
       const turbo = l.includes("turbo");
       push(f, "diffusion_model", "zimage", turbo ? "z-image-turbo" : "z-image", { llm: zimageLlm, vae: fluxVae, tae: tae.flux1 }, ["llm", "vae", "tae"], D1024(turbo ? 8 : 24, turbo ? 1.0 : 4.0));
     } else {
-      push(f, "diffusion_model", "anima", "anima", { llm: animaLlm, vae: animaVae, tae: tae.wan }, ["llm", "vae", "tae"], { width: 832, height: 1216, steps: 24, cfgScale: 4.5, samplingMethod: "euler", scheduler: "discrete", clipSkip: -1 });
+      const turbo = l.includes("turbo");
+      push(f, "diffusion_model", "anima", "anima", { llm: animaLlm, vae: animaVae, tae: tae.wan }, ["llm", "vae", "tae"], { width: 832, height: 1216, steps: turbo ? 8 : 24, cfgScale: turbo ? 1.0 : 4.5, samplingMethod: "euler", scheduler: "discrete", clipSkip: -1 });
     }
   }
 
   for (const f of checkpoints) {
     const l = f.name.toLowerCase();
+    const eff = effArch(f);
+    if (eff === "anima") { pushAnima(f); continue; }
+    if (eff === "qwen") { pushQwen(f); continue; }
+    if (eff === "flux2") { pushFlux2(f); continue; }
+    if (eff === "flux") { pushFlux(f); continue; }
+    if (eff === "chroma") { pushChroma(f); continue; }
+    if (eff === "zimage") { pushZimage(f); continue; }
+    if (eff === "sd3") { pushSd3Checkpoint(f); continue; }
+    if (eff === "sd1") { pushSd1(f); continue; }
+    if (eff === "sdxl") { pushSdxl(f); continue; }
     const isSd35 = /sd3[._-]?5(?=$|[^0-9a-z])|stable[-_ ]?diffusion[-_ ]?3[._-]?5(?=$|[^0-9a-z])/i.test(l);
     const isSd3 = /sd3([._-]|\b)|sd3[_-]?medium/i.test(l) && !isSd35;
     const isSd1 = /sd1[._]?5|v1[-_]?5|anything[-_]?v?[345]|counterfeit|dreamshaper[-_]?v?8/i.test(l);
