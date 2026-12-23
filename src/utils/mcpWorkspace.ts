@@ -70,8 +70,10 @@ function optionalObject(value: unknown, field: string): Record<string, unknown> 
 }
 
 const PROMPT_KEYS = ["positive", "negative", "positive_layers", "negative_layers", "layer_joiner"] as const;
+const PROMPT_LAYER_KEYS = ["id", "name", "content", "enabled", "collapsed"] as const;
 const LORA_ACTION_KEYS = ["loras", "updates"] as const;
-const LORA_ENTRY_KEYS = ["path", "name", "multiplier", "enabled"] as const;
+const LORA_REPLACE_KEYS = ["path", "multiplier", "enabled"] as const;
+const LORA_UPDATE_KEYS = ["path", "name", "multiplier", "enabled"] as const;
 const PARAM_KEYS = [
   "model", "width", "height", "steps", "cfg_scale", "sampler", "scheduler", "clip_skip", "seed", "batch_count", "preview_mode",
   "hires_fix", "face_fix", "hand_fix", "vae_tiling", "circular_mode", "img2img_strength", "use_init_image",
@@ -95,17 +97,22 @@ function rejectEmptyPatch(raw: Record<string, unknown>, field: string) {
 function findLoraEntry(raw: string, entries: LoraIndexEntry[]): LoraIndexEntry | null {
   const n = norm(raw);
   if (!n) return null;
-  const keys = (e: LoraIndexEntry) => [
-    e.path, e.displayPath, e.relativePath, e.name, baseName(e.path), stripExt(baseName(e.path)),
-  ].map(norm);
-  const exact = entries.find((e) => keys(e).includes(n));
-  if (exact) return exact;
+  const full = entries.filter((e) => norm(e.path) === n || norm(e.displayPath) === n || norm(e.relativePath) === n);
+  if (full.length === 1) return full[0];
+  if (full.length > 1) {
+    throw new Error(`LoRA '${raw}' is ambiguous. Matches: ${full.map((e) => e.path).join(", ")}`);
+  }
   const strip = norm(stripExt(raw));
-  const trimmed = n.endsWith("/") ? n.slice(0, -1) : n;
-  const suffix = entries.filter((e) =>
-    norm(e.path).endsWith(`/${trimmed}`) || norm(e.relativePath).endsWith(`/${trimmed}`)
-    || norm(stripExt(baseName(e.path))) === strip);
-  return suffix.length === 1 ? suffix[0] : null;
+  const trimmed = n.replace(/\/+$/, "");
+  const matches = entries.filter((e) =>
+    [norm(e.name), norm(baseName(e.path)), norm(stripExt(baseName(e.path)))].includes(n)
+    || [norm(e.name), norm(baseName(e.path))].includes(strip)
+    || norm(e.path).endsWith(`/${trimmed}`) || norm(e.relativePath).endsWith(`/${trimmed}`));
+  if (matches.length === 1) return matches[0];
+  if (matches.length > 1) {
+    throw new Error(`LoRA '${raw}' is ambiguous. Matches: ${matches.slice(0, 10).map((e) => `${e.name || baseName(e.path)} (${e.path})`).join(", ")}`);
+  }
+  return null;
 }
 
 function loraDisplayName(selection: LoraSelection, ctx: WorkspaceContext): string {
@@ -120,15 +127,20 @@ function loraDisplayName(selection: LoraSelection, ctx: WorkspaceContext): strin
 function resolveLoraPath(raw: string, snapshot: EditorSnapshot, ctx: WorkspaceContext): string {
   const trimmed = raw.trim();
   const n = norm(trimmed);
-  const current = snapshot.selectedLoras.find((l) =>
-    norm(l.path) === n || normBase(l.path) === normBase(trimmed)
-    || loraDisplayName(l, ctx).toLowerCase() === n);
-  if (current) return current.path;
+  const exactCurrent = snapshot.selectedLoras.find((l) => norm(l.path) === n);
+  if (exactCurrent) return exactCurrent.path;
   const entry = findLoraEntry(trimmed, ctx.loraEntries);
   if (entry) {
     const hit = snapshot.selectedLoras.find((l) => norm(l.path) === norm(entry.path));
     return hit?.path ?? entry.path;
   }
+  const currentMatch = uniqueSelectedIndex(
+    snapshot.selectedLoras.map((lora, index) => ({ index, lora })).filter(({ lora }) =>
+      normBase(lora.path) === normBase(trimmed) || loraDisplayName(lora, ctx).toLowerCase() === n),
+    trimmed,
+    ctx,
+  );
+  if (currentMatch >= 0) return snapshot.selectedLoras[currentMatch].path;
   const examples = ctx.loraEntries.slice(0, 5).map((e) => e.path).join(", ");
   throw new Error(`Unknown LoRA '${trimmed}'. Use a path from the LoRA index or a currently selected LoRA.${examples ? ` Examples: ${examples}` : ""}`);
 }
@@ -148,14 +160,16 @@ function matchSelectedLora(selector: { path?: string; name?: string }, list: Lor
     const n = norm(selectorPath);
     const exactPath = list.findIndex((l) => norm(l.path) === n);
     if (exactPath >= 0) return exactPath;
-    const entry = findLoraEntry(selectorPath, ctx.loraEntries);
+    let entry: LoraIndexEntry | null = null;
+    try { entry = findLoraEntry(selectorPath, ctx.loraEntries); } catch { /* ambiguous index entry; still try selected matches */ }
     if (entry) {
       const entryPath = list.findIndex((l) => norm(l.path) === norm(entry.path));
       if (entryPath >= 0) return entryPath;
     }
     const pathMatch = uniqueSelectedIndex(
       list.map((lora, index) => ({ index, lora })).filter(({ lora }) =>
-        normBase(lora.path) === normBase(selectorPath) || loraDisplayName(lora, ctx).toLowerCase() === n),
+        normBase(lora.path) === normBase(selectorPath) || loraDisplayName(lora, ctx).toLowerCase() === n
+        || norm(lora.path).endsWith(`/${n}`)),
       selectorPath,
       ctx,
     );
@@ -180,6 +194,7 @@ function parsePromptLayers(raw: unknown, field: string, defaultName: string, ctx
   if (!Array.isArray(raw)) throw new Error(`${field} must be an array of prompt layers.`);
   const validated = raw.map((item, index) => {
     if (!isPlainObject(item)) throw new Error(`${field}[${index}] must be an object.`);
+    rejectUnknownKeys(item, PROMPT_LAYER_KEYS, `${field}[${index}]`);
     if (typeof item.content !== "string") throw new Error(`${field}[${index}].content must be a string.`);
     if (isSet(item.id) && typeof item.id !== "string") throw new Error(`${field}[${index}].id must be a string.`);
     if (isSet(item.name) && typeof item.name !== "string") throw new Error(`${field}[${index}].name must be a string.`);
@@ -360,6 +375,7 @@ export function applyLorasAction(snapshot: EditorSnapshot, args: Record<string, 
     const seen = new Set<string>();
     const list: LoraSelection[] = args.loras.map((raw, index) => {
       if (!isPlainObject(raw)) throw new Error(`loras[${index}] must be an object.`);
+      rejectUnknownKeys(raw, LORA_REPLACE_KEYS, `loras[${index}]`);
       const rawPath = requireString(raw.path, `loras[${index}].path`).trim();
       if (!rawPath) throw new Error(`loras[${index}].path must not be empty.`);
       const path = resolveLoraPath(rawPath, snapshot, ctx);
@@ -380,7 +396,7 @@ export function applyLorasAction(snapshot: EditorSnapshot, args: Record<string, 
     next.selectedLoras = next.selectedLoras.map((l) => ({ ...l }));
     args.updates.forEach((raw, index) => {
       if (!isPlainObject(raw)) throw new Error(`updates[${index}] must be an object.`);
-      rejectUnknownKeys(raw, LORA_ENTRY_KEYS, `updates[${index}]`);
+      rejectUnknownKeys(raw, LORA_UPDATE_KEYS, `updates[${index}]`);
       const path = optionalString(raw.path, `updates[${index}].path`)?.trim();
       const name = optionalString(raw.name, `updates[${index}].name`)?.trim();
       if (!path && !name) throw new Error(`updates[${index}] must include path or name.`);

@@ -781,7 +781,7 @@ async fn accept_loop(listener: TcpListener, ctx: McpServerContext, mut shutdown_
 
 #[cfg(test)]
 mod tests {
-    use super::{is_allowed_host, is_allowed_origin, tool_definitions};
+    use super::{is_allowed_host, is_allowed_origin, tool_definitions, PendingRequest};
 
     #[test]
     fn exposes_workspace_tools() {
@@ -791,6 +791,18 @@ mod tests {
         for expected in ["get_workspace_state", "set_prompt", "set_loras", "set_generation_params"] {
             assert!(names.iter().any(|n| n == expected), "missing tool {expected}");
         }
+    }
+
+    #[test]
+    fn pending_request_guard_clears_entry_on_drop() {
+        let pending: std::sync::Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<Result<serde_json::Value, String>>>> = Default::default();
+        let (tx, _rx) = tokio::sync::oneshot::channel::<Result<serde_json::Value, String>>();
+        pending.lock().unwrap().insert(7, tx);
+        {
+            let _guard = PendingRequest { pending: &pending, id: 7 };
+            assert!(pending.lock().unwrap().contains_key(&7));
+        }
+        assert!(pending.lock().unwrap().is_empty());
     }
 
     #[test]
