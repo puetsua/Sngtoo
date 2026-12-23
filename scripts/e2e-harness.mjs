@@ -175,14 +175,30 @@ export async function launchApp({
     if (r.success === false) throw new Error(`${r.error ?? "execute_js failed"} :: ${String(script).replace(/\s+/g, " ").slice(0, 160)}`);
     return r.data ?? null;
   };
+  // On a cold CI runner the WebView can take a few seconds before the bridge
+  // can resolve the main window; wait until execute_js actually answers.
+  let bridgeReady = false;
+  for (let i = 0; i < 60; i++) {
+    try {
+      const r = await send("execute_js", { script: "return true;" });
+      if (r.success !== false) { bridgeReady = true; break; }
+    } catch { /* retry */ }
+    await sleep(500);
+  }
+  if (!bridgeReady) throw new Error("app window 'main' never became available to the Tauri MCP bridge");
   const poll = async (name, script, pollTimeoutMs = 30000) => {
     const t0 = Date.now();
+    let lastErr = null;
     while (Date.now() - t0 < pollTimeoutMs) {
-      const v = await (typeof script === "function" ? script() : exec(script));
-      if (v) return v;
+      try {
+        const v = await (typeof script === "function" ? script() : exec(script));
+        if (v) return v;
+      } catch (e) {
+        lastErr = e;
+      }
       await sleep(300);
     }
-    throw new Error(`timeout waiting for ${name}`);
+    throw lastErr ?? new Error(`timeout waiting for ${name}`);
   };
   const clickButton = async (text, { exact = true } = {}) => {
     const ok = await exec(`(() => {

@@ -107,12 +107,17 @@ try {
   };
   const poll = async (name, script, timeoutMs = 30000) => {
     const t0 = Date.now();
+    let lastErr = null;
     while (Date.now() - t0 < timeoutMs) {
-      const v = await exec(script);
-      if (v) return v;
+      try {
+        const v = typeof script === "function" ? await script() : await exec(script);
+        if (v) return v;
+      } catch (e) {
+        lastErr = e;
+      }
       await sleep(500);
     }
-    throw new Error(`timeout waiting for ${name}`);
+    throw lastErr ?? new Error(`timeout waiting for ${name}`);
   };
 
   // 1. App mounted, IPC present.
