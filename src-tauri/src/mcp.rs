@@ -411,7 +411,7 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
         "list_models" => {
             let base = ctx.engine_base_url().await?;
             let (models, cap, files_val) = tokio::try_join!(
-                fetch_resolved_models(&base, &ctx.client),
+                fetch_resolved_models(&base, &ctx.client, &cfg.model_dirs, &cfg.model_arch_overrides),
                 get_json::<Value>(&ctx.client, format!("{base}/sdcpp/v1/capabilities")),
                 async { Ok(get_json::<Value>(&ctx.client, format!("{base}/sdcpp/v1/model-files")).await.unwrap_or(json!({}))) },
             )?;
@@ -441,7 +441,7 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
             }
             let a: McpGenerateArgs = serde_json::from_value(args.clone()).map_err(|e| format!("Invalid arguments: {e}"))?;
             let base = ctx.engine_base_url().await?;
-            let chosen = pick_model(&fetch_resolved_models(&base, &ctx.client).await?, a.model.as_deref())?;
+            let chosen = pick_model(&fetch_resolved_models(&base, &ctx.client, &cfg.model_dirs, &cfg.model_arch_overrides).await?, a.model.as_deref())?;
 
             let negative_prompt = a.negative_prompt.unwrap_or_else(|| "lowres, bad anatomy, bad hands, worst quality, low quality, blurry".into());
             let (width, height) = (a.width.unwrap_or(832), a.height.unwrap_or(1216));
@@ -557,7 +557,7 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
                 existing.as_ref().map(|m| m.model_slots.clone()).unwrap_or_default(),
             );
             if face_on || hand_on {
-                let models = fetch_resolved_models(&base, &ctx.client).await?;
+                let models = fetch_resolved_models(&base, &ctx.client, &cfg.model_dirs, &cfg.model_arch_overrides).await?;
                 let chosen = if let Some(req_m) = a.model.as_deref().filter(|s| !s.is_empty()) {
                     let needle = req_m.to_lowercase();
                     models.into_iter().find(|m| m.name.to_lowercase().contains(&needle))

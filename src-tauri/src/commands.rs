@@ -5,7 +5,7 @@ use crate::detailer::{
 };
 use crate::engine::{ensure_engine_circular_mode, start_engine, stop_engine, EngineState, ServerStatus};
 use crate::pipeline::{
-    build_img_gen_payload, resolve_seed, run_refine_pipeline, save_png_and_meta, submit_img_gen,
+    attach_detected_arch, build_img_gen_payload, resolve_seed, run_refine_pipeline, save_png_and_meta, submit_img_gen,
     GalleryItem, GenerateRequest, GenerationMeta, LoraSelection, PromptLayer, RefineParams,
 };
 use crate::project::{
@@ -201,6 +201,7 @@ pub async fn save_config(state: State<'_, AppState>, mut config: AppConfig, rest
         config.sampling_method = g.sampling_method.clone();
         config.scheduler = g.scheduler.clone();
         config.clip_skip = g.clip_skip;
+        config.model_arch_overrides = g.model_arch_overrides.clone();
         config.save()?;
         *g = config.clone();
     }
@@ -274,6 +275,8 @@ pub async fn get_catalog(state: State<'_, AppState>) -> Result<CatalogResponse, 
         get_json(c, format!("{base}/sdcpp/v1/models/status")),
     )?;
     let cfg = state.config.lock().await.clone();
+    let mut files = files;
+    attach_detected_arch(&mut files, &cfg.model_dirs);
     let models = detailer_model_catalog(&cfg.detectors_dir());
     let detectors_ready = DetectorsReady {
         face: models.iter().any(|m| m.kind == "face" && m.installed),
@@ -707,6 +710,7 @@ pub struct UiPrefsPatch {
     pub sampling_method: Option<String>,
     pub scheduler: Option<String>,
     pub clip_skip: Option<i32>,
+    pub model_arch_overrides: Option<HashMap<String, String>>,
 }
 
 #[tauri::command]
@@ -735,6 +739,13 @@ pub async fn update_ui_prefs(state: State<'_, AppState>, patch: UiPrefsPatch) ->
     }
     if let Some(v) = patch.clip_skip {
         cfg.clip_skip = Some(v.clamp(-1, 4));
+    }
+    if let Some(map) = patch.model_arch_overrides {
+        cfg.model_arch_overrides = map.into_iter().filter_map(|(key, arch)| {
+            let arch = arch.trim().to_lowercase();
+            if key.trim().is_empty() || !crate::pipeline::KNOWN_ARCHES.contains(&arch.as_str()) { return None; }
+            Some((key, arch))
+        }).collect();
     }
     cfg.save()
 }

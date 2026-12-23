@@ -102,6 +102,10 @@ pub struct AppConfig {
     pub scheduler: Option<String>,
     #[serde(default)]
     pub clip_skip: Option<i32>,
+    /// Per-model architecture overrides keyed by model file id, chosen in
+    /// the Components panel when header/filename detection disagrees.
+    #[serde(default)]
+    pub model_arch_overrides: HashMap<String, String>,
 }
 
 fn default_sidebar_width() -> u32 { 480 }
@@ -199,6 +203,7 @@ impl AppConfig {
             sampling_method: None,
             scheduler: None,
             clip_skip: None,
+            model_arch_overrides: HashMap::new(),
         }
     }
 

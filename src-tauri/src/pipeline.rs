@@ -8,6 +8,7 @@ use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -575,9 +576,112 @@ fn make_slots(primary: (&str, &str), extras: &[(&str, Option<&String>)]) -> Hash
     m
 }
 
-pub async fn fetch_resolved_models(base_url: &str, client: &reqwest::Client) -> Result<Vec<ResolvedModelInfo>, String> {
+/// Architecture ids understood by the classifiers (header detection,
+/// filename fallback and Components-panel overrides all speak these).
+pub const KNOWN_ARCHES: &[&str] = &["anima", "sdxl", "sd1", "qwen", "flux", "flux2", "sd3", "chroma", "zimage"];
+
+/// Detect an architecture from safetensors tensor-key signatures. Only
+/// confident patterns match; anything else returns None so the caller
+/// falls back to filename heuristics. Turbo/distilled variants share the
+/// base architecture tensors and are intentionally indistinguishable here
+/// (sampling is a global setting now, so they no longer need telling apart).
+pub fn detect_arch_from_keys(keys: &[String]) -> Option<&'static str> {
+    let has = |pat: &str| keys.iter().any(|k| k.contains(pat));
+    if has(".adaln_modulation") { return Some("anima"); }
+    if keys.iter().any(|k| k.contains("single_transformer_blocks.") || k.contains(".double_blocks.") || k.contains(".single_blocks.")) { return Some("flux"); }
+    if has("conditioner.embedders.1.") { return Some("sdxl"); }
+    if has("conditioner.embedders.0.") { return Some("sd1"); }
+    if keys.iter().any(|k| k.starts_with("transformer_blocks.")) { return Some("qwen"); }
+    None
+}
+
+fn safetensors_header_keys(path: &Path) -> Option<Vec<String>> {
+    if path.extension().and_then(|e| e.to_str()).map(|e| !e.eq_ignore_ascii_case("safetensors")).unwrap_or(true) { return None; }
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut len_buf = [0u8; 8];
+    file.read_exact(&mut len_buf).ok()?;
+    let header_len = u64::from_le_bytes(len_buf);
+    if header_len == 0 || header_len > 16 * 1024 * 1024 { return None; }
+    let mut buf = vec![0u8; header_len as usize];
+    file.read_exact(&mut buf).ok()?;
+    let value: Value = serde_json::from_slice(&buf).ok()?;
+    let obj = value.as_object()?;
+    Some(obj.keys().filter(|k| k.as_str() != "__metadata__").cloned().collect())
+}
+
+pub fn detect_arch_from_safetensors(path: &Path) -> Option<&'static str> {
+    detect_arch_from_keys(&safetensors_header_keys(path)?)
+}
+
+/// Resolve a model-files entry to a local path: explicit path field first,
+/// then model-dir-relative candidates, then a filename lookup map.
+fn resolve_model_file_path(f: &Value, model_dirs: &[String], by_filename: &HashMap<String, PathBuf>) -> Option<PathBuf> {
+    if let Some(p) = f.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()) {
+        let pb = PathBuf::from(p);
+        if pb.exists() { return Some(pb); }
+    }
+    let mut rel_candidates: Vec<String> = Vec::new();
+    if let Some(rel) = f.get("relative_path").and_then(Value::as_str).filter(|p| !p.is_empty()) {
+        rel_candidates.push(rel.to_string());
+    }
+    if let Some(id) = f.get("id").and_then(Value::as_str) {
+        let stripped = id.split_once('/').map(|(_, rest)| rest.to_string()).unwrap_or_else(|| id.to_string());
+        rel_candidates.push(stripped);
+        if let Some(cat) = f.get("category").and_then(Value::as_str) {
+            if let Some(file_name) = id.rsplit('/').next() {
+                rel_candidates.push(format!("{cat}/{file_name}"));
+            }
+        }
+    }
+    for rel in &rel_candidates {
+        for dir in model_dirs {
+            let candidate = Path::new(dir).join(rel);
+            if candidate.exists() { return Some(candidate); }
+        }
+    }
+    let name = f.get("name").and_then(Value::as_str).unwrap_or_default();
+    let file_name = name.rsplit(['/', '\\']).next().unwrap_or(name).to_lowercase();
+    by_filename.get(&file_name).cloned()
+}
+
+fn collect_model_file_map(model_dirs: &[String]) -> HashMap<String, PathBuf> {
+    let mut map: HashMap<String, PathBuf> = HashMap::new();
+    let mut stack: Vec<(PathBuf, usize)> = model_dirs.iter().map(|d| (PathBuf::from(d), 0)).filter(|(p, _)| p.is_dir()).collect();
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if depth < 3 { stack.push((path, depth + 1)); }
+            } else if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("safetensors")).unwrap_or(false) {
+                if let Some(file_name) = path.file_name().and_then(|n| n.to_str()) {
+                    map.entry(file_name.to_lowercase()).or_insert(path);
+                }
+            }
+        }
+    }
+    map
+}
+
+/// Attach a detected `arch` to each diffusion/checkpoint entry in a
+/// model-files payload (used by the frontend classifier in get_catalog).
+pub fn attach_detected_arch(files_val: &mut Value, model_dirs: &[String]) {
+    let Some(arr) = files_val.get_mut("files").and_then(Value::as_array_mut) else { return };
+    let by_filename = collect_model_file_map(model_dirs);
+    for f in arr.iter_mut() {
+        let cat = f.get("category").and_then(Value::as_str).unwrap_or("");
+        if cat != "diffusion_models" && cat != "checkpoints" { continue; }
+        let Some(path) = resolve_model_file_path(f, model_dirs, &by_filename) else { continue };
+        if let Some(arch) = detect_arch_from_safetensors(&path) {
+            f["arch"] = json!(arch);
+        }
+    }
+}
+
+pub async fn fetch_resolved_models(base_url: &str, client: &reqwest::Client, model_dirs: &[String], arch_overrides: &HashMap<String, String>) -> Result<Vec<ResolvedModelInfo>, String> {
     let files_val: Value = get_json(client, &format!("{base_url}/sdcpp/v1/model-files")).await?;
     let files = files_val.get("files").and_then(Value::as_array).cloned().unwrap_or_default();
+    let by_filename = collect_model_file_map(model_dirs);
 
     let find = |cats: &[&str], pats: &[&str]| -> Option<String> {
         for pat in pats {
@@ -613,7 +717,65 @@ pub async fn fetch_resolved_models(base_url: &str, client: &reqwest::Client) -> 
         let stem = raw_name.trim_end_matches(".safetensors").trim_end_matches(".gguf").trim_end_matches(".ckpt").to_string();
         let lower = raw_name.to_lowercase();
 
-        let spec = if cat == "diffusion_models" {
+        // Architecture resolution: explicit per-model override (Components
+        // panel) wins, then the safetensors header signature, then the
+        // filename heuristics below as fallback.
+        let header_arch = resolve_model_file_path(f, model_dirs, &by_filename)
+            .and_then(|p| detect_arch_from_safetensors(&p));
+        let arch = arch_overrides.get(&id).map(|s| s.as_str()).filter(|a| KNOWN_ARCHES.contains(a)).or(header_arch);
+        let arch_spec = match arch {
+            Some("sdxl") => {
+                let turbo = lower.contains("turbo");
+                let recipe = if lower.contains("inpaint") { "sdxl-inpainting" } else if turbo { "sdxl-turbo" } else { "sdxl-checkpoint" };
+                Some(("sdxl", recipe, HashMap::from([("model".into(), id.clone())]), if turbo { 6 } else { 24 }, if turbo { 2.0 } else { 5.5 }, "euler_a", "karras", 2))
+            }
+            Some("sd1") => Some(("sd1", if lower.contains("inpaint") { "sd1-inpainting" } else { "sd1-checkpoint" }, HashMap::from([("model".into(), id.clone())]), 24, 7.0, "euler_a", "karras", 2)),
+            Some("anima") => {
+                let turbo = lower.contains("turbo");
+                Some(("anima", "anima", make_slots(("diffusion_model", &id), &[("llm", anima_llm.as_ref()), ("vae", anima_vae.as_ref())]), if turbo { 8 } else { 24 }, if turbo { 1.0 } else { 4.5 }, "euler", "discrete", -1))
+            }
+            Some("qwen") => {
+                let recipe = if lower.contains("edit") {
+                    if lower.contains("2511") { "qwen-image-edit-2511" } else if lower.contains("2509") { "qwen-image-edit-2509" } else { "qwen-image-edit" }
+                } else if any_in(&lower, &["2.1", "2_1"]) {
+                    if lower.contains("turbo") { "qwen-image-21-turbo" } else { "qwen-image-21" }
+                } else { "qwen-image" };
+                let cfg = if any_in(&lower, &["2.1", "2_1", "turbo"]) { 1.0 } else { 4.0 };
+                Some(("qwen", recipe, make_slots(("diffusion_model", &id), &[("llm", qwen21_llm.as_ref()), ("vae", qwen21_vae.as_ref())]), if lower.contains("turbo") { 8 } else { 20 }, cfg, "euler", "discrete", -1))
+            }
+            Some("flux") => {
+                let is_schnell = lower.contains("schnell");
+                let recipe = if is_schnell { "flux1-schnell" } else if lower.contains("kontext") { "flux1-kontext" } else if lower.contains("fill") { "flux1-fill" } else if lower.contains("canny") { "flux1-canny" } else if lower.contains("depth") { "flux1-depth" } else { "flux1-dev" };
+                Some(("flux", recipe, make_slots(("diffusion_model", &id), &[("clip_l", clip_l.as_ref()), ("t5xxl", t5xxl.as_ref()), ("vae", flux_vae.as_ref())]), if is_schnell { 4 } else { 20 }, 1.0, "euler", "discrete", -1))
+            }
+            Some("flux2") => {
+                let recipe = if lower.contains("klein") && lower.contains("4b") { if lower.contains("base") { "flux2-klein-base-4b" } else { "flux2-klein-4b" } }
+                    else if lower.contains("klein") && lower.contains("9b") { if lower.contains("base") { "flux2-klein-base-9b" } else { "flux2-klein-9b" } }
+                    else { "flux2-dev" };
+                let llm = select_flux2_llm(&lower, &f2_dev, &f2_4b, &f2_9b);
+                let steps = if lower.contains("klein") && !lower.contains("base") { 4 } else { 20 };
+                Some(("flux", recipe, make_slots(("diffusion_model", &id), &[("llm", llm), ("vae", flux2_vae.as_ref())]), steps, 1.0, "euler", "discrete", -1))
+            }
+            Some("sd3") => {
+                let recipe = if lower.contains("medium") { "sd35-medium" } else if lower.contains("3.5") || lower.contains("35") { "sd35-large" } else { "sd3-medium" };
+                if cat == "checkpoints" {
+                    Some(("sd3", recipe, HashMap::from([("model".into(), id.clone())]), 24, 4.5, "euler", "discrete", -1))
+                } else {
+                    Some(("sd3", recipe, make_slots(("diffusion_model", &id), &[("clip_l", clip_l.as_ref()), ("clip_g", clip_g.as_ref()), ("t5xxl", t5xxl.as_ref()), ("vae", sd3_vae.as_ref())]), 24, 4.5, "euler", "discrete", -1))
+                }
+            }
+            Some("chroma") => {
+                let rad = lower.contains("radiance");
+                Some(("chroma", if rad { "chroma-radiance" } else { "chroma" }, make_slots(("diffusion_model", &id), &[("t5xxl", t5xxl.as_ref()), ("vae", (!rad).then_some(flux_vae.as_ref()).flatten())]), 24, 4.0, "euler", "beta", -1))
+            }
+            Some("zimage") => {
+                let turbo = lower.contains("turbo");
+                Some(("zimage", if turbo { "z-image-turbo" } else { "z-image" }, make_slots(("diffusion_model", &id), &[("llm", zimage_llm.as_ref()), ("vae", flux_vae.as_ref())]), if turbo { 8 } else { 24 }, if turbo { 1.0 } else { 4.0 }, "euler", "discrete", -1))
+            }
+            _ => None,
+        };
+
+        let filename_spec = if cat == "diffusion_models" {
             if lower.contains("qwen") {
                 let recipe = if lower.contains("edit") {
                     if lower.contains("2511") { "qwen-image-edit-2511" } else if lower.contains("2509") { "qwen-image-edit-2509" } else { "qwen-image-edit" }
@@ -669,6 +831,7 @@ pub async fn fetch_resolved_models(base_url: &str, client: &reqwest::Client) -> 
         } else {
             None
         };
+        let spec = arch_spec.or(filename_spec);
         if let Some((family, recipe, slots, default_steps, default_cfg, sampler, sched, clip_skip)) = spec {
             models.push(ResolvedModelInfo {
                 name: stem, family: family.into(), recipe: recipe.into(), file_id: id, slots,
@@ -1125,6 +1288,19 @@ mod generation_job_tests {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn arch_detection_from_tensor_signatures() {
+        let keys = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(detect_arch_from_keys(&keys(&["model.diffusion_model.blocks.0.adaln_modulation_cross_attn.1.weight"])), Some("anima"));
+        assert_eq!(detect_arch_from_keys(&keys(&["conditioner.embedders.0.transformer.text_model.encoder.layers.0.layer_norm1.bias", "conditioner.embedders.1.transformer.text_model.encoder.layers.0.layer_norm1.bias"])), Some("sdxl"));
+        assert_eq!(detect_arch_from_keys(&keys(&["conditioner.embedders.0.transformer.text_model.encoder.layers.0.layer_norm1.bias"])), Some("sd1"));
+        assert_eq!(detect_arch_from_keys(&keys(&["transformer_blocks.0.attn.to_k.weight"])), Some("qwen"));
+        assert_eq!(detect_arch_from_keys(&keys(&["transformer_blocks.0.attn.to_k.weight", "single_transformer_blocks.0.proj.weight"])), Some("flux"));
+        assert_eq!(detect_arch_from_keys(&keys(&["diffusion_model.double_blocks.0.img_attn.proj.weight"])), Some("flux"));
+        assert_eq!(detect_arch_from_keys(&keys(&["some.unknown.tensor"])), None);
+        assert_eq!(detect_arch_from_keys(&[]), None);
+    }
 
     static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
 

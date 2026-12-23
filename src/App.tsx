@@ -59,6 +59,11 @@ type PendingWelcomeAction = { kind: "new" } | { kind: "openPath"; path: string }
 type ExternalFileChange = { tabId: string; fileName: string; stamp: FileStamp; dirty: boolean };
 const fileStampKey = (stamp: FileStamp) => `${stamp.modified}|${stamp.size}`;
 const SLOT_LABELS: Record<string, string> = { clip_l: "CLIP-L", clip_g: "CLIP-G", t5xxl: "T5XXL", llm: "LLM", vae: "VAE" };
+const MODEL_ARCH_OPTIONS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: "anima", label: "Anima" }, { id: "sdxl", label: "SDXL" }, { id: "sd1", label: "SD 1.5" },
+  { id: "qwen", label: "Qwen" }, { id: "flux", label: "Flux" }, { id: "flux2", label: "Flux 2" },
+  { id: "sd3", label: "SD3 / 3.5" }, { id: "chroma", label: "Chroma" }, { id: "zimage", label: "Z-Image" },
+];
 const REQUIRED_SLOTS: Partial<Record<string, string[]>> = {
   flux: ["clip_l", "t5xxl", "vae"], sd3: ["clip_l", "clip_g", "t5xxl", "vae"],
   anima: ["llm", "vae"], qwen: ["llm", "vae"], zimage: ["llm", "vae"], chroma: ["t5xxl", "vae"],
@@ -533,7 +538,27 @@ export default function App() {
   }, []);
 
   const pendingDetailerRef = useRef<{ faceFix: DetailerOptions; handFix: DetailerOptions } | null>(null);
-  const parsedCatalog = useMemo(() => catalog ? buildSmartModels(catalog) : { models: [], vaes: [], taes: [], textEncoders: [], controlNets: [], loras: [], upscalers: [] }, [catalog]);
+  // Per-model architecture overrides (Components panel backdoor), persisted
+  // in config by model file id. Header detection wins over filename
+  // heuristics; an explicit override wins over both.
+  const [archOverrides, setArchOverrides] = useState<Record<string, string>>({});
+  const archOverridesRef = useRef<Record<string, string>>({});
+  const archHydratedRef = useRef(false);
+  useEffect(() => {
+    if (archHydratedRef.current || !config) return;
+    archHydratedRef.current = true;
+    const m = config.modelArchOverrides ?? {};
+    archOverridesRef.current = m;
+    setArchOverrides(m);
+  }, [config]);
+  const updateArchOverride = useCallback((key: string, arch: string) => {
+    const next = { ...archOverridesRef.current };
+    if (!arch) delete next[key]; else next[key] = arch;
+    archOverridesRef.current = next;
+    setArchOverrides(next);
+    persistUiPrefs({ modelArchOverrides: next });
+  }, [persistUiPrefs]);
+  const parsedCatalog = useMemo(() => catalog ? buildSmartModels(catalog, archOverrides) : { models: [], vaes: [], taes: [], textEncoders: [], controlNets: [], loras: [], upscalers: [] }, [catalog, archOverrides]);
   const selectedControlNet = useMemo(() => parsedCatalog.controlNets.find((c) => c.id === controlNetId), [parsedCatalog.controlNets, controlNetId]);
 
   // Recompute preprocessed ControlNet guide map
@@ -626,7 +651,7 @@ export default function App() {
   const loadCatalogAndGallery = useCallback(async () => {
     try {
       const cat = await api.getCatalog();
-      const { models, upscalers, controlNets } = buildSmartModels(cat);
+      const { models, upscalers, controlNets } = buildSmartModels(cat, archOverridesRef.current);
       const curSnap = latestSnapshotRef.current;
       const preferredModel = models.length && !models.some((m) => m.key === curSnap.selectedModelKey)
         ? models.find((m) => m.family === "anima") ?? models.find((m) => m.family === "sdxl") ?? models[0] : null;
@@ -2475,6 +2500,13 @@ export default function App() {
 
               {showComponents && currentModel && (
                 <div className="space-y-2.5 border-b border-line-subtle bg-sunken px-3.5 py-3 shadow-[inset_2px_0_0_var(--color-accent)]">
+                  <div>
+                    <label className="mb-1 block text-xs text-fg-muted">{t.modelArch}</label>
+                    <select aria-label={t.modelArch} value={archOverrides[currentModel.key] ?? ""} onChange={(e) => updateArchOverride(currentModel.key, e.target.value)} className={SELECT_FIELD}>
+                      <option value="">{t.modelArchAuto}</option>
+                      {MODEL_ARCH_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                    </select>
+                  </div>
                   {currentModel.componentSlotIds.map((slotId: ComponentSlotId) => {
                     const isVae = slotId === "vae", isTae = slotId === "tae";
                     const opts = isVae ? parsedCatalog.vaes : isTae ? parsedCatalog.taes : parsedCatalog.textEncoders;
