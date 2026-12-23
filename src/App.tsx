@@ -23,7 +23,7 @@ import { GalleryMasonry } from "./components/GalleryMasonry";
 import { ImageLightbox } from "./components/ImageLightbox";
 import { McpModal } from "./components/McpModal";
 import { Switch } from "./components/Switch";
-import { DraftNumberInput, ModalShell, SliderField } from "./components/ui";
+import { EditableNumber, ModalShell, SliderField } from "./components/ui";
 import { bboxFalloffEdges, CROP_GLOW_FACE, CROP_GLOW_HAND } from "./utils/canvasUtils";
 import { LoraBrowser } from "./components/LoraBrowser";
 import { WelcomeScreen } from "./components/WelcomeScreen";
@@ -2598,9 +2598,9 @@ export default function App() {
                                     <>
                                       <input type="range" aria-label={displayName} min={-1.5} max={2} step={0.05} disabled={!enabled} value={l.multiplier} onChange={(e) => setMult(Number(e.target.value))} className="ds-focus-ring h-control-sm min-w-16 flex-1 cursor-pointer disabled:cursor-not-allowed" />
                                       {enabled ? (
-                                        <DraftNumberInput value={l.multiplier} min={-3} max={3} decimals={2} allowNegative ariaLabel={t.loraWeight} onChange={setMult} className="ds-focus-ring w-12 shrink-0 rounded-chip border border-line-control bg-sunken px-1 py-0.5 text-right font-mono text-2xs text-fg-accent" />
+                                        <EditableNumber value={l.multiplier} min={-3} max={3} decimals={2} allowNegative ariaLabel={t.loraWeight} onChange={setMult} displayValue={l.multiplier.toFixed(2)} className="ds-focus-ring inline-flex h-control-sm w-12 shrink-0 cursor-text items-center justify-end rounded-chip px-1 font-mono text-2xs text-fg-accent hover:bg-state-hover" inputClassName="ds-focus-ring h-control-sm w-12 shrink-0 rounded-chip border border-line-control bg-sunken px-1 text-right font-mono text-2xs text-fg-accent" />
                                       ) : (
-                                        <span className="w-12 shrink-0 rounded-chip border border-line-subtle bg-sunken px-1 py-0.5 text-right font-mono text-2xs text-fg-subtle">{l.multiplier.toFixed(2)}</span>
+                                        <span className="inline-flex h-control-sm w-12 shrink-0 items-center justify-end rounded-chip px-1 font-mono text-2xs text-fg-subtle">{l.multiplier.toFixed(2)}</span>
                                       )}
                                       <button type="button" onClick={() => toggleLora(l.path)} aria-label={t.loraRemove} className="ds-focus-ring shrink-0 rounded-chip text-fg-subtle hover:text-fg-danger"><X aria-hidden="true" className="h-3 w-3" /></button>
                                     </>

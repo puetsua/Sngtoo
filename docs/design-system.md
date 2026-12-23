@@ -50,7 +50,7 @@ Pick the control by **when it takes effect** and **what it changes**:
 | Single/multi-line text or option list | **`Input`** / **`Textarea`** / **`Select`** | `bg-sunken border-line-control rounded-control ds-focus-ring`. Programmatic `<label htmlFor>` or i18n `aria-label` (never placeholder-only). Invalid state: `aria-invalid`, `aria-describedby` error text + correction hint (never red border alone). |
 | 2–5 mutually exclusive values | **`SegmentedControl`** | `role="radiogroup"` / `role="radio"`, roving tabindex, arrow/Home/End keys, single active highlight. Use `Select` if >4–5 items. |
 | Switch between content panels | **`Tabs`** | `tablist` / `tab` (`aria-selected`, `aria-controls`) / `tabpanel`; arrows + Home/End; single active indicator (not color alone). |
-| Numeric range | **`Slider`** | Native `<input type="range">` (24px hit height) + monospace readout; pair with `<input type="number">` for precise values (non-drag alternative, WCAG 2.5.7). |
+| Numeric range | **`Slider`** / **`SliderField`** | Native `<input type="range">` (24px hit height) + monospace readout; the readout is clickable to edit as text (click or Enter/Space opens an inline text input; Enter/blur commits the clamped/snapped value, Esc cancels; ≥24×24px hit target + `ds-focus-ring`). The selected-LoRA weight row uses the same `EditableNumber` readout (non-drag alternative, WCAG 2.5.7). |
 | Visual grouping | **`Card` / `Panel`** | `rounded-card border-line-subtle bg-surface` (or `bg-sunken` inset). Never nest `<button>` inside `<button>`. |
 | Modal / destructive confirmation / drawer | **`Dialog`** / **`AlertDialog`** / **`Drawer`** | `bg-scrim` overlay + `role="dialog"\|"alertdialog"` + `aria-modal="true"` + `aria-labelledby`. Trap focus, Esc to close (except busy/destructive confirm), restore focus to trigger. `AlertDialog` defaults focus to the safe action. Auto-updating drawers (e.g. logs) must allow pausing auto-scroll (WCAG 2.2.2). |
 | Command menu / right-click menu | **`Menu` / `ContextMenu`** | `role="menu"` / `role="menuitem"`, arrows/Home/End/Esc/typeahead, viewport clamping. |
@@ -68,7 +68,8 @@ Pick the control by **when it takes effect** and **what it changes**:
 - **Not color alone:** Pair color with text, thumb position, border/underline indicator, or ARIA state (1.4.1). Only one active highlight per tablist/nav/group.
 - **Target size:** Every interactive target ≥ 24×24 CSS px (2.5.8).
 - **Keyboard & focus:** Full keyboard operation, no traps, DOM order matches visual order, focus never obscured by sticky headers/footers or `overflow-hidden` (2.1.1, 2.1.2, 2.4.3, 2.4.7, 2.4.11).
-- **Non-drag alternatives:** Dragging must have keyboard/button alternatives (slider arrows/number input, layer Move up/down, file picker button) (2.5.7).
+- **Editable slider readouts (MUST):** Every slider with a numeric readout (including `SliderField` and the selected-LoRA weight row) must let users click the number to edit it directly as text; Enter/blur commits within bounds and Esc cancels. Keep the readout hit target ≥ 24×24px with a visible focus ring and monospace digits.
+- **Non-drag alternatives:** Dragging must have keyboard/button alternatives (slider arrows/editable readout, layer Move up/down, file picker button) (2.5.7).
 - **Reflow & zoom:** Usable at 200% text scale / zoom, 320px reflow, and WCAG text-spacing overrides without clipped text or lost controls (1.4.4, 1.4.10, 1.4.12).
 - **Language & status:** Sync `<html lang>` with active locale (`en`/`zh-TW`/`ja`, 3.1.1); announce async status/errors via `role="status"`/`role="alert"` without stealing focus (4.1.3).
 - **Motion (SHOULD):** Respect `prefers-reduced-motion` for decorative transitions; keep loading spinners.
