@@ -198,6 +198,9 @@ pub async fn save_config(state: State<'_, AppState>, mut config: AppConfig, rest
         config.lora_covers = g.lora_covers.clone();
         config.steps = g.steps;
         config.cfg_scale = g.cfg_scale;
+        config.sampling_method = g.sampling_method.clone();
+        config.scheduler = g.scheduler.clone();
+        config.clip_skip = g.clip_skip;
         config.save()?;
         *g = config.clone();
     }
@@ -701,6 +704,9 @@ pub struct UiPrefsPatch {
     pub preview_mode: Option<String>,
     pub steps: Option<u32>,
     pub cfg_scale: Option<f32>,
+    pub sampling_method: Option<String>,
+    pub scheduler: Option<String>,
+    pub clip_skip: Option<i32>,
 }
 
 #[tauri::command]
@@ -720,6 +726,15 @@ pub async fn update_ui_prefs(state: State<'_, AppState>, patch: UiPrefsPatch) ->
     }
     if let Some(v) = patch.cfg_scale.filter(|v| v.is_finite()) {
         cfg.cfg_scale = Some(v.clamp(0.0, 30.0));
+    }
+    if let Some(v) = patch.sampling_method.map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && s.len() <= 64) {
+        cfg.sampling_method = Some(v);
+    }
+    if let Some(v) = patch.scheduler.map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && s.len() <= 64) {
+        cfg.scheduler = Some(v);
+    }
+    if let Some(v) = patch.clip_skip {
+        cfg.clip_skip = Some(v.clamp(-1, 4));
     }
     cfg.save()
 }

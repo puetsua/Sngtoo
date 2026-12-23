@@ -111,14 +111,17 @@ export interface AppConfig {
   loraBrowserLeftOpen?: boolean;
   loraBrowserRightOpen?: boolean;
   previewMode?: string;
-  /** The one global steps/CFG pair; switching models never changes it. */
+  /** The one global sampling set; switching models never changes it. */
   steps?: number;
   cfgScale?: number;
+  samplingMethod?: string;
+  scheduler?: string;
+  clipSkip?: number;
 }
 
 export type UiPrefsPatch = Pick<
   AppConfig,
-  "recentFiles" | "sidebarWidth" | "filmstripCollapsed" | "mergedPreviewOnly" | "loraBrowserLeftOpen" | "loraBrowserRightOpen" | "previewMode" | "steps" | "cfgScale"
+  "recentFiles" | "sidebarWidth" | "filmstripCollapsed" | "mergedPreviewOnly" | "loraBrowserLeftOpen" | "loraBrowserRightOpen" | "previewMode" | "steps" | "cfgScale" | "samplingMethod" | "scheduler" | "clipSkip"
 >;
 
 export interface CivitaiInfo {

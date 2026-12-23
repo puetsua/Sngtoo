@@ -563,49 +563,56 @@ export default function App() {
   const modelUpscalers = useMemo(() => parsedCatalog.upscalers.filter((u) => u.model), [parsedCatalog.upscalers]);
   const hiresUpscalers = useMemo(() => { const all = parsedCatalog.upscalers.filter((u) => u.name !== "None"); return all.length ? all : [{ name: "Latent", model: false }, { name: "Lanczos", model: false }]; }, [parsedCatalog.upscalers]);
 
-  const selectModel = useCallback((m: SmartModelOption, applyDefaults = true) => {
+  const selectModel = useCallback((m: SmartModelOption) => {
+    // Sampling settings (steps/CFG/sampler/scheduler/clip-skip) are one
+    // global set (see globalParams effects below) and are deliberately NOT
+    // reset from model defaults when switching models. Component slot
+    // overrides are cleared because slots are family-specific.
     setSelectedModelKey(m.key); setSlotOverrides({});
-    // Steps/CFG are one global pair (see globalParams effects below) and are
-    // deliberately NOT reset from model defaults when switching models.
-    if (applyDefaults) { setSamplingMethod(m.defaults.samplingMethod); setScheduler(m.defaults.scheduler); setClipSkip(m.defaults.clipSkip); }
   }, []);
 
-  // The one global steps/CFG pair, persisted like other UI settings.
+  // The one global sampling set, persisted like other UI settings.
   // Loaded once from config; afterwards only direct edits are saved
   // (snapshot applications from restore/undo/tab-switch are skipped via
   // isApplyingHistoryRef, which the history effect below consumes).
   const [globalParamsReady, setGlobalParamsReady] = useState(false);
-  const lastSavedParamsRef = useRef<{ steps: number; cfgScale: number } | null>(null);
+  const lastSavedParamsRef = useRef<{ steps: number; cfgScale: number; samplingMethod: string; scheduler: string; clipSkip: number } | null>(null);
   const globalParamsTimerRef = useRef<number | null>(null);
   useEffect(() => {
     if (globalParamsReady || !config) return;
     const initSteps = config.steps != null && Number.isFinite(config.steps) ? clampInt(config.steps, steps, 1, 100) : steps;
     const initCfg = config.cfgScale != null && Number.isFinite(config.cfgScale) ? Math.min(30, Math.max(0, config.cfgScale)) : cfgScale;
+    const initSampler = config.samplingMethod?.trim() ? config.samplingMethod : samplingMethod;
+    const initScheduler = config.scheduler?.trim() ? config.scheduler : scheduler;
+    const initClipSkip = config.clipSkip != null && Number.isFinite(config.clipSkip) ? clampInt(config.clipSkip, clipSkip, -1, 4) : clipSkip;
     if (initSteps !== steps) setSteps(initSteps);
     if (initCfg !== cfgScale) setCfgScale(initCfg);
-    lastSavedParamsRef.current = { steps: initSteps, cfgScale: initCfg };
+    if (initSampler !== samplingMethod) setSamplingMethod(initSampler);
+    if (initScheduler !== scheduler) setScheduler(initScheduler);
+    if (initClipSkip !== clipSkip) setClipSkip(initClipSkip);
+    lastSavedParamsRef.current = { steps: initSteps, cfgScale: initCfg, samplingMethod: initSampler, scheduler: initScheduler, clipSkip: initClipSkip };
     setGlobalParamsReady(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config, globalParamsReady]);
   useEffect(() => {
     if (!globalParamsReady) return;
     if (isApplyingHistoryRef.current) return;
-    if (!Number.isFinite(steps) || !Number.isFinite(cfgScale)) return;
+    if (!Number.isFinite(steps) || !Number.isFinite(cfgScale) || !Number.isFinite(clipSkip)) return;
     const last = lastSavedParamsRef.current;
-    if (last && last.steps === steps && last.cfgScale === cfgScale) return;
-    lastSavedParamsRef.current = { steps, cfgScale };
+    if (last && last.steps === steps && last.cfgScale === cfgScale && last.samplingMethod === samplingMethod && last.scheduler === scheduler && last.clipSkip === clipSkip) return;
+    lastSavedParamsRef.current = { steps, cfgScale, samplingMethod, scheduler, clipSkip };
     if (globalParamsTimerRef.current !== null) window.clearTimeout(globalParamsTimerRef.current);
     globalParamsTimerRef.current = window.setTimeout(() => {
       globalParamsTimerRef.current = null;
-      persistUiPrefs({ steps, cfgScale });
+      persistUiPrefs({ steps, cfgScale, samplingMethod, scheduler, clipSkip });
     }, 600);
-  }, [globalParamsReady, steps, cfgScale, persistUiPrefs]);
+  }, [globalParamsReady, steps, cfgScale, samplingMethod, scheduler, clipSkip, persistUiPrefs]);
   useEffect(() => () => {
     if (globalParamsTimerRef.current !== null) {
       window.clearTimeout(globalParamsTimerRef.current);
       globalParamsTimerRef.current = null;
       const last = lastSavedParamsRef.current;
-      if (last) persistUiPrefs({ steps: last.steps, cfgScale: last.cfgScale });
+      if (last) persistUiPrefs({ ...last });
     }
   }, [persistUiPrefs]);
 
@@ -2442,7 +2449,7 @@ export default function App() {
                   <select aria-label={t.modelDirsLabel} value={selectedModelKey} disabled={catalog === null && !catalogLoadFailed && parsedCatalog.models.length === 0}
                     onMouseDown={() => refreshCatalogInBackground()} onFocus={() => refreshCatalogInBackground()}
                     title={parsedCatalog.models.length === 0 ? t.rescanModels : undefined}
-                    onChange={(e) => { const m = parsedCatalog.models.find((x) => x.key === e.target.value); if (m) selectModel(m, true); }}
+                    onChange={(e) => { const m = parsedCatalog.models.find((x) => x.key === e.target.value); if (m) selectModel(m); }}
                     className="ds-focus-ring min-h-8 w-full rounded-control border border-line-control bg-sunken py-1 pr-10 pl-2.5 text-xs font-medium text-fg-strong"
                   >
                     {parsedCatalog.models.length === 0 && <option value="">{catalog === null && !catalogLoadFailed ? t.scanningModels : t.noModelsFound}</option>}
@@ -2685,7 +2692,7 @@ export default function App() {
                               {currentModel && currentModel.family !== "sdxl" && (
                                 <div className="flex items-center justify-between gap-2 rounded-control border border-line-warning bg-warning-soft px-2 py-1.5 text-sm text-fg-warning">
                                   <span>{t.controlNetSdxlOnly}</span>
-                                  {groupedModels.sdxl.length > 0 && <button type="button" onClick={() => selectModel(groupedModels.sdxl[0], true)} className="ds-focus-ring shrink-0 rounded-chip bg-warning-soft px-2 py-0.5 text-xs font-semibold text-fg-warning hover:bg-state-hover">{t.switchToSdxl}</button>}
+                                  {groupedModels.sdxl.length > 0 && <button type="button" onClick={() => selectModel(groupedModels.sdxl[0])} className="ds-focus-ring shrink-0 rounded-chip bg-warning-soft px-2 py-0.5 text-xs font-semibold text-fg-warning hover:bg-state-hover">{t.switchToSdxl}</button>}
                                 </div>
                               )}
                               {!parsedCatalog.controlNets.length ? (
