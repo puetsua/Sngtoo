@@ -413,6 +413,7 @@ export default function App() {
   const [gitHash, setGitHash] = useState("");
   const [isDevBuild, setIsDevBuild] = useState(false);
   const devBuildRef = useRef(false);
+  const buildInfoSettledRef = useRef(false);
   const displayVersion = isDevBuild && gitHash ? `${appVersion.replace(/^v/i, "")}-${gitHash}` : appVersion.replace(/^v/i, "");
   const [isMaximized, setIsMaximized] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>("idle");
@@ -499,7 +500,7 @@ export default function App() {
   }, []);
 
   const handleCheckUpdate = useCallback(async (silent = false) => {
-    if (devBuildRef.current) return;
+    if (!buildInfoSettledRef.current || devBuildRef.current) return;
     if (!silent) { setUpdateStatus("checking"); setUpdateError(null); }
     try {
       const update = await check();
@@ -510,7 +511,7 @@ export default function App() {
   }, []);
 
   const handleInstallUpdate = useCallback(async () => {
-    if (devBuildRef.current) return;
+    if (!buildInfoSettledRef.current || devBuildRef.current) return;
     const update = pendingUpdateRef.current;
     if (!update) return;
     setUpdateError(null); setUpdateStatus("downloading"); setUpdateProgress(0);
@@ -600,12 +601,19 @@ export default function App() {
     let updateTimer: ReturnType<typeof setTimeout> | undefined;
     api.getBuildInfo().then((info) => {
       if (!alive) return;
+      buildInfoSettledRef.current = true;
       devBuildRef.current = info.isDev;
       setAppVersion(info.version);
       setGitHash(info.gitHash);
       setIsDevBuild(info.isDev);
       if (!info.isDev) updateTimer = setTimeout(() => { if (alive) void handleCheckUpdate(true); }, 3000);
-    }).catch(() => {});
+    }).catch(() => {
+      // Fall back to the pre-build-info behavior (release-style silent check)
+      // if the build info IPC is unavailable, e.g. frontend/backend skew.
+      if (!alive) return;
+      buildInfoSettledRef.current = true;
+      updateTimer = setTimeout(() => { if (alive) void handleCheckUpdate(true); }, 3000);
+    });
     api.getConfig().then((c) => {
       if (!alive) return;
       const patch: UiPrefsPatch = {};

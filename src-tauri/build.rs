@@ -15,7 +15,11 @@ fn watch_git_path(path: &str) {
     let resolved = std::fs::canonicalize(&p).unwrap_or_else(|_| {
         std::env::current_dir().map(|cwd| cwd.join(&p)).unwrap_or(p)
     });
-    println!("cargo:rerun-if-changed={}", resolved.display());
+    // Watching a nonexistent path makes cargo rerun this script (and
+    // recompile the crate) on every build, so only watch existing files.
+    if resolved.exists() {
+        println!("cargo:rerun-if-changed={}", resolved.display());
+    }
 }
 
 fn main() {
@@ -30,7 +34,12 @@ fn main() {
             watch_git_path(&ref_path);
         }
     }
-    println!("cargo:rerun-if-changed=../.git/packed-refs");
+    if let Some(packed_refs) = git(&["rev-parse", "--git-path", "packed-refs"]) {
+        watch_git_path(&packed_refs);
+    }
+    if let Some(common_dir) = git(&["rev-parse", "--git-common-dir"]) {
+        watch_git_path(&format!("{common_dir}/packed-refs"));
+    }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=tauri.conf.json");
     tauri_build::build()
