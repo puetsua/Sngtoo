@@ -66,6 +66,7 @@ jobs:
           SNGTOO_E2E_OUT_DIR: ${{ github.workspace }}/e2e-artifacts
           SNGTOO_E2E_APP: ${{ github.workspace }}/src-tauri/target/debug/sngtoo.exe
         run: |
+          New-Item -ItemType Directory -Force -Path e2e-artifacts | Out-Null
           npm run e2e:ci 2>&1 | Tee-Object -FilePath e2e-artifacts/workflow.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
