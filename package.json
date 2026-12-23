@@ -9,7 +9,10 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "design:lint": "node scripts/design-lint.mjs"
+    "design:lint": "node scripts/design-lint.mjs",
+    "e2e:crop": "node scripts/e2e-crop-preview.mjs",
+    "e2e:welcome": "node scripts/e2e-welcome-screen.mjs",
+    "e2e:settings": "node scripts/e2e-settings-dev-build.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.9.0",
