@@ -446,10 +446,11 @@ export function applyParamsAction(snapshot: EditorSnapshot, args: Record<string,
     }
     const hit = matches[0];
     if (hit.key !== next.selectedModelKey) {
+      // Steps/CFG are one global pair and deliberately keep their current
+      // values when switching models; only sampler/scheduler/clip-skip
+      // follow the new model's defaults.
       next.selectedModelKey = hit.key;
       next.slotOverrides = {};
-      next.steps = hit.defaults.steps;
-      next.cfgScale = hit.defaults.cfgScale;
       next.samplingMethod = hit.defaults.samplingMethod;
       next.scheduler = hit.defaults.scheduler;
       next.clipSkip = hit.defaults.clipSkip;

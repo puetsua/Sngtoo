@@ -196,6 +196,8 @@ pub async fn save_config(state: State<'_, AppState>, mut config: AppConfig, rest
         config.lora_favorites = g.lora_favorites.clone();
         config.lora_recent = g.lora_recent.clone();
         config.lora_covers = g.lora_covers.clone();
+        config.steps = g.steps;
+        config.cfg_scale = g.cfg_scale;
         config.save()?;
         *g = config.clone();
     }
@@ -697,6 +699,8 @@ pub struct UiPrefsPatch {
     pub lora_browser_left_open: Option<bool>,
     pub lora_browser_right_open: Option<bool>,
     pub preview_mode: Option<String>,
+    pub steps: Option<u32>,
+    pub cfg_scale: Option<f32>,
 }
 
 #[tauri::command]
@@ -710,6 +714,12 @@ pub async fn update_ui_prefs(state: State<'_, AppState>, patch: UiPrefsPatch) ->
     if let Some(v) = patch.lora_browser_right_open { cfg.lora_browser_right_open = v; }
     if let Some(v) = patch.preview_mode.filter(|s| matches!(s.as_str(), "none" | "proj" | "tae" | "vae")) {
         cfg.preview_mode = v;
+    }
+    if let Some(v) = patch.steps {
+        cfg.steps = Some(v.clamp(1, 100));
+    }
+    if let Some(v) = patch.cfg_scale.filter(|v| v.is_finite()) {
+        cfg.cfg_scale = Some(v.clamp(0.0, 30.0));
     }
     cfg.save()
 }

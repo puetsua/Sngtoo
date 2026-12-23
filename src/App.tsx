@@ -565,8 +565,49 @@ export default function App() {
 
   const selectModel = useCallback((m: SmartModelOption, applyDefaults = true) => {
     setSelectedModelKey(m.key); setSlotOverrides({});
-    if (applyDefaults) { setSteps(m.defaults.steps); setCfgScale(m.defaults.cfgScale); setSamplingMethod(m.defaults.samplingMethod); setScheduler(m.defaults.scheduler); setClipSkip(m.defaults.clipSkip); }
+    // Steps/CFG are one global pair (see globalParams effects below) and are
+    // deliberately NOT reset from model defaults when switching models.
+    if (applyDefaults) { setSamplingMethod(m.defaults.samplingMethod); setScheduler(m.defaults.scheduler); setClipSkip(m.defaults.clipSkip); }
   }, []);
+
+  // The one global steps/CFG pair, persisted like other UI settings.
+  // Loaded once from config; afterwards only direct edits are saved
+  // (snapshot applications from restore/undo/tab-switch are skipped via
+  // isApplyingHistoryRef, which the history effect below consumes).
+  const [globalParamsReady, setGlobalParamsReady] = useState(false);
+  const lastSavedParamsRef = useRef<{ steps: number; cfgScale: number } | null>(null);
+  const globalParamsTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (globalParamsReady || !config) return;
+    const initSteps = config.steps != null && Number.isFinite(config.steps) ? clampInt(config.steps, steps, 1, 100) : steps;
+    const initCfg = config.cfgScale != null && Number.isFinite(config.cfgScale) ? Math.min(30, Math.max(0, config.cfgScale)) : cfgScale;
+    if (initSteps !== steps) setSteps(initSteps);
+    if (initCfg !== cfgScale) setCfgScale(initCfg);
+    lastSavedParamsRef.current = { steps: initSteps, cfgScale: initCfg };
+    setGlobalParamsReady(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config, globalParamsReady]);
+  useEffect(() => {
+    if (!globalParamsReady) return;
+    if (isApplyingHistoryRef.current) return;
+    if (!Number.isFinite(steps) || !Number.isFinite(cfgScale)) return;
+    const last = lastSavedParamsRef.current;
+    if (last && last.steps === steps && last.cfgScale === cfgScale) return;
+    lastSavedParamsRef.current = { steps, cfgScale };
+    if (globalParamsTimerRef.current !== null) window.clearTimeout(globalParamsTimerRef.current);
+    globalParamsTimerRef.current = window.setTimeout(() => {
+      globalParamsTimerRef.current = null;
+      persistUiPrefs({ steps, cfgScale });
+    }, 600);
+  }, [globalParamsReady, steps, cfgScale, persistUiPrefs]);
+  useEffect(() => () => {
+    if (globalParamsTimerRef.current !== null) {
+      window.clearTimeout(globalParamsTimerRef.current);
+      globalParamsTimerRef.current = null;
+      const last = lastSavedParamsRef.current;
+      if (last) persistUiPrefs({ steps: last.steps, cfgScale: last.cfgScale });
+    }
+  }, [persistUiPrefs]);
 
   const refreshModelStatus = useCallback(async () => { try { setLoadedModelStatus(await api.getModelStatus()); } catch { /* ignore */ } }, []);
 

@@ -445,7 +445,9 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
 
             let negative_prompt = a.negative_prompt.unwrap_or_else(|| "lowres, bad anatomy, bad hands, worst quality, low quality, blurry".into());
             let (width, height) = (a.width.unwrap_or(832), a.height.unwrap_or(1216));
-            let steps = a.steps.unwrap_or(chosen.default_steps);
+            // One global steps/CFG pair saved in config wins over the
+            // filename-derived family defaults when the caller omits them.
+            let steps = a.steps.or(cfg.steps).unwrap_or(chosen.default_steps);
             let loras: Vec<LoraSelection> = a.loras.unwrap_or_default().into_iter().map(|l| LoraSelection {
                 path: l.path, multiplier: l.multiplier.unwrap_or(0.8), enabled: l.enabled.unwrap_or(true),
             }).collect();
@@ -494,7 +496,7 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
             let req = GenerateRequest {
                 prompt: a.prompt, negative_prompt, prompt_layers: None, negative_prompt_layers: None, prompt_layer_joiner: None,
                 recipe: chosen_recipe, model_label: chosen.name, model_slots: chosen_slots,
-                width, height, steps, cfg_scale: a.cfg_scale.unwrap_or(chosen.default_cfg),
+                width, height, steps, cfg_scale: a.cfg_scale.or(cfg.cfg_scale).unwrap_or(chosen.default_cfg),
                 sampling_method: a.sampler.unwrap_or(chosen.default_sampler), scheduler: a.scheduler.unwrap_or(chosen.default_scheduler),
                 clip_skip: chosen.default_clip_skip, seed: a.seed.unwrap_or(-1), batch_count: a.batch_count.unwrap_or(1).clamp(1, 4),
                 loras, init_image, mask_image: None, ref_images: Vec::new(),

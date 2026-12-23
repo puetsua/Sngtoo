@@ -252,7 +252,7 @@ export function makeBlankSnapshot(cur: EditorSnapshot, models: SmartModelOption[
     ...cloneSnapshot(cur), selectedModelKey: m?.key ?? cur.selectedModelKey, slotOverrides: {}, prompt: "",
     negativePrompt: DEFAULT_NEG_PROMPT, positiveLayers: [createPromptLayer(t.promptLayersPositiveDefault, "")],
     negativeLayers: [createPromptLayer(t.promptLayersNegativeDefault, DEFAULT_NEG_PROMPT)], layerJoiner: "comma",
-    width: 832, height: 1216, steps: m?.defaults.steps ?? 24, cfgScale: m?.defaults.cfgScale ?? 4.5,
+    width: 832, height: 1216, steps: cur.steps, cfgScale: cur.cfgScale,
     samplingMethod: m?.defaults.samplingMethod ?? "euler", scheduler: m?.defaults.scheduler ?? "discrete",
     clipSkip: m?.defaults.clipSkip ?? -1, seed: -1, batchCount: 1,
     hires: { ...cur.hires, enabled: false, scale: 1.5, steps: 14, denoisingStrength: 0.45 },
