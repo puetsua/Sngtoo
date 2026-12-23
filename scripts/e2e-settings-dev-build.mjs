@@ -63,7 +63,7 @@ async function tryConnect() {
 let ws = await tryConnect();
 if (!ws) {
   if (!existsSync(appExe)) throw new Error(`debug app binary not found: ${appExe} (build it or set SNGTOO_E2E_APP)`);
-  app = spawn(appExe, [], { cwd: repoRoot, stdio: "ignore" });
+  app = spawn(appExe, [], { cwd: process.env.SNGTOO_E2E_CWD ?? repoRoot, stdio: "ignore" });
   for (let i = 0; i < 60 && !ws; i++) {
     await sleep(1000);
     ws = await tryConnect();

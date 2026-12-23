@@ -23,4 +23,5 @@ Before changing UI, read that document and run `npm run design:lint`. Do not dup
 ## Workflow
 
 - Before opening a PR, verify with `npx tsc --noEmit`, `npm run build`, `cargo check --manifest-path src-tauri/Cargo.toml`, and `npm run design:lint`.
-- Do not commit generated files (`src-tauri/gen/schemas/*`), mockups, or `preview.png` unless asked.
+- Offline E2E (`npm run e2e:ci`) runs in the PR workflow `.github/workflows/e2e.yml`; live GPU generation E2E (`npm run e2e:generation`) stays manual — see [docs/e2e.md](docs/e2e.md).
+- Do not commit generated files (`src-tauri/gen/schemas/*`), mockups, e2e artifacts, or `preview.png` unless asked.

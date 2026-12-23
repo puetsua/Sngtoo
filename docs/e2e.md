@@ -1,0 +1,77 @@
+# End-to-End Tests
+
+All E2E tests drive the real debug app through its bundled Tauri MCP bridge
+(`tauri-plugin-mcp-bridge`, `ws://127.0.0.1:9223`) using `execute_js` DOM
+interactions and native screenshots — no OS mouse/keyboard automation. Each
+script starts the debug binary itself and requires that **no other Sngtoo
+instance is running** (single-instance plugin), the UI language is `zh-TW`,
+and, for `tauri dev` binaries, Vite serving the frontend on `:1420`.
+
+## CI suite (offline, no GPU/model/engine)
+
+`npm run e2e:ci` runs `scripts/e2e-ci.mjs` and writes screenshots/logs to
+`SNGTOO_E2E_OUT_DIR` (default `e2e-artifacts/`). The GitHub Actions workflow
+`.github/workflows/e2e.yml` runs it on every pull request on `windows-latest`:
+builds the frontend, builds the debug binary with `cargo build`, starts Vite,
+runs the suite, and uploads `e2e-artifacts/` (screenshots, logs) on success
+and failure.
+
+Every fixture script creates its own temporary base directory with
+`sngtoo.json`, a placeholder `engine/sd-server.exe` (so the real backend uses
+the fixture as its base dir without a GPU), model/LoRA fixtures, outputs and
+cache, then removes it on exit.
+
+| Script | npm script | Coverage |
+|---|---|---|
+| `scripts/e2e-settings-dev-build.mjs` | `npm run e2e:settings` | About tab on a dev build: `get_build_info` isDev/version/hash, dev updates-disabled note, no check-update button |
+| `scripts/e2e-settings-general.mjs` | `npm run e2e:settings-general` | Settings → General / Paths / Engine: field values, template tokens, add model dir + restart prompt, engine toggles/port/extra flags persisted to `sngtoo.json`, reopened UI state, TAESD/detailer/preprocessor guidance |
+| `scripts/e2e-lora-browser.mjs` | `npm run e2e:lora` | LoRA Browser: index scan, search by trigger/folder, favorites/recent/base-model filters, custom cover + reset, copy-trigger feedback, favorite toggle, staged selection + Done |
+| `scripts/e2e-taesd-settings.mjs` | `npm run e2e:taesd` | TAESD preview mode hint (`vae_approx/`, Settings → Paths), Settings → Paths status/installed state/download guidance/Open folder, `get_taesd_models` catalog, unknown-id rejection |
+| `scripts/e2e-mcp-workspace.mjs` | `npm run e2e:mcp` | Embedded MCP server: initialize/ping, 9-tool `tools/list`, MCP modal + Settings MCP tab, `get_workspace_state`, `set_prompt` (text + layers), `set_loras` replace/update/clear, `set_generation_params`, validation errors, `get_engine_status`, `list_gallery`, no-document error path |
+
+`scripts/e2e-welcome-screen.mjs` (`npm run e2e:welcome`) predates the unified
+menu bar and is not in the CI suite; run it manually after updating its copy
+expectations.
+
+Manual local run of the offline suite (with `npm run dev` already running):
+
+```bash
+npm run e2e:ci
+```
+
+## Live generation E2E (manual, GPU + model required)
+
+`scripts/e2e-generation.mjs` (`npm run e2e:generation`) is intentionally not
+run in CI because it needs a real `stable-diffusion.cpp` engine, model
+weights and a GPU. It uses the engine/model paths from the repository's
+`sngtoo.json` but writes outputs into an isolated fixture folder.
+
+Prerequisites:
+
+- `sngtoo.json` with a real `engineDir` containing `sd-server.exe` + runtime
+  DLLs and `modelDirs` with at least one usable model (e.g. Anima/SDXL)
+- `src-tauri/target/debug/sngtoo.exe` (or `SNGTOO_E2E_APP`); Vite on `:1420`
+  for a `tauri dev` binary
+- no other Sngtoo instance running; UI language `zh-TW`
+- optional env: `SNGTOO_E2E_GEN_MODEL` (model label substring),
+  `SNGTOO_E2E_GEN_SIZE` (default 512), `SNGTOO_E2E_GEN_STEPS` (default 8),
+  `SNGTOO_E2E_GEN_SEED` (default 424242), `SNGTOO_E2E_GEN_PORT` (default
+  17960), `SNGTOO_E2E_TIMEOUT_MS` (default 10 min)
+
+Coverage: txt2img job submitted and a second job queued while busy → both
+complete; result PNG files + `sngtoo.json` metadata (prompts, size, steps,
+seed, model, batch, elapsed); metadata bar shows result values; result sent
+to Img2Img as draft init and generates with its own metadata; "Open in new
+file" restores prompt, size, steps and seed from PNG metadata.
+
+```bash
+SNGTOO_E2E_GEN_MODEL=waiANIMA_pw3 npm run e2e:generation
+```
+
+## Existing scripts
+
+- `scripts/e2e-crop-preview.mjs` (`npm run e2e:crop`) — face/hand detailer
+  crop preview, hover spotlight and bbox fallback; needs installed detailer
+  models and a detection fixture PNG. With `SNGTOO_E2E_LIVE_GENERATE=1` it
+  also runs a live txt2img + face/body refine pass with localization and
+  overlay checks.

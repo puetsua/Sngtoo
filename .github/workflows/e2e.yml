@@ -1,0 +1,88 @@
+name: E2E (offline)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-offline-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline-e2e:
+    name: Offline E2E (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Build debug app (embedded MCP bridge, no bundle)
+        run: cargo build --manifest-path src-tauri/Cargo.toml
+
+      # tauri dev/debug binaries resolve the Vite dev server on :1420. Start
+      # it so the same binary works whether it embeds assets or uses devUrl.
+      - name: Start Vite dev server
+        shell: pwsh
+        run: |
+          $vite = Start-Process -FilePath "npm.cmd" -ArgumentList "run","dev" -PassThru -RedirectStandardOutput "$env:GITHUB_WORKSPACE\vite.out.log" -RedirectStandardError "$env:GITHUB_WORKSPACE\vite.err.log"
+          "VITE_PID=$($vite.Id)" >> $env:GITHUB_ENV
+          for ($i = 0; $i -lt 60; $i++) {
+            try {
+              $r = Invoke-WebRequest -UseBasicParsing -Uri "http://localhost:1420" -TimeoutSec 2
+              if ($r.StatusCode -eq 200) { Write-Host "vite ready"; exit 0 }
+            } catch { }
+            Start-Sleep -Seconds 1
+          }
+          throw "Vite dev server did not become ready on :1420"
+
+      - name: Run offline E2E suite
+        shell: pwsh
+        env:
+          SNGTOO_E2E_OUT_DIR: ${{ github.workspace }}/e2e-artifacts
+          SNGTOO_E2E_APP: ${{ github.workspace }}/src-tauri/target/debug/sngtoo.exe
+        run: |
+          npm run e2e:ci 2>&1 | Tee-Object -FilePath e2e-artifacts/workflow.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload E2E artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: |
+            e2e-artifacts/
+            vite.out.log
+            vite.err.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Stop Vite dev server
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:VITE_PID) { taskkill /PID $env:VITE_PID /T /F 2>$null; exit 0 }
