@@ -84,6 +84,8 @@ export function SliderField({
   value,
   min,
   max,
+  editMin,
+  editMax,
   step = 1,
   onChange,
   hint,
@@ -94,12 +96,19 @@ export function SliderField({
   value: number;
   min: number;
   max: number;
+  // Bounds for click-to-edit numeric entry. These may be wider than the
+  // slider thumb range (min/max) but must never exceed the theoretical
+  // limits accepted by the backend/workspace; defaults to the slider range.
+  editMin?: number;
+  editMax?: number;
   step?: number;
   onChange: (next: number) => void;
   hint?: string;
   className?: string;
 }) {
   const decimals = decimalsForStep(step);
+  const textMin = editMin ?? min;
+  const textMax = editMax ?? max;
   return (
     <div className={className}>
       <div className="mb-1 flex items-center justify-between gap-2 text-xs">
@@ -107,11 +116,11 @@ export function SliderField({
         <EditableNumber
           value={value}
           onChange={onChange}
-          min={min}
-          max={max}
+          min={textMin}
+          max={textMax}
           step={step}
           decimals={decimals}
-          allowNegative={min < 0}
+          allowNegative={textMin < 0}
           ariaLabel={`${label} ${formatNumber(value, decimals)}`}
           displayValue={valueText ?? formatNumber(value, decimals)}
           className="ds-focus-ring -mr-1 inline-flex h-control-sm min-w-8 cursor-text items-center justify-end rounded-chip px-1 font-mono text-fg hover:bg-state-hover"
@@ -124,7 +133,7 @@ export function SliderField({
         min={min}
         max={max}
         step={step}
-        value={value}
+        value={Math.min(max, Math.max(min, value))}
         onChange={(e) => onChange(Number(e.target.value))}
         className="ds-focus-ring h-control-sm w-full cursor-pointer"
       />
