@@ -131,7 +131,17 @@ try {
   check("get_build_info version present", typeof info?.version === "string" && info.version.length > 0, info?.version);
   check("get_build_info gitHash is 7-char hex", /^[0-9a-f]{7}$/.test(info?.gitHash ?? ""), info?.gitHash);
 
-  // 3. Enter the workspace if still on the welcome screen.
+  // 3. Enter the workspace if still on the welcome screen. With session
+  // restore enabled the app may show a restore skeleton first: wait until
+  // either the workspace is ready or restore loading has finished and the
+  // welcome button exists, click once, then require the workspace (same
+  // two-stage poll as e2e-crop-preview.mjs — a stalled-then-timed-out
+  // restore lands on the welcome screen, where the click must still land).
+  await poll(
+    "welcome or workspace ready",
+    `(() => { const txt = document.body.innerText; return (txt.includes('文生圖') && !!document.querySelector('[role=tab]')) || (document.querySelector('[data-restore-loading]') === null && txt.includes('新增檔案')); })()`,
+    60000,
+  );
   await exec(`(() => {
     if (document.querySelector('[role=tab]')) return true;
     const b = [...document.querySelectorAll('button')].find(x => x.textContent.includes('新增檔案'));
@@ -143,7 +153,7 @@ try {
     "workspace ready",
     `return document.body.innerText.includes('文生圖') && !!document.querySelector('[role=tab]');`,
     30000,
-  ).catch(() => {});
+  );
   await sleep(1000);
 
   // 4. The title bar no longer carries a version button.
@@ -162,7 +172,11 @@ try {
     return true;
   })()`);
   check("help menu button clicked", helpOpened === true);
-  await sleep(600);
+  await poll(
+    "about menu item",
+    `return !!([...document.querySelectorAll('[role=menuitem]')].find(x => x.textContent.includes('關於')));`,
+    10000,
+  );
   await exec(`(() => {
     const it = [...document.querySelectorAll('[role=menuitem]')].find(x => x.textContent.includes('關於'));
     if (it) it.click();
