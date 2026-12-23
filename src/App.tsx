@@ -2690,7 +2690,7 @@ export default function App() {
                                   {controlPreprocessor === "canny" && (
                                     <div className="grid grid-cols-2 gap-2 rounded-control border border-line-subtle bg-canvas p-2">
                                       <SliderField label={t.cannyLow} value={cannyLow} min={10} max={200} editMin={0} editMax={255} onChange={setCannyLow} />
-                                      <SliderField label={t.cannyHigh} value={cannyHigh} min={40} max={300} editMin={0} editMax={255} onChange={setCannyHigh} />
+                                      <SliderField label={t.cannyHigh} value={cannyHigh} min={40} max={255} editMin={0} editMax={255} onChange={setCannyHigh} />
                                     </div>
                                   )}
                                   <SliderField label={t.controlNetStrength} valueText={controlStrength.toFixed(2)} value={controlStrength} min={0.1} max={1.5} editMin={0} editMax={2} step={0.05} onChange={setControlStrength} />
