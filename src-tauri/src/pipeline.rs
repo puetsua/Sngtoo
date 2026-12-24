@@ -615,7 +615,7 @@ pub fn detect_arch_from_safetensors(path: &Path) -> Option<&'static str> {
 
 /// Resolve a model-files entry to a local path: explicit path field first,
 /// then model-dir-relative candidates, then a filename lookup map.
-fn resolve_model_file_path(f: &Value, model_dirs: &[String], by_filename: &HashMap<String, PathBuf>) -> Option<PathBuf> {
+pub(crate) fn resolve_model_file_path(f: &Value, model_dirs: &[String], by_filename: &HashMap<String, PathBuf>) -> Option<PathBuf> {
     if let Some(p) = f.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()) {
         let pb = PathBuf::from(p);
         if pb.exists() { return Some(pb); }
@@ -644,7 +644,7 @@ fn resolve_model_file_path(f: &Value, model_dirs: &[String], by_filename: &HashM
     by_filename.get(&file_name).cloned()
 }
 
-fn collect_model_file_map(model_dirs: &[String]) -> HashMap<String, PathBuf> {
+pub(crate) fn collect_model_file_map(model_dirs: &[String]) -> HashMap<String, PathBuf> {
     let mut map: HashMap<String, PathBuf> = HashMap::new();
     let mut stack: Vec<(PathBuf, usize)> = model_dirs.iter().map(|d| (PathBuf::from(d), 0)).filter(|(p, _)| p.is_dir()).collect();
     while let Some((dir, depth)) = stack.pop() {
@@ -935,10 +935,9 @@ where
 {
     req.prepare()?;
     let actual_seed = resolve_seed(req.seed);
-    let body = build_img_gen_payload(&req, actual_seed);
     on_progress(ProgressUpdate { stage: "queued".into(), step: 0, total_steps: req.steps, preview_b64: None });
 
-    let payload = submit_img_gen(client, base_url, &body, 60).await?;
+    let payload = crate::dgl_schedule::submit_generation_job(cfg, base_url, client, &req, actual_seed).await?;
     let job_id = payload.get("id").and_then(Value::as_str).ok_or("Missing job id")?;
     let started_wall = std::time::Instant::now();
     let timeout_secs = 600u64
@@ -949,16 +948,12 @@ where
         .saturating_add(if req.hand_fix.as_ref().is_some_and(|f| f.enabled) { 300 } else { 0 });
 
     let final_job = wait_for_generation_job(client, base_url, job_id, req.steps, Duration::from_secs(timeout_secs), MCP_JOB_POLL_INTERVAL, &on_progress).await?;
-    let images = final_job.pointer("/result/images").and_then(Value::as_array).cloned().unwrap_or_default();
+    let images = crate::dgl_schedule::extract_job_image_b64s(&final_job);
     if images.is_empty() { return Err("Generation completed with no images".into()); }
 
     let lora_val = build_lora_json(&req.loras);
     let (mut saved, mut item_errors) = (Vec::new(), Vec::new());
-    for (idx, img_val) in images.iter().enumerate() {
-        let Some(b64) = img_val.get("b64_json").and_then(Value::as_str) else {
-            item_errors.push(format!("Image {idx}: missing image data"));
-            continue;
-        };
+    for (idx, b64) in images.iter().enumerate() {
         let mut cur_img = match base64::engine::general_purpose::STANDARD.decode(b64)
             .map_err(|e| format!("failed to decode: {e}"))
             .and_then(|b| image::load_from_memory(&b).map_err(|e| format!("failed to decode generated PNG: {e}")))

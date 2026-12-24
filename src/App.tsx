@@ -2600,10 +2600,9 @@ export default function App() {
                                     <ul className="space-y-2 text-xs">
                                       {[
                                         { codes: ["//", "#", "/* */"], text: t.promptHelpComments },
-                                        { codes: ["Ctrl + /"], text: t.promptHelpToggleComment },
-                                        { codes: ["Ctrl + Enter"], text: t.promptHelpGenerate },
                                         { codes: ["(tag:1.2)"], text: t.promptHelpWeight },
-                                        { codes: ["Ctrl + ↑ / ↓"], text: t.promptHelpWeightShortcut },
+                                        { codes: ["[from:to:10]", "[from:to:0.5]"], text: t.promptHelpSchedule },
+                                        { codes: ["{blue hat|red hat}"], text: t.promptHelpWildcard },
                                       ].map((row, idx) => (
                                         <li key={idx} className={`flex flex-col gap-0.5 ${idx > 0 ? "border-t border-line-subtle pt-2" : ""}`}>
                                           <div className="flex items-center gap-1 font-mono text-2xs text-fg-accent">

@@ -18,6 +18,7 @@
     "e2e:taesd": "node scripts/e2e-taesd-settings.mjs",
     "e2e:mcp": "node scripts/e2e-mcp-workspace.mjs",
     "e2e:generation": "node scripts/e2e-generation.mjs",
+    "e2e:scheduling": "node scripts/e2e-prompt-scheduling.mjs",
     "e2e:ci": "node scripts/e2e-ci.mjs"
   },
   "dependencies": {

@@ -78,6 +78,19 @@ file" restores prompt, size, steps and seed from PNG metadata.
 SNGTOO_E2E_GEN_MODEL=waiANIMA_pw3 npm run e2e:generation
 ```
 
+### Live prompt scheduling E2E (manual, GPU + model required)
+
+`npm run e2e:scheduling` (`scripts/e2e-prompt-scheduling.mjs`) runs against the
+same real engine + GPU setup and verifies prompt scheduling (`[from:to:when]`,
+`[from::when]`, `[to:when]`) end-to-end through the Tauri MCP bridge: prompt
+syntax-only prompt help (plus `{a|b}` seeded wildcards), DGL `switch_predictor` trajectory determinism and switch
+timing sensitivity, `[from:to:0]` static expansion, negative-prompt schedules,
+LoRA loading in DGL mode, SDXL `batch_count=2` seeds and embedded PNG metadata,
+img2img (including switches outside the strength window), ControlNet hints, masked inpaint on a
+standard checkpoint, and MCP `generate_image` txt2img/img2img. Scheduled runs
+currently route to DGL and return a clear error when combined with Hires Fix or
+`ref_images` reference-image inputs.
+
 ## Existing scripts
 
 - `scripts/e2e-crop-preview.mjs` (`npm run e2e:crop`) — face/hand detailer

@@ -1,0 +1,636 @@
+//! True in-trajectory prompt scheduling via sd-server's DGL engine.
+//!
+//! `/sdcpp/v1/img_gen` only accepts a single static prompt per pass, but the same
+//! `sd-server` process exposes `/sdcpp/v1/dgl/jobs` and the built-in
+//! `switch_predictor(before, after, after_steps)` node. We compile multi-stage
+//! prompts into pre-encoded conditioning branches switched inside ONE `sample()`
+//! trajectory (same sigmas, same RNG, no VAE round-trip).
+
+use crate::config::AppConfig;
+use crate::pipeline::{
+    build_img_gen_payload, collect_model_file_map, job_error, resolve_model_file_path, submit_img_gen,
+    GenerateRequest,
+};
+use crate::prompt_schedule::{expand_prompt_stages, localize_stages, LocalStage, PromptStage};
+use base64::Engine as _;
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+fn dstr(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
+}
+
+fn fnumber(v: f32) -> String {
+    serde_json::to_string(&v).unwrap_or_else(|_| "0.0".into())
+}
+
+fn strip_data_url_b64(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let b64 = if trimmed.starts_with("data:") {
+        trimmed
+            .split_once(',')
+            .map(|(_, rest)| rest)
+            .ok_or_else(|| "Invalid image data URL in request".to_string())?
+    } else {
+        trimmed
+    };
+    base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .map_err(|e| format!("Invalid base64 image data: {e}"))?;
+    Ok(b64.to_string())
+}
+
+fn resolve_slot_file(
+    raw: &str,
+    files: &[Value],
+    model_dirs: &[String],
+    by_filename: &HashMap<String, PathBuf>,
+) -> Option<PathBuf> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let direct = PathBuf::from(raw);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    if let Some(entry) = files.iter().find(|f| {
+        f.get("id").and_then(Value::as_str) == Some(raw)
+            || f.get("relative_path").and_then(Value::as_str) == Some(raw)
+            || f.get("path").and_then(Value::as_str) == Some(raw)
+    }) {
+        if let Some(p) = resolve_model_file_path(entry, model_dirs, by_filename) {
+            return Some(p);
+        }
+    }
+    let stripped = raw.split_once('/').map(|(_, r)| r).unwrap_or(raw);
+    for rel in [raw, stripped] {
+        for dir in model_dirs {
+            let cand = Path::new(dir).join(rel);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw).to_lowercase();
+    by_filename.get(&base).cloned()
+}
+
+struct ArchSpec {
+    family: String,
+    model_loader: &'static str,
+    is_unet: bool,
+    sdxl_zero: bool,
+    is_inpaint: bool,
+}
+
+fn arch_spec_for_recipe(recipe: &str) -> Result<ArchSpec, String> {
+    let r = recipe.to_ascii_lowercase();
+    let is_inpaint = r.contains("inpaint");
+    let spec = if r.starts_with("sdxl") {
+        ArchSpec {
+            family: if is_inpaint { "sdxl_inpaint" } else { "sdxl" }.into(),
+            model_loader: "load_unet",
+            is_unet: true,
+            sdxl_zero: true,
+            is_inpaint,
+        }
+    } else if r.starts_with("sd1") || r.starts_with("sd-1") {
+        ArchSpec {
+            family: if is_inpaint { "sd1_inpaint" } else { "sd1" }.into(),
+            model_loader: "load_unet",
+            is_unet: true,
+            sdxl_zero: false,
+            is_inpaint,
+        }
+    } else if r.starts_with("anima") {
+        ArchSpec { family: "anima".into(), model_loader: "load_dit", is_unet: false, sdxl_zero: false, is_inpaint: false }
+    } else if r.starts_with("qwen") {
+        let fam = if r.contains("2.1") || r.contains("image-21") { "qwen_image_2_1" } else { "qwen_image" };
+        ArchSpec { family: fam.into(), model_loader: "load_dit", is_unet: false, sdxl_zero: false, is_inpaint: false }
+    } else if r.starts_with("flux2") {
+        let fam = if r.contains("klein") { "flux2_klein" } else { "flux2" };
+        ArchSpec { family: fam.into(), model_loader: "load_dit", is_unet: false, sdxl_zero: false, is_inpaint: false }
+    } else if r.starts_with("flux") {
+        if r == "flux1-fill" {
+            return Err("Prompt scheduling is not supported on Flux Fill inpaint yet.".into());
+        }
+        ArchSpec { family: "flux".into(), model_loader: "load_dit", is_unet: false, sdxl_zero: false, is_inpaint: false }
+    } else if r.starts_with("sd3") {
+        ArchSpec { family: "sd3".into(), model_loader: "load_dit", is_unet: false, sdxl_zero: false, is_inpaint: false }
+    } else if r.starts_with("chroma") {
+        let fam = if r.contains("radiance") { "chroma_radiance" } else { "chroma" };
+        ArchSpec { family: fam.into(), model_loader: "load_dit", is_unet: false, sdxl_zero: false, is_inpaint: false }
+    } else if r.starts_with("z-image") || r.starts_with("zimage") {
+        ArchSpec { family: "z_image".into(), model_loader: "load_dit", is_unet: false, sdxl_zero: false, is_inpaint: false }
+    } else {
+        return Err(format!("Prompt scheduling is not supported for model recipe '{recipe}' yet."));
+    };
+    Ok(spec)
+}
+
+fn switch_chain(var_prefix: &str, count: usize, stages: &[LocalStage]) -> String {
+    if count <= 1 {
+        return format!("{var_prefix}0");
+    }
+    let mut expr = format!("{var_prefix}{}", count - 1);
+    for k in (0..count.saturating_sub(1)).rev() {
+        expr = format!("switch_predictor({var_prefix}{k}, {expr}, after_steps = {})", stages[k].after_steps);
+    }
+    expr
+}
+
+pub struct ScheduledDgl {
+    pub source: String,
+    pub inputs: Map<String, Value>,
+}
+
+pub enum ScheduledBuild {
+    Dgl(ScheduledDgl),
+    /// All executed steps collapse to one static prompt (e.g. img2img strength cuts
+    /// off the pre-switch steps); use the normal `/img_gen` endpoint with this text.
+    Static { prompt: String, negative_prompt: String },
+}
+
+pub fn build_scheduled_dgl(
+    cfg: &AppConfig,
+    req: &GenerateRequest,
+    actual_seed: i64,
+    files: &[Value],
+) -> Result<ScheduledBuild, String> {
+    let spec = arch_spec_for_recipe(&req.recipe)?;
+    if !req.ref_images.is_empty() {
+        return Err("Prompt scheduling with reference images is not supported yet; remove reference images or clear prompt scheduling.".into());
+    }
+    if req.hires.as_ref().is_some_and(|h| h.enabled) {
+        return Err("Prompt scheduling with Hires Fix is not supported yet; disable Hires Fix or clear prompt scheduling.".into());
+    }
+    if req.recipe.eq_ignore_ascii_case("flux1-canny") || req.recipe.eq_ignore_ascii_case("flux1-depth") {
+        if req.control_image.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+            return Err("Prompt scheduling with native Flux Control is not supported yet; use an external ControlNet model or clear prompt scheduling.".into());
+        }
+    }
+    if req.mask_image.as_deref().is_some_and(|s| !s.trim().is_empty()) && req.init_image.as_deref().is_none_or(|s| s.trim().is_empty()) {
+        return Err("mask_image requires init_image".into());
+    }
+
+    let by_filename = collect_model_file_map(&cfg.model_dirs);
+    let resolve_slot = |key: &str| -> Option<PathBuf> {
+        req.model_slots.get(key).and_then(|v| resolve_slot_file(v, files, &cfg.model_dirs, &by_filename))
+    };
+    let primary = resolve_slot("model").or_else(|| resolve_slot("diffusion_model")).ok_or_else(|| {
+        "Could not resolve the selected model file on disk for prompt scheduling. Check model directories in Settings.".to_string()
+    })?;
+    let text_path = resolve_slot("llm")
+        .or_else(|| resolve_slot("model"))
+        .or_else(|| resolve_slot("clip_l"))
+        .or_else(|| resolve_slot("t5xxl"))
+        .or_else(|| resolve_slot("clip_g"))
+        .ok_or_else(|| "Could not resolve a text encoder for prompt scheduling.".to_string())?;
+    let vae_path = resolve_slot("vae").unwrap_or_else(|| primary.clone());
+
+    let mut te_extra_args = String::new();
+    if let Some(p) = resolve_slot("clip_l") { te_extra_args.push_str(&format!(", clip_l_path = {}", dstr(&p.to_string_lossy()))); }
+    if let Some(p) = resolve_slot("t5xxl") { te_extra_args.push_str(&format!(", t5_path = {}", dstr(&p.to_string_lossy()))); }
+    if let Some(p) = resolve_slot("clip_g") { te_extra_args.push_str(&format!(", clip_g_path = {}", dstr(&p.to_string_lossy()))); }
+
+    let has_init = req.init_image.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let has_mask = req.mask_image.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let mask_stage = has_mask || spec.is_inpaint;
+    let has_control = req.control_image.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let control_path = if has_control {
+        Some(resolve_slot("control_net").ok_or_else(|| {
+            "Control image is set but no ControlNet model could be resolved for prompt scheduling.".to_string()
+        })?)
+    } else {
+        None
+    };
+    let is_z_control = spec.family == "z_image";
+
+    let circular = crate::engine::normalize_circular_mode(&req.circular_mode);
+    let circular_x = circular == "both" || circular == "x";
+    let circular_y = circular == "both" || circular == "y";
+
+    let mut inputs = Map::new();
+    let mut main_params: Vec<String> = Vec::new();
+    let mut byte_input = |param: &str, raw: &str| -> Result<(), String> {
+        let b64 = strip_data_url_b64(raw)?;
+        main_params.push(param.to_string());
+        inputs.insert(param.to_string(), json!({ "type": "bytes", "value": b64 }));
+        Ok(())
+    };
+    if let Some(init) = req.init_image.as_deref().filter(|s| !s.trim().is_empty()) {
+        byte_input("input_image", init)?;
+    }
+    if has_mask {
+        byte_input("input_mask", req.mask_image.as_deref().unwrap_or_default())?;
+    }
+    if let Some(ctrl) = req.control_image.as_deref().filter(|s| !s.trim().is_empty()) {
+        byte_input("input_control", ctrl)?;
+    }
+
+    // Localize schedule stages onto the executed logical steps of sample().
+    let steps_total = req.steps.clamp(1, 150);
+    let (local_steps, offset) = if has_init {
+        let strength = req.strength.clamp(0.0, 1.0) as f64;
+        let retained = ((steps_total as f64 * strength).floor() as u32).saturating_add(1).min(steps_total);
+        // Mirrors slice_sigmas_by_strength: retained sigmas yield retained - 1 local steps.
+        let local_steps = retained.saturating_sub(1).max(1);
+        let effective_retained = (local_steps + 1).min(steps_total);
+        (local_steps, steps_total.saturating_sub(effective_retained))
+    } else {
+        (steps_total, 0)
+    };
+
+    let pos_expanded = crate::prompt_schedule::expand_wildcards(&req.prompt, actual_seed);
+    let neg_expanded = crate::prompt_schedule::expand_wildcards(&req.negative_prompt, actual_seed);
+    let pos_full: Vec<PromptStage> = expand_prompt_stages(&pos_expanded, steps_total);
+    let neg_full: Vec<PromptStage> = expand_prompt_stages(&neg_expanded, steps_total);
+    let pos_local = localize_stages(&pos_full, offset, local_steps);
+    let neg_local = localize_stages(&neg_full, offset, local_steps);
+    if pos_local.len() <= 1 && neg_local.len() <= 1 {
+        return Ok(ScheduledBuild::Static {
+            prompt: pos_local[0].prompt.clone(),
+            negative_prompt: neg_local[0].prompt.clone(),
+        });
+    }
+
+    let mut src = String::from("# version: 0.0.0\n\n");
+    if spec.sdxl_zero {
+        src.push_str(
+            "fn sdxl_zero_text(cond) {\n\
+             \x20   zeroed = zero_out(cond, fields = [\"crossattn\"])\n\
+             \x20   pooled_zeros = tensor::zeros_like(cond.vector[:1280])\n\
+             \x20   adm = tensor::replace_slice(cond.vector, pooled_zeros, axis = 0, start = 0)\n\
+             \x20   return {crossattn = zeroed.crossattn, vector = adm}\n\
+             }\n\n",
+        );
+    }
+    // image::to_f32 produces F32 pixels in `[width, height, channels, 1]` layout.
+    src.push_str(
+        "fn fit_canvas(input, width, height, mode) {\n\
+         \x20   shape = tensor::shape(input)\n\
+         \x20   crop_width = math::min(shape[0], math::floor(shape[1] * width / height))\n\
+         \x20   crop_height = math::min(shape[1], math::floor(shape[0] * height / width))\n\
+         \x20   start = [math::floor((shape[0] - crop_width) / 2), math::floor((shape[1] - crop_height) / 2)]\n\
+         \x20   cropped = tensor::crop(input, axes = [0, 1], start = start, size = [crop_width, crop_height])\n\
+         \x20   return tensor::interpolate(cropped, size = [width, height], axes = [0, 1], mode = mode)\n\
+         }\n\n\
+         fn slice_sigmas_by_strength(sigmas, strength) {\n\
+         \x20   steps = tensor::numel(sigmas) - 1\n\
+         \x20   retained = math::min(math::floor(steps * strength) + 1, steps)\n\
+         \x20   return sigmas[steps - retained:]\n\
+         }\n\n",
+    );
+
+    let line = |s: &mut String, text: String| {
+        s.push_str("    ");
+        s.push_str(&text);
+        s.push('\n');
+    };
+
+    src.push_str(&format!("fn main({}) {{\n", main_params.join(", ")));
+    let fam_lit = dstr(&spec.family);
+    line(&mut src, format!("base_model = {}({}, family = {fam_lit})", spec.model_loader, dstr(&primary.to_string_lossy())));
+    line(&mut src, format!("base_text = load_text_encoder({}, family = {fam_lit}{te_extra_args})", dstr(&text_path.to_string_lossy())));
+    let vae_conv = if spec.is_unet && spec.family.starts_with("sdxl") { ", conv_scale = 0.03125" } else { "" };
+    line(&mut src, format!("vae = load_vae({}, family = {fam_lit}{vae_conv})", dstr(&vae_path.to_string_lossy())));
+
+    let mut owned_loras: Vec<(PathBuf, f32)> = Vec::new();
+    for l in req.loras.iter().filter(|l| l.enabled && l.multiplier.is_finite() && l.multiplier.abs() > 0.001) {
+        let resolved = crate::lora::resolve_lora_path(cfg, &l.path)
+            .ok_or_else(|| format!("Could not resolve LoRA path '{}' for prompt scheduling.", l.path))?;
+        owned_loras.push((resolved, l.multiplier.clamp(-3.0, 3.0)));
+    }
+    if !owned_loras.is_empty() {
+        let paths = owned_loras.iter().map(|(p, _)| dstr(&p.to_string_lossy())).collect::<Vec<_>>().join(", ");
+        let weights = owned_loras.iter().map(|(_, w)| fnumber(*w)).collect::<Vec<_>>().join(", ");
+        line(&mut src, format!("lora_list = load_loras([{paths}])"));
+        line(&mut src, format!("model = apply_loras(base_model, lora_list, weights = [{weights}], require_match = false)"));
+        line(&mut src, format!("text = apply_loras(base_text, lora_list, weights = [{weights}], require_match = false)"));
+    } else {
+        line(&mut src, "model = base_model".into());
+        line(&mut src, "text = base_text".into());
+    }
+
+    line(&mut src, format!("encode_rng = make_rng(\"cuda\", seed = {actual_seed})"));
+    if has_init {
+        line(&mut src, format!("source_pixels = fit_canvas(image::to_f32(image::decode(input_image), channels = 3), {}, {}, mode = \"nearest\")", req.width, req.height));
+        let from_vae = if spec.is_unet { "vae_to_unet_latents" } else { "vae_to_dit_latents" };
+        line(&mut src, format!("image_base = {from_vae}(vae, vae_encode(vae, source_pixels, rng = encode_rng))"));
+    } else {
+        line(&mut src, format!("image_base = tensor::zeros(latent_shape(vae, width = {}, height = {}))", req.width, req.height));
+    }
+    line(&mut src, "base = image_base".into());
+
+    if has_control {
+        let cp = control_path.as_ref().unwrap();
+        let cn_family = spec.family.trim_end_matches("_inpaint");
+        line(&mut src, format!("control_model = controlnet::load({}, family = {})", dstr(&cp.to_string_lossy()), dstr(cn_family)));
+        line(&mut src, format!("control_pixels = fit_canvas(image::to_f32(image::decode(input_control), channels = 3), {}, {}, mode = \"nearest\")", req.width, req.height));
+        if is_z_control {
+            let from_vae = if spec.is_unet { "vae_to_unet_latents" } else { "vae_to_dit_latents" };
+            line(&mut src, format!("control_encoded = {from_vae}(vae, vae_encode(vae, control_pixels, rng = encode_rng, posterior = \"mode\"))"));
+            line(&mut src, "control_hint = tensor::pad(control_encoded, [0, 0, 0, 0, 0, 33 - tensor::shape(control_encoded)[2]])".into());
+        } else {
+            line(&mut src, "control_hint = control_pixels".into());
+        }
+    }
+
+    if mask_stage {
+        if has_mask {
+            line(&mut src, "mask_gray = tensor::grayscale(image::to_f32(image::decode(input_mask)), axis = 2)".into());
+            line(&mut src, format!("mask_resized = tensor::interpolate(mask_gray, size = [{}, {}], axes = [0, 1], mode = \"nearest_exact\")", req.width, req.height));
+            line(&mut src, "mask_pixels = tensor::threshold(mask_resized, threshold = 0.5)".into());
+        } else {
+            line(&mut src, format!("mask_pixels = tensor::full([{}, {}, 1, 1], 1)", req.width, req.height));
+        }
+        line(&mut src, "base_shape = tensor::shape(base)".into());
+        line(&mut src, format!("mask_scale = [math::floor({} / base_shape[0]), math::floor({} / base_shape[1])]", req.width, req.height));
+        line(&mut src, "mask_latent = tensor::max_pool2d(mask_pixels, kernel = mask_scale, stride = mask_scale)".into());
+        if spec.is_inpaint {
+            if has_init {
+                let from_vae = if spec.is_unet { "vae_to_unet_latents" } else { "vae_to_dit_latents" };
+                line(&mut src, "masked_pixels = tensor::lerp(source_pixels, 0.5, mask_pixels)".into());
+                line(&mut src, format!("masked_latent = {from_vae}(vae, vae_encode(vae, masked_pixels, rng = encode_rng))"));
+            } else {
+                line(&mut src, "masked_latent = tensor::zeros_like(base)".into());
+            }
+            line(&mut src, "inpaint_condition = tensor::concat([mask_latent, masked_latent], axis = 2)".into());
+            line(&mut src, "denoise_mask = tensor::max_pool2d(mask_latent, kernel = [3, 3], padding_before = [1, 1], padding_after = [1, 1])".into());
+        }
+    }
+
+    let strength_lit = fnumber(req.strength.clamp(0.0, 1.0));
+    let predictor_opts = format!(
+        "circular_x = {circular_x}, circular_y = {circular_y}, guidance = 3.5, prediction = \"auto\"{}",
+        if spec.is_inpaint && mask_stage { ", concat = inpaint_condition" } else { "" }
+    );
+    let control_strength = req.control_strength.unwrap_or(0.9).clamp(0.0, 2.0);
+    let control_type = req.control_type.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "auto").unwrap_or("none");
+    let apply_ctrl = |s: &mut String, var_name: &str, cond_var: &str| -> String {
+        if has_control {
+            let out = format!("{var_name}_ctrl");
+            line(s, format!("{out} = controlnet::apply({cond_var}, control_model, control_hint, strength = {}, type = {})", fnumber(control_strength), dstr(control_type)));
+            out
+        } else {
+            cond_var.to_string()
+        }
+    };
+
+    // Positive stages
+    for (i, st) in pos_local.iter().enumerate() {
+        line(&mut src, format!("pos_text_{i} = encode_prompt(text, {}, width = {}, height = {}, clip_skip = {})", dstr(&st.prompt), req.width, req.height, req.clip_skip));
+    }
+    for i in 0..pos_local.len() {
+        let cond = format!("pos_text_{i}");
+        let used = apply_ctrl(&mut src, &format!("pos_{i}"), &cond);
+        line(&mut src, format!("pos_{i} = predictor(model, {used}, {predictor_opts})"));
+    }
+    let pos_sel = switch_chain("pos_", pos_local.len(), &pos_local);
+
+    // Negative stages
+    for (i, st) in neg_local.iter().enumerate() {
+        line(&mut src, format!("neg_text_{i} = encode_prompt(text, {}, width = {}, height = {}, clip_skip = {})", dstr(&st.prompt), req.width, req.height, req.clip_skip));
+    }
+    for i in 0..neg_local.len() {
+        let base_cond = format!("neg_text_{i}");
+        let cond_ref = if spec.sdxl_zero && neg_local[i].prompt.trim().is_empty() {
+            line(&mut src, format!("neg_zero_{i} = sdxl_zero_text({base_cond})"));
+            format!("neg_zero_{i}")
+        } else {
+            base_cond
+        };
+        let used = apply_ctrl(&mut src, &format!("neg_{i}"), &cond_ref);
+        line(&mut src, format!("neg_{i} = predictor(model, {used}, {predictor_opts})"));
+    }
+    let neg_sel = switch_chain("neg_", neg_local.len(), &neg_local);
+
+    let cfg_lit = fnumber(req.cfg_scale);
+    line(&mut src, format!("guided = cfg({pos_sel}, {neg_sel}, scale = {cfg_lit})"));
+    let sched_lit = dstr(&req.scheduler);
+    line(&mut src, format!("full_sigmas = make_sigmas(guided, latent = base, steps = {}, scheduler = {sched_lit})", steps_total));
+    if has_init {
+        line(&mut src, format!("sigmas = slice_sigmas_by_strength(full_sigmas, {strength_lit})"));
+    } else {
+        line(&mut src, "sigmas = full_sigmas".into());
+    }
+
+    let method_lit = dstr(&req.sampling_method);
+    let eta = match req.sampling_method.as_str() {
+        "euler_a" | "dpm++2s_a" | "er_sde" | "euler_cfg_pp" | "euler_a_cfg_pp" | "dpm++2m_sde" | "dpm++2m_sde_bt" => 1.0,
+        _ => 0.0,
+    };
+    let batch = req.batch_count.clamp(1, 8);
+    for b in 0..batch {
+        let p = format!("b{b}_");
+        line(&mut src, format!("{p}rng = make_rng(\"cuda\", seed = {})", actual_seed.wrapping_add(b as i64)));
+        line(&mut src, format!("{p}start = add_noise(guided, base, tensor::randn_like(base, rng = {p}rng), sigma = sigmas[0])"));
+        let mask_opts = if spec.is_inpaint && mask_stage {
+            ", base = base, denoise_mask = denoise_mask"
+        } else if mask_stage {
+            ", base = base, denoise_mask = mask_latent"
+        } else {
+            ""
+        };
+        line(&mut src, format!("{p}latent = sample({p}start, sigmas, predict = guided, method = {method_lit}, rng = {p}rng, eta = {}{mask_opts})", fnumber(eta)));
+        let to_vae = if spec.is_unet { "unet_to_vae_latents" } else { "dit_to_vae_latents" };
+        line(&mut src, format!("{p}image = vae_decode(vae, {to_vae}(vae, {p}latent))"));
+        line(&mut src, format!("{p}out = image::encode({p}image, format = \"png\")"));
+    }
+    if batch == 1 {
+        src.push_str("    return b0_out\n}\n");
+    } else {
+        let fields = (0..batch).map(|i| format!("image_{i} = b{i}_out")).collect::<Vec<_>>().join(", ");
+        src.push_str(&format!("    return {{{fields}}}\n}}\n"));
+    }
+
+    Ok(ScheduledBuild::Dgl(ScheduledDgl { source: src, inputs }))
+}
+
+/// Submit a generation request to the right engine endpoint:
+/// - Non-scheduled (or single effective stage): ordinary `/sdcpp/v1/img_gen` with expanded text.
+/// - Multi-stage schedule: `/sdcpp/v1/dgl/jobs` using `switch_predictor` in one trajectory.
+pub async fn submit_generation_job(
+    cfg: &AppConfig,
+    base_url: &str,
+    client: &reqwest::Client,
+    req: &GenerateRequest,
+    actual_seed: i64,
+) -> Result<Value, String> {
+    let pos_expanded = crate::prompt_schedule::expand_wildcards(&req.prompt, actual_seed);
+    let neg_expanded = crate::prompt_schedule::expand_wildcards(&req.negative_prompt, actual_seed);
+    let pos_stages = expand_prompt_stages(&pos_expanded, req.steps);
+    let neg_stages = expand_prompt_stages(&neg_expanded, req.steps);
+    if pos_stages.len() <= 1 && neg_stages.len() <= 1 {
+        let mut static_req = req.clone();
+        static_req.prompt = pos_stages[0].prompt.clone();
+        static_req.negative_prompt = neg_stages[0].prompt.clone();
+        return submit_img_gen(client, base_url, &build_img_gen_payload(&static_req, actual_seed), 60).await;
+    }
+
+    let mf_resp = client
+        .get(format!("{base_url}/sdcpp/v1/model-files"))
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to list model files for prompt scheduling: {e}"))?;
+    let mf: Value = mf_resp.json().await.map_err(|e| format!("Invalid model-files response: {e}"))?;
+    let files = mf.get("files").and_then(Value::as_array).cloned().unwrap_or_default();
+
+    let built = match build_scheduled_dgl(cfg, req, actual_seed, &files)? {
+        ScheduledBuild::Dgl(b) => b,
+        ScheduledBuild::Static { prompt, negative_prompt } => {
+            let mut static_req = req.clone();
+            static_req.prompt = prompt;
+            static_req.negative_prompt = negative_prompt;
+            return submit_img_gen(client, base_url, &build_img_gen_payload(&static_req, actual_seed), 60).await;
+        }
+    };
+    let body = json!({
+        "source": built.source,
+        "inputs": built.inputs,
+        "preview": if req.preview == "none" { "none" } else { "proj" },
+        "preview_interval": 2,
+    });
+    let resp = client
+        .post(format!("{base_url}/sdcpp/v1/dgl/jobs"))
+        .timeout(Duration::from_secs(60))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Request to sd-server DGL endpoint failed: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    let payload: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({ "raw": text }));
+    if !status.is_success() {
+        return Err(format!(
+            "Prompt scheduling job rejected by sd-server (HTTP {status}): {}",
+            job_error(&payload).map(str::to_string).unwrap_or_else(|| payload.to_string())
+        ));
+    }
+    Ok(payload)
+}
+
+/// Extract base64 PNG strings from either an `/img_gen` result or a DGL job result.
+pub fn extract_job_image_b64s(payload: &Value) -> Vec<String> {
+    if let Some(images) = payload.pointer("/result/images").and_then(Value::as_array) {
+        if !images.is_empty() {
+            return images.iter().filter_map(|v| v.get("b64_json").and_then(Value::as_str).map(str::to_string)).collect();
+        }
+    }
+    let mut media: Vec<(u32, String)> = Vec::new();
+    if let Some(items) = payload.pointer("/result/media").and_then(Value::as_array) {
+        for (idx, m) in items.iter().enumerate() {
+            let mime = m.get("mime_type").and_then(Value::as_str).unwrap_or("");
+            if !mime.starts_with("image/") {
+                continue;
+            }
+            let Some(b64) = m.get("b64_json").and_then(Value::as_str) else { continue };
+            let name = m.get("name").and_then(Value::as_str).unwrap_or("");
+            let key = name.rsplit('_').next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(idx as u32);
+            media.push((key, b64.to_string()));
+        }
+    }
+    media.sort_by_key(|(k, _)| *k);
+    media.into_iter().map(|(_, b)| b).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dgl_source_builds_switch_chain_for_anima() {
+        let dir = std::env::temp_dir().join(format!("sngtoo-dgl-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["diff.safetensors", "llm.safetensors", "vae.safetensors"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let s = |p: &str| dir.join(p).to_string_lossy().to_string();
+        let files = vec![
+            json!({"id": "diffusion_models/diff.safetensors", "path": s("diff.safetensors"), "category": "diffusion_models"}),
+            json!({"id": "text_encoders/llm.safetensors", "path": s("llm.safetensors"), "category": "text_encoders"}),
+            json!({"id": "vae/vae.safetensors", "path": s("vae.safetensors"), "category": "vae"}),
+        ];
+        let req: GenerateRequest = serde_json::from_value(json!({
+            "prompt": "[red hair:blue hair:0.5] [glasses:12]",
+            "negativePrompt": "bad, [fog::0.5]",
+            "recipe": "anima", "modelLabel": "demo",
+            "modelSlots": {
+                "diffusion_model": "diffusion_models/diff.safetensors",
+                "llm": "text_encoders/llm.safetensors",
+                "vae": "vae/vae.safetensors"
+            },
+            "width": 512, "height": 512, "steps": 20, "cfgScale": 4.5,
+            "samplingMethod": "euler", "scheduler": "discrete", "clipSkip": -1,
+            "seed": 42, "batchCount": 2, "loras": [], "strength": 1.0, "preview": "none"
+        })).unwrap();
+        let cfg = AppConfig::default_config();
+        let ScheduledBuild::Dgl(built) = build_scheduled_dgl(&cfg, &req, 1234, &files).unwrap() else {
+            panic!("expected multi-stage DGL build");
+        };
+        assert!(built.source.contains("switch_predictor("), "{}", built.source);
+        assert!(built.source.contains("after_steps = 10"));
+        assert!(built.source.contains("pos_sel") || built.source.contains("cfg(switch_predictor("));
+        assert!(built.source.contains("image_0 = b0_out, image_1 = b1_out"));
+        assert_eq!(built.inputs.len(), 0);
+        // Balanced braces/parens outside strings is a quick sanity check on emitted source.
+        let (mut braces, mut parens) = (0i32, 0i32);
+        for line in built.source.lines() {
+            let code = line.split('"').enumerate().filter(|(i, _)| i % 2 == 0).map(|(_, s)| s).collect::<String>();
+            for ch in code.chars() {
+                match ch {
+                    '{' => braces += 1,
+                    '}' => braces -= 1,
+                    '(' => parens += 1,
+                    ')' => parens -= 1,
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!((braces, parens), (0, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mask_script_uses_f32_pixel_axes_and_mask_input() {
+        let dir = std::env::temp_dir().join(format!("sngtoo-dgl-mask-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["diff.safetensors", "llm.safetensors", "vae.safetensors"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let s = |p: &str| dir.join(p).to_string_lossy().to_string();
+        let files = vec![
+            json!({"id": "diffusion_models/diff.safetensors", "path": s("diff.safetensors")}),
+            json!({"id": "text_encoders/llm.safetensors", "path": s("llm.safetensors")}),
+            json!({"id": "vae/vae.safetensors", "path": s("vae.safetensors")}),
+        ];
+        let req: GenerateRequest = serde_json::from_value(json!({
+            "prompt": "[a:b:0.5]", "negativePrompt": "", "recipe": "anima", "modelLabel": "m",
+            "modelSlots": {"diffusion_model": "diffusion_models/diff.safetensors", "llm": "text_encoders/llm.safetensors"},
+            "width": 512, "height": 512, "steps": 12, "cfgScale": 4.5,
+            "samplingMethod": "euler", "scheduler": "discrete", "clipSkip": -1,
+            "seed": 1, "batchCount": 1, "loras": [], "initImage": "eA==", "maskImage": "eA==",
+            "strength": 0.8, "preview": "none"
+        })).unwrap();
+        let ScheduledBuild::Dgl(b) = build_scheduled_dgl(&AppConfig::default_config(), &req, 1, &files).unwrap() else { panic!() };
+        assert_eq!(b.inputs.len(), 2);
+        assert!(b.source.contains("fn main(input_image, input_mask)"), "{}", b.source);
+        assert!(b.source.contains("tensor::grayscale(image::to_f32(image::decode(input_mask)), axis = 2)"));
+        assert!(b.source.contains("axes = [0, 1]"));
+        assert!(b.source.contains("denoise_mask = mask_latent"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extracts_media_sorted_by_index() {
+        let v = json!({"result": {"media": [
+            {"name": "image_1", "mime_type": "image/png", "b64_json": "b"},
+            {"name": "image_0", "mime_type": "image/png", "b64_json": "a"}
+        ]}});
+        assert_eq!(extract_job_image_b64s(&v), vec!["a".to_string(), "b".to_string()]);
+    }
+}
