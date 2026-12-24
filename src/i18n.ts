@@ -88,7 +88,7 @@ const MESSAGES = {
   promptHelpTitle: ["Prompt tips", "提示詞輸入說明", "プロンプト入力のヒント"],
   promptHelpComments: ["Line & block comments, stripped before generation and never saved in PNG", "支援行註解與區塊註解，算圖前會自動移除，不會存進 PNG", "行・ブロックコメント対応。生成前に自動除去され PNG に残りません"],
   promptHelpWeight: ["Adjust tag emphasis, e.g. (eyes:1.2) or (blur:0.8)", "括號權重調整，例：(eyes:1.2)、(blur:0.8)", "重み付け構文：例 (eyes:1.2) / (blur:0.8)"],
-  promptHelpSchedule: ["Prompt scheduling: switch after integer step N or fraction of total steps; [to:N] adds, [from::N] removes", "排程切換詞句：整數為第 N 步後切換，小數為總步數比例；[詞:N] 為之後加入、[詞::N] 為之後移除", "プロンプト切替：整数は N ステップ後、小数は比率で切替。[語:N] で追加、[語::N] で削除"],
+  promptHelpSchedule: ["Prompt scheduling: switch after integer step N or fraction of total steps; [to:N] adds, [from::N] removes. Hires Fix uses the last-stage prompt for its second pass", "排程切換詞句：整數為第 N 步後切換，小數為總步數比例；[詞:N] 為之後加入、[詞::N] 為之後移除。Hires Fix 第二趟使用最後階段的提示詞", "プロンプト切替：整数は N ステップ後、小数は比率で切替。[語:N] で追加、[語::N] で削除。Hires Fix の2パス目は最後のプロンプトを使用"],
   promptHelpWildcard: ["Pick one option at random; the same seed always picks the same option", "隨機挑選其中一個詞句；相同種子固定選到同一個", "候補から1つをランダム選択。同じシードなら同じ候補を選択"],
   promptPlaceholderAnima: "1girl, solo, anime illustration, soft lighting…",
   promptPlaceholderSdxl: "masterpiece, best quality, 1girl, solo…",

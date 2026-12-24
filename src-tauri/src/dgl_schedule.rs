@@ -142,11 +142,121 @@ fn switch_chain(var_prefix: &str, count: usize, stages: &[LocalStage]) -> String
     expr
 }
 
+#[derive(Clone)]
+enum HiresUpscaler {
+    Latent { mode: &'static str, antialias: bool },
+    Pixels { mode: &'static str, model_path: Option<PathBuf> },
+}
+
+struct HiresPlan {
+    target_w: u32,
+    target_h: u32,
+    steps: u32,
+    scheduler_steps: u32,
+    vae_scale: u32,
+    upscale_tile_size: u32,
+    upscaler: HiresUpscaler,
+}
+
+fn vae_spatial_scale(spec: &ArchSpec) -> u32 {
+    match spec.family.as_str() {
+        "qwen_image_2_1" | "flux2" | "flux2_klein" => 16,
+        "chroma_radiance" => 1,
+        _ => 8,
+    }
+}
+
+fn align_image_dimension(size: i64, multiple: i64) -> i64 {
+    let remainder = size % multiple;
+    let rounded = size - remainder;
+    if remainder >= multiple - remainder {
+        rounded + multiple
+    } else {
+        rounded.max(multiple)
+    }
+}
+
+fn find_upscaler_model_path(cfg: &AppConfig, name: &str) -> Option<PathBuf> {
+    std::fs::read_dir(&cfg.upscaler_dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.is_file()
+                && [p.file_name(), p.file_stem()]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|s| s.to_str())
+                    .any(|s| s.eq_ignore_ascii_case(name))
+        })
+}
+
+// Mirrors sd-server's prepare_hires_program for the image recipes routed through DGL:
+// target dimensions align to the VAE spatial scale, and the second pass keeps the last
+// `steps + 1` sigmas of a `floor(steps / denoising_strength)` scheduler.
+fn plan_hires(cfg: &AppConfig, req: &GenerateRequest, spec: &ArchSpec) -> Result<Option<HiresPlan>, String> {
+    let Some(h) = req
+        .hires
+        .as_ref()
+        .filter(|h| h.enabled && !h.upscaler.trim().is_empty() && !h.upscaler.trim().eq_ignore_ascii_case("none"))
+    else {
+        return Ok(None);
+    };
+    let name = h.upscaler.trim();
+    let upscaler = match name.to_ascii_lowercase().as_str() {
+        "latent" => HiresUpscaler::Latent { mode: "bilinear", antialias: false },
+        "latent (nearest)" => HiresUpscaler::Latent { mode: "nearest", antialias: false },
+        "latent (nearest-exact)" => HiresUpscaler::Latent { mode: "nearest_exact", antialias: false },
+        "latent (antialiased)" => HiresUpscaler::Latent { mode: "bilinear", antialias: true },
+        "latent (bicubic)" => HiresUpscaler::Latent { mode: "bicubic", antialias: false },
+        "latent (bicubic antialiased)" => HiresUpscaler::Latent { mode: "bicubic", antialias: true },
+        "lanczos" => HiresUpscaler::Pixels { mode: "lanczos", model_path: None },
+        "nearest" => HiresUpscaler::Pixels { mode: "nearest", model_path: None },
+        _ => {
+            let model_path = find_upscaler_model_path(cfg, name).ok_or_else(|| {
+                format!("Unknown hires upscaler '{name}' for prompt scheduling. Pick a built-in upscaler or place the model in the upscalers folder.")
+            })?;
+            HiresUpscaler::Pixels { mode: "nearest", model_path: Some(model_path) }
+        }
+    };
+    let scale = if h.scale.is_finite() { h.scale.clamp(1.1, 4.0) } else { 1.5 };
+    let vae_scale = vae_spatial_scale(spec);
+    let multiple = vae_scale as i64;
+    let base_w = align_image_dimension(req.width as i64, multiple);
+    let base_h = align_image_dimension(req.height as i64, multiple);
+    let target_w = align_image_dimension((base_w as f64 * scale as f64).round() as i64, multiple);
+    let target_h = align_image_dimension((base_h as f64 * scale as f64).round() as i64, multiple);
+    if target_w < 1 || target_h < 1 || target_w > 16384 || target_h > 16384 {
+        return Err("Hires target dimensions for prompt scheduling must be in 1..16384.".into());
+    }
+    let steps = h.steps.clamp(1, 100);
+    let denoise = if h.denoising_strength.is_finite() { h.denoising_strength.clamp(0.1, 0.95) } else { 0.45 };
+    let raw_scheduler_steps = steps as f64 / denoise as f64;
+    if raw_scheduler_steps > 10000.0 {
+        return Err("Hires steps / denoising strength is too large for prompt scheduling.".into());
+    }
+    let mut scheduler_steps = (raw_scheduler_steps as u32).clamp(1, 10000);
+    if denoise < 1.0 && scheduler_steps == steps {
+        scheduler_steps += 1;
+    }
+    Ok(Some(HiresPlan {
+        target_w: target_w as u32,
+        target_h: target_h as u32,
+        steps,
+        scheduler_steps,
+        vae_scale,
+        upscale_tile_size: h.upscale_tile_size.clamp(64, 512),
+        upscaler,
+    }))
+}
+
+#[derive(Debug)]
 pub struct ScheduledDgl {
     pub source: String,
     pub inputs: Map<String, Value>,
 }
 
+#[derive(Debug)]
 pub enum ScheduledBuild {
     Dgl(ScheduledDgl),
     /// All executed steps collapse to one static prompt (e.g. img2img strength cuts
@@ -163,9 +273,6 @@ pub fn build_scheduled_dgl(
     let spec = arch_spec_for_recipe(&req.recipe)?;
     if !req.ref_images.is_empty() {
         return Err("Prompt scheduling with reference images is not supported yet; remove reference images or clear prompt scheduling.".into());
-    }
-    if req.hires.as_ref().is_some_and(|h| h.enabled) {
-        return Err("Prompt scheduling with Hires Fix is not supported yet; disable Hires Fix or clear prompt scheduling.".into());
     }
     if (req.recipe.eq_ignore_ascii_case("flux1-canny") || req.recipe.eq_ignore_ascii_case("flux1-depth"))
         && req.control_image.as_deref().is_some_and(|s| !s.trim().is_empty())
@@ -261,6 +368,7 @@ pub fn build_scheduled_dgl(
             negative_prompt: neg_local[0].prompt.clone(),
         });
     }
+    let hires = plan_hires(cfg, req, &spec)?;
 
     let mut src = String::from("# version: 0.0.0\n\n");
     if spec.sdxl_zero {
@@ -343,6 +451,18 @@ pub fn build_scheduled_dgl(
             line(&mut src, "control_hint = control_pixels".into());
         }
     }
+    if has_control {
+        if let Some(hp) = hires.as_ref() {
+            line(&mut src, format!("hires_control_pixels = fit_canvas(image::to_f32(image::decode(input_control), channels = 3), {}, {}, mode = \"nearest\")", hp.target_w, hp.target_h));
+            if is_z_control {
+                let from_vae = if spec.is_unet { "vae_to_unet_latents" } else { "vae_to_dit_latents" };
+                line(&mut src, format!("hires_control_encoded = {from_vae}(vae, vae_encode(vae, hires_control_pixels, rng = encode_rng, posterior = \"mode\"))"));
+                line(&mut src, "hires_control_hint = tensor::pad(hires_control_encoded, [0, 0, 0, 0, 0, 33 - tensor::shape(hires_control_encoded)[2]])".into());
+            } else {
+                line(&mut src, "hires_control_hint = hires_control_pixels".into());
+            }
+        }
+    }
 
     if mask_stage {
         if has_mask {
@@ -367,10 +487,20 @@ pub fn build_scheduled_dgl(
             line(&mut src, "denoise_mask = tensor::max_pool2d(mask_latent, kernel = [3, 3], padding_before = [1, 1], padding_after = [1, 1])".into());
         }
     }
+    if spec.is_inpaint && mask_stage {
+        if let Some(hp) = hires.as_ref() {
+            let (lw, lh) = (hp.target_w / hp.vae_scale, hp.target_h / hp.vae_scale);
+            line(&mut src, format!("hires_inpaint_condition = tensor::interpolate(inpaint_condition, size = [{lw}, {lh}])"));
+        }
+    }
 
     let predictor_opts = format!(
         "circular_x = {circular_x}, circular_y = {circular_y}, guidance = 3.5, prediction = \"auto\"{}",
         if spec.is_inpaint && mask_stage { ", concat = inpaint_condition" } else { "" }
+    );
+    let hires_predictor_opts = format!(
+        "circular_x = {circular_x}, circular_y = {circular_y}, guidance = 3.5, prediction = \"auto\"{}",
+        if spec.is_inpaint && mask_stage { ", concat = hires_inpaint_condition" } else { "" }
     );
     let control_strength = req.control_strength.unwrap_or(0.9).clamp(0.0, 2.0);
     let control_type = req.control_type.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "auto").unwrap_or("none");
@@ -414,6 +544,33 @@ pub fn build_scheduled_dgl(
 
     let cfg_lit = fnumber(req.cfg_scale);
     line(&mut src, format!("guided = cfg({pos_sel}, {neg_sel}, scale = {cfg_lit})"));
+    if let Some(hp) = hires.as_ref() {
+        let last_pos_text = format!("pos_text_{}", pos_local.len() - 1);
+        let last_neg_idx = neg_local.len() - 1;
+        let last_neg_cond = if spec.sdxl_zero && neg_local[last_neg_idx].prompt.trim().is_empty() {
+            format!("neg_zero_{last_neg_idx}")
+        } else {
+            format!("neg_text_{last_neg_idx}")
+        };
+        let pos_cond = if has_control {
+            line(&mut src, format!("hires_controlled_pos = controlnet::apply({last_pos_text}, control_model, hires_control_hint, strength = {}, type = {})", fnumber(control_strength), dstr(control_type)));
+            "hires_controlled_pos".to_string()
+        } else {
+            last_pos_text
+        };
+        let neg_cond = if has_control {
+            line(&mut src, format!("hires_controlled_neg = controlnet::apply({last_neg_cond}, control_model, hires_control_hint, strength = {}, type = {})", fnumber(control_strength), dstr(control_type)));
+            "hires_controlled_neg".to_string()
+        } else {
+            last_neg_cond
+        };
+        line(&mut src, format!("hires_pos = predictor(model, {pos_cond}, {hires_predictor_opts})"));
+        line(&mut src, format!("hires_neg = predictor(model, {neg_cond}, {hires_predictor_opts})"));
+        line(&mut src, format!("hires_guided = cfg(hires_pos, hires_neg, scale = {cfg_lit})"));
+        if let HiresUpscaler::Pixels { model_path: Some(path), .. } = &hp.upscaler {
+            line(&mut src, format!("hires_upscaler_model = load_upscaler({}, tile_size = {})", dstr(&path.to_string_lossy()), hp.upscale_tile_size));
+        }
+    }
     let sched_lit = dstr(&req.scheduler);
     line(&mut src, format!("full_sigmas = make_sigmas(guided, latent = base, steps = {}, scheduler = {sched_lit})", steps_total));
     if has_init {
@@ -428,9 +585,12 @@ pub fn build_scheduled_dgl(
         _ => 0.0,
     };
     let batch = req.batch_count.clamp(1, 8);
+    let to_vae = if spec.is_unet { "unet_to_vae_latents" } else { "dit_to_vae_latents" };
+    let from_vae = if spec.is_unet { "vae_to_unet_latents" } else { "vae_to_dit_latents" };
     for b in 0..batch {
         let p = format!("b{b}_");
-        line(&mut src, format!("{p}rng = make_rng(\"cuda\", seed = {})", actual_seed.wrapping_add(b as i64)));
+        let seed = actual_seed.wrapping_add(b as i64);
+        line(&mut src, format!("{p}rng = make_rng(\"cuda\", seed = {seed})"));
         line(&mut src, format!("{p}start = add_noise(guided, base, tensor::randn_like(base, rng = {p}rng), sigma = sigmas[0])"));
         let mask_opts = if spec.is_inpaint && mask_stage {
             ", base = base, denoise_mask = denoise_mask"
@@ -440,8 +600,42 @@ pub fn build_scheduled_dgl(
             ""
         };
         line(&mut src, format!("{p}latent = sample({p}start, sigmas, predict = guided, method = {method_lit}, rng = {p}rng, eta = {}{mask_opts})", fnumber(eta)));
-        let to_vae = if spec.is_unet { "unet_to_vae_latents" } else { "dit_to_vae_latents" };
-        line(&mut src, format!("{p}image = vae_decode(vae, {to_vae}(vae, {p}latent))"));
+        if let Some(hp) = hires.as_ref() {
+            let hr = format!("{p}hires_rng");
+            let hb = format!("{p}hires_base");
+            line(&mut src, format!("{hr} = make_rng(\"cuda\", seed = {seed})"));
+            match &hp.upscaler {
+                HiresUpscaler::Latent { mode, antialias } => {
+                    let (lw, lh) = (hp.target_w / hp.vae_scale, hp.target_h / hp.vae_scale);
+                    line(&mut src, format!("{hb} = tensor::interpolate({p}latent, size = [{lw}, {lh}], mode = {}, antialias = {antialias})", dstr(mode)));
+                }
+                HiresUpscaler::Pixels { mode, model_path } => {
+                    line(&mut src, format!("{p}hires_pixels = vae_decode(vae, {to_vae}(vae, {p}latent), dtype = \"f32\")"));
+                    if model_path.is_some() {
+                        line(&mut src, format!("{p}hires_upscaled = upscale(hires_upscaler_model, image::to_u8({p}hires_pixels))"));
+                        line(&mut src, format!("{p}hires_resized = image::to_f32(tensor::interpolate({p}hires_upscaled, size = [{}, {}], axes = [1, 2], mode = {}), channels = 3)", hp.target_w, hp.target_h, dstr(mode)));
+                    } else {
+                        line(&mut src, format!("{p}hires_resized = tensor::interpolate({p}hires_pixels, size = [{}, {}], mode = {})", hp.target_w, hp.target_h, dstr(mode)));
+                    }
+                    line(&mut src, format!("{p}hires_encoded = vae_encode(vae, {p}hires_resized, rng = {hr})"));
+                    line(&mut src, format!("{hb} = {from_vae}(vae, {p}hires_encoded)"));
+                }
+            }
+            if mask_stage {
+                line(&mut src, format!("{p}hires_mask = tensor::interpolate(mask_latent, size = tensor::shape({hb})[:2], mode = \"nearest_max\")"));
+            }
+            line(&mut src, format!("{p}hires_schedule = make_sigmas(hires_guided, latent = {hb}, steps = {}, scheduler = {sched_lit})", hp.scheduler_steps));
+            line(&mut src, format!("{p}hires_sigmas = {p}hires_schedule[-({} + 1):]", hp.steps));
+            line(&mut src, format!("{p}hires_start = add_noise(hires_guided, {hb}, tensor::randn_like({hb}, rng = {hr}), sigma = {p}hires_sigmas[0])"));
+            let hires_mask_opts = if mask_stage {
+                format!(", base = {hb}, denoise_mask = {p}hires_mask")
+            } else {
+                String::new()
+            };
+            line(&mut src, format!("{p}hires_latent = sample({p}hires_start, {p}hires_sigmas, predict = hires_guided, method = {method_lit}, rng = {hr}, eta = {}{hires_mask_opts})", fnumber(eta)));
+        }
+        let final_latent = if hires.is_some() { format!("{p}hires_latent") } else { format!("{p}latent") };
+        line(&mut src, format!("{p}image = vae_decode(vae, {to_vae}(vae, {final_latent}))"));
         line(&mut src, format!("{p}out = image::encode({p}image, format = \"png\")"));
     }
     if batch == 1 {
@@ -724,6 +918,80 @@ mod tests {
         assert!(b.source.contains("tensor::grayscale(image::to_f32(image::decode(input_mask)), axis = 2)"));
         assert!(b.source.contains("axes = [0, 1]"));
         assert!(b.source.contains("denoise_mask = mask_latent"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hires_uses_final_stage_prompt_and_builds_second_pass() {
+        let dir = std::env::temp_dir().join(format!("sngtoo-dgl-hires-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["diff.safetensors", "llm.safetensors", "vae.safetensors"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let s = |p: &str| dir.join(p).to_string_lossy().to_string();
+        let files = vec![
+            json!({"id": "diffusion_models/diff.safetensors", "path": s("diff.safetensors"), "category": "diffusion_models"}),
+            json!({"id": "text_encoders/llm.safetensors", "path": s("llm.safetensors"), "category": "text_encoders"}),
+            json!({"id": "vae/vae.safetensors", "path": s("vae.safetensors"), "category": "vae"}),
+        ];
+        let req: GenerateRequest = serde_json::from_value(json!({
+            "prompt": "1girl, [red hair:blue hair:0.5]",
+            "negativePrompt": "lowres",
+            "recipe": "anima", "modelLabel": "demo",
+            "modelSlots": {
+                "diffusion_model": "diffusion_models/diff.safetensors",
+                "llm": "text_encoders/llm.safetensors",
+                "vae": "vae/vae.safetensors"
+            },
+            "width": 512, "height": 512, "steps": 10, "cfgScale": 4.5,
+            "samplingMethod": "euler", "scheduler": "discrete", "clipSkip": -1,
+            "seed": 42, "batchCount": 1, "loras": [], "strength": 1.0, "preview": "none",
+            "hires": {"enabled": true, "upscaler": "Latent", "scale": 1.5, "steps": 4, "denoisingStrength": 0.45, "upscaleTileSize": 128}
+        })).unwrap();
+        let ScheduledBuild::Dgl(built) = build_scheduled_dgl(&AppConfig::default_config(), &req, 1234, &files).unwrap() else {
+            panic!("expected DGL build");
+        };
+        let src = &built.source;
+        assert!(src.contains("hires_pos = predictor(model, pos_text_1, "), "{src}");
+        assert!(src.contains("hires_neg = predictor(model, neg_text_0, "), "{src}");
+        assert!(src.contains("hires_guided = cfg(hires_pos, hires_neg, scale = 4.5)"), "{src}");
+        assert!(src.contains("b0_hires_base = tensor::interpolate(b0_latent, size = [96, 96], mode = \"bilinear\", antialias = false)"), "{src}");
+        assert!(src.contains("b0_hires_schedule = make_sigmas(hires_guided, latent = b0_hires_base, steps = 8, scheduler = \"discrete\")"), "{src}");
+        assert!(src.contains("b0_hires_sigmas = b0_hires_schedule[-(4 + 1):]"), "{src}");
+        assert!(src.contains("b0_hires_latent = sample(b0_hires_start, b0_hires_sigmas, predict = hires_guided, method = \"euler\""), "{src}");
+        assert!(src.contains("b0_image = vae_decode(vae, dit_to_vae_latents(vae, b0_hires_latent))"), "{src}");
+        assert_eq!(built.inputs.len(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hires_rejects_unknown_upscaler() {
+        let dir = std::env::temp_dir().join(format!("sngtoo-dgl-hires-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["diff.safetensors", "llm.safetensors", "vae.safetensors"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let s = |p: &str| dir.join(p).to_string_lossy().to_string();
+        let files = vec![
+            json!({"id": "diffusion_models/diff.safetensors", "path": s("diff.safetensors")}),
+            json!({"id": "text_encoders/llm.safetensors", "path": s("llm.safetensors")}),
+            json!({"id": "vae/vae.safetensors", "path": s("vae.safetensors")}),
+        ];
+        let req: GenerateRequest = serde_json::from_value(json!({
+            "prompt": "1girl, [red hair:blue hair:0.5]",
+            "negativePrompt": "", "recipe": "anima", "modelLabel": "demo",
+            "modelSlots": {
+                "diffusion_model": "diffusion_models/diff.safetensors",
+                "llm": "text_encoders/llm.safetensors",
+                "vae": "vae/vae.safetensors"
+            },
+            "width": 512, "height": 512, "steps": 10, "cfgScale": 4.5,
+            "samplingMethod": "euler", "scheduler": "discrete", "clipSkip": -1,
+            "seed": 42, "batchCount": 1, "loras": [], "strength": 1.0, "preview": "none",
+            "hires": {"enabled": true, "upscaler": "NoSuchUpscaler", "scale": 1.5, "steps": 4, "denoisingStrength": 0.45, "upscaleTileSize": 128}
+        })).unwrap();
+        let err = build_scheduled_dgl(&AppConfig::default_config(), &req, 1234, &files).unwrap_err();
+        assert!(err.contains("Unknown hires upscaler 'NoSuchUpscaler'"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
