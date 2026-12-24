@@ -400,7 +400,7 @@ try {
 
   const modelUpscaler = realCfg.upscalerDir && existsSync(realCfg.upscalerDir)
     ? readdirSync(realCfg.upscalerDir)
-      .map((f) => f.replace(/\.(pth|safetensors|ckpt)$/i, ""))
+      .map((f) => f.replace(/\.(pth|safetensors|pt|gguf)$/i, ""))
       .find((name) => ["4x-AnimeSharp", "RealESRGAN_x2", "ESRGAN_4x", "RealESRGAN_x4"].includes(name))
     : null;
   if (modelUpscaler) {
