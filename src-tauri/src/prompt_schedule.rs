@@ -472,10 +472,11 @@ mod tests {
     #[test]
     fn localize_maps_img2img_strength_offset() {
         let st = expand_prompt_stages("[a:b:4] tail", 10);
-        // strength = 0.5 on 10 steps -> retained = 6 sigmas -> 5 local steps, global offset = 5.
-        let local = localize_stages(&st, 5, 5);
-        // Global steps 6..10 are all in stage 2 (b), so no local switch remains.
-        assert_eq!(local, vec![LocalStage { after_steps: 5, prompt: "b tail".into() }]);
+        // strength = 0.5 on 10 steps -> DGL retained = floor(5)+1 = 6 local steps (7 sigmas),
+        // global offset = 10 - 6 = 4, so local step 1 maps to global step 5.
+        let local = localize_stages(&st, 4, 6);
+        // Global steps 5..10 are all in stage 2 (b), so no local switch remains.
+        assert_eq!(local, vec![LocalStage { after_steps: 6, prompt: "b tail".into() }]);
         let local2 = localize_stages(&st, 2, 5); // global steps 3..7 -> a tail for 3..4, b tail for 5..7
         assert_eq!(local2, vec![
             LocalStage { after_steps: 2, prompt: "a tail".into() },

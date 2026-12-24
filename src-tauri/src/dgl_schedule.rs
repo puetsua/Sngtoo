@@ -167,10 +167,10 @@ pub fn build_scheduled_dgl(
     if req.hires.as_ref().is_some_and(|h| h.enabled) {
         return Err("Prompt scheduling with Hires Fix is not supported yet; disable Hires Fix or clear prompt scheduling.".into());
     }
-    if req.recipe.eq_ignore_ascii_case("flux1-canny") || req.recipe.eq_ignore_ascii_case("flux1-depth") {
-        if req.control_image.as_deref().is_some_and(|s| !s.trim().is_empty()) {
-            return Err("Prompt scheduling with native Flux Control is not supported yet; use an external ControlNet model or clear prompt scheduling.".into());
-        }
+    if (req.recipe.eq_ignore_ascii_case("flux1-canny") || req.recipe.eq_ignore_ascii_case("flux1-depth"))
+        && req.control_image.as_deref().is_some_and(|s| !s.trim().is_empty())
+    {
+        return Err("Prompt scheduling with native Flux Control is not supported yet; use an external ControlNet model or clear prompt scheduling.".into());
     }
     if req.mask_image.as_deref().is_some_and(|s| !s.trim().is_empty()) && req.init_image.as_deref().is_none_or(|s| s.trim().is_empty()) {
         return Err("mask_image requires init_image".into());
@@ -189,6 +189,7 @@ pub fn build_scheduled_dgl(
         .or_else(|| resolve_slot("t5xxl"))
         .or_else(|| resolve_slot("clip_g"))
         .ok_or_else(|| "Could not resolve a text encoder for prompt scheduling.".to_string())?;
+    let has_separate_vae = resolve_slot("vae").is_some();
     let vae_path = resolve_slot("vae").unwrap_or_else(|| primary.clone());
 
     let mut te_extra_args = String::new();
@@ -235,11 +236,11 @@ pub fn build_scheduled_dgl(
     let steps_total = req.steps.clamp(1, 150);
     let (local_steps, offset) = if has_init {
         let strength = req.strength.clamp(0.0, 1.0) as f64;
-        let retained = ((steps_total as f64 * strength).floor() as u32).saturating_add(1).min(steps_total);
-        // Mirrors slice_sigmas_by_strength: retained sigmas yield retained - 1 local steps.
-        let local_steps = retained.saturating_sub(1).max(1);
-        let effective_retained = (local_steps + 1).min(steps_total);
-        (local_steps, steps_total.saturating_sub(effective_retained))
+        // Upstream slice_sigmas_by_strength slices `sigmas[steps - retained:]` where
+        // `retained = min(floor(steps*strength) + 1, steps)` is the number of local steps
+        // (the returned sigma tensor has `retained + 1` entries, hence `retained` intervals).
+        let retained_steps = ((steps_total as f64 * strength).floor() as u32).saturating_add(1).min(steps_total).max(1);
+        (retained_steps, steps_total.saturating_sub(retained_steps))
     } else {
         (steps_total, 0)
     };
@@ -295,7 +296,7 @@ pub fn build_scheduled_dgl(
     let fam_lit = dstr(&spec.family);
     line(&mut src, format!("base_model = {}({}, family = {fam_lit})", spec.model_loader, dstr(&primary.to_string_lossy())));
     line(&mut src, format!("base_text = load_text_encoder({}, family = {fam_lit}{te_extra_args})", dstr(&text_path.to_string_lossy())));
-    let vae_conv = if spec.is_unet && spec.family.starts_with("sdxl") { ", conv_scale = 0.03125" } else { "" };
+    let vae_conv = if spec.is_unet && spec.family.starts_with("sdxl") && !has_separate_vae { ", conv_scale = 0.03125" } else { "" };
     line(&mut src, format!("vae = load_vae({}, family = {fam_lit}{vae_conv})", dstr(&vae_path.to_string_lossy())));
 
     let mut owned_loras: Vec<(PathBuf, f32)> = Vec::new();
@@ -395,9 +396,9 @@ pub fn build_scheduled_dgl(
     for (i, st) in neg_local.iter().enumerate() {
         line(&mut src, format!("neg_text_{i} = encode_prompt(text, {}, width = {}, height = {}, clip_skip = {})", dstr(&st.prompt), req.width, req.height, req.clip_skip));
     }
-    for i in 0..neg_local.len() {
+    for (i, st) in neg_local.iter().enumerate() {
         let base_cond = format!("neg_text_{i}");
-        let cond_ref = if spec.sdxl_zero && neg_local[i].prompt.trim().is_empty() {
+        let cond_ref = if spec.sdxl_zero && st.prompt.trim().is_empty() {
             line(&mut src, format!("neg_zero_{i} = sdxl_zero_text({base_cond})"));
             format!("neg_zero_{i}")
         } else {
@@ -592,6 +593,73 @@ mod tests {
             }
         }
         assert_eq!((braces, parens), (0, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn img2img_late_switch_uses_exact_retained_local_steps() {
+        let dir = std::env::temp_dir().join(format!("sngtoo-dgl-i2i-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("diff.safetensors"), b"x").unwrap();
+        let dp = dir.join("diff.safetensors").to_string_lossy().to_string();
+        let llm_p = dir.join("llm.safetensors");
+        std::fs::write(&llm_p, b"x").unwrap();
+        let files2 = vec![
+            json!({"id": "diffusion_models/diff.safetensors", "path": dp}),
+            json!({"id": "llm.safetensors", "path": llm_p.to_string_lossy().to_string()}),
+        ];
+        // steps=10, strength=0.65 -> retained_steps = floor(6.5)+1 = 7 local steps,
+        // offset = 10 - 7 = 3 -> global steps 4..10; boundary 9 maps to local after_steps = 6.
+        let req: GenerateRequest = serde_json::from_value(json!({
+            "prompt": "[red hair:blue hair:9]", "negativePrompt": "", "recipe": "anima", "modelLabel": "m",
+            "modelSlots": {"diffusion_model": "diffusion_models/diff.safetensors", "llm": "llm.safetensors"},
+            "width": 512, "height": 512, "steps": 10, "cfgScale": 4.5,
+            "samplingMethod": "euler", "scheduler": "discrete", "clipSkip": -1,
+            "seed": 1, "batchCount": 1, "loras": [], "initImage": "eA==",
+            "strength": 0.65, "preview": "none"
+        })).unwrap();
+
+        let res = build_scheduled_dgl(&AppConfig::default_config(), &req, 1, &files2).unwrap();
+        let ScheduledBuild::Dgl(b) = res else { panic!("expected DGL switch for boundary inside retained window"); };
+        assert!(b.source.contains("switch_predictor(") && b.source.contains("after_steps = 6"), "{}", b.source);
+
+        // Low strength (0.05 -> retained_steps = 1, offset = 9) maps local step 1 to global step 10,
+        // which is after boundary 9 -> selects `b`. (Boundary 10 would still select `a`.)
+        let mut req_low = req.clone();
+        req_low.prompt = "[a:b:9]".into();
+        req_low.strength = 0.05;
+        let low = build_scheduled_dgl(&AppConfig::default_config(), &req_low, 1, &files2).unwrap();
+        assert!(matches!(low, ScheduledBuild::Static { ref prompt, .. } if prompt == "b"),
+            "global step 10 must select `b`: expected single static stage b");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sdxl_vae_conv_scale_only_for_embedded_vae() {
+        let dir = std::env::temp_dir().join(format!("sngtoo-dgl-vae-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["ckpt.safetensors", "vae.safetensors"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let s = |n: &str| dir.join(n).to_string_lossy().to_string();
+        let files = vec![
+            json!({"id": "checkpoints/ckpt.safetensors", "path": s("ckpt.safetensors")}),
+            json!({"id": "vae/vae.safetensors", "path": s("vae.safetensors")}),
+        ];
+        let mut req: GenerateRequest = serde_json::from_value(json!({
+            "prompt": "[red:blue:0.5]", "negativePrompt": "", "recipe": "sdxl-checkpoint", "modelLabel": "m",
+            "modelSlots": {"model": "checkpoints/ckpt.safetensors"},
+            "width": 512, "height": 512, "steps": 10, "cfgScale": 5.5,
+            "samplingMethod": "euler_a", "scheduler": "karras", "clipSkip": 2,
+            "seed": 1, "batchCount": 1, "loras": [], "strength": 1.0, "preview": "none"
+        })).unwrap();
+        let ScheduledBuild::Dgl(embedded) = build_scheduled_dgl(&AppConfig::default_config(), &req, 1, &files).unwrap() else { panic!() };
+        assert!(embedded.source.contains("conv_scale = 0.03125"));
+
+        req.model_slots.insert("vae".into(), "vae/vae.safetensors".into());
+        let ScheduledBuild::Dgl(separate) = build_scheduled_dgl(&AppConfig::default_config(), &req, 1, &files).unwrap() else { panic!() };
+        assert!(!separate.source.contains("conv_scale = 0.03125"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
