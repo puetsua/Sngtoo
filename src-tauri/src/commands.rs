@@ -5,7 +5,7 @@ use crate::detailer::{
 };
 use crate::engine::{ensure_engine_circular_mode, start_engine, stop_engine, EngineState, ServerStatus};
 use crate::pipeline::{
-    attach_detected_arch, build_img_gen_payload, resolve_seed, run_refine_pipeline, save_png_and_meta, submit_img_gen,
+    attach_detected_arch, resolve_seed, run_refine_pipeline, save_png_and_meta,
     GalleryItem, GenerateRequest, GenerationMeta, LoraSelection, PromptLayer, RefineParams,
 };
 use crate::project::{
@@ -393,7 +393,7 @@ pub async fn submit_generation(state: State<'_, AppState>, mut req: GenerateRequ
     ensure_engine_circular_mode(&state.engine, &cfg, &state.client, &req.circular_mode).await?;
     let base = engine_base_url(&state).await?;
     let actual_seed = resolve_seed(req.seed);
-    let payload = submit_img_gen(&state.client, &base, &build_img_gen_payload(&req, actual_seed), 120).await?;
+    let payload = crate::dgl_schedule::submit_generation_job(&cfg, &base, &state.client, &req, actual_seed).await?;
 
     let Some(job_id) = payload.get("id").and_then(Value::as_str) else {
         return Err("sd-server accepted the generation request but returned no job id; the job cannot be tracked. Restart the engine and try again.".into());
@@ -440,15 +440,11 @@ pub async fn poll_job(state: State<'_, AppState>, job_id: String) -> Result<Poll
         if let (Some(m), Some(s), Some(c)) = (meta.as_mut(), raw.get("started").and_then(Value::as_u64), raw.get("completed").and_then(Value::as_u64)) {
             if c >= s { m.elapsed_ms = Some(c - s); }
         }
-        let images = raw.pointer("/result/images").and_then(Value::as_array);
-        if images.is_none_or(|a| a.is_empty()) {
+        let images = crate::dgl_schedule::extract_job_image_b64s(&raw);
+        if images.is_empty() {
             save_errors.push("Generation completed with no images".into());
         }
-        for (idx, img) in images.into_iter().flatten().enumerate() {
-            let Some(b64) = img.get("b64_json").and_then(Value::as_str) else {
-                save_errors.push(format!("Image {idx}: missing image data"));
-                continue;
-            };
+        for (idx, b64) in images.iter().enumerate() {
             let bytes = match base64::engine::general_purpose::STANDARD.decode(b64) {
                 Ok(b) => b,
                 Err(e) => { save_errors.push(format!("Image {idx}: failed to decode: {e}")); continue; }

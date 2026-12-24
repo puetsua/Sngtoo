@@ -493,8 +493,12 @@ async fn run_crop_img2img(
         .filter(|(_, v)| !v.trim().is_empty())
         .map(|(k, v)| (k.clone(), Value::String(v.clone())))
         .collect();
+    // Auxiliary crop passes run on /img_gen with a short step count; collapse any prompt
+    // schedule to its final stage text so `[from:to:when]` never reaches attention parsing raw.
+    let static_prompt = crate::prompt_schedule::final_stage_prompt(&crate::prompt_schedule::expand_wildcards(prompt, seed), steps);
+    let static_neg = crate::prompt_schedule::final_stage_prompt(&crate::prompt_schedule::expand_wildcards(ctx.negative_prompt, seed), steps);
     let mut body = json!({
-        "prompt": prompt, "negative_prompt": ctx.negative_prompt,
+        "prompt": static_prompt, "negative_prompt": static_neg,
         "width": crop_size, "height": crop_size, "seed": seed, "batch_count": 1,
         "init_image": crop_b64, "strength": strength, "embed_image_metadata": false,
         "lora": ctx.loras, "preview": "none", "output_format": "png", "output_compression": 100,
