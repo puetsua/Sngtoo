@@ -2000,7 +2000,7 @@ export default function App() {
       <div data-crop-spotlight={b.kind} data-crop-spotlight-mode={maskUrl ? "mask" : "bbox"} aria-hidden className="pointer-events-none absolute overflow-hidden" style={imageRect}>
         {maskUrl ? (
           <>
-            <div className="absolute inset-0 bg-black" style={{ opacity: dim }} />
+            <div className="absolute inset-0 bg-scrim" />
             {imageSrc && (
               <div className="absolute overflow-hidden" style={{ left: cropLeft, top: cropTop, width: b.width, height: b.height, WebkitMaskImage: maskUrl, maskImage: maskUrl, WebkitMaskSize: "100% 100%", maskSize: "100% 100%", WebkitMaskRepeat: "no-repeat", maskRepeat: "no-repeat" }}>
                 <img src={imageSrc} alt="" draggable={false} className="pointer-events-none absolute max-w-none select-none" style={{ left: -cropLeft, top: -cropTop, width: imageRect.width, height: imageRect.height }} />
@@ -2009,7 +2009,7 @@ export default function App() {
           </>
         ) : (
           <>
-            {dimRects.map((r, i) => <div key={i} className="absolute bg-black" style={{ ...r, opacity: dim }} />)}
+            {dimRects.map((r, i) => <div key={i} className="absolute bg-scrim" style={r} />)}
             <div className="absolute" style={{ left: cropLeft, top: cropTop, width: b.width, height: b.height }}>
               {edges.map((e, i) => <div key={i} className={`absolute ${e.cls}`} style={e.style} />)}
             </div>

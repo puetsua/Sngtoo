@@ -39,15 +39,12 @@ cache, then removes it on exit.
 
 | Script | npm script | Coverage |
 |---|---|---|
+| `scripts/e2e-welcome-screen.mjs` | `npm run e2e:welcome` | Welcome screen on launch: no tabs, recent `.sngtoo` list, File/Help menu bar, File menu Save/Save As disabled + Settings entry, Settings startup toggle, opening a recent file into the full workspace menu bar, closing back to welcome, New file / Ctrl+N, Ctrl+Shift+T reopen, document-only shortcuts ignored |
 | `scripts/e2e-settings-dev-build.mjs` | `npm run e2e:settings` | About tab on a dev build: `get_build_info` isDev/version/hash, dev updates-disabled note, no check-update button |
 | `scripts/e2e-settings-general.mjs` | `npm run e2e:settings-general` | Settings → General / Paths / Engine: field values, template tokens, add model dir + restart prompt, engine toggles/port/extra flags persisted to `sngtoo.json`, reopened UI state, TAESD/detailer/preprocessor guidance |
 | `scripts/e2e-lora-browser.mjs` | `npm run e2e:lora` | LoRA Browser: index scan, search by trigger/folder, favorites/recent/base-model filters, custom cover + reset, copy-trigger feedback, favorite toggle, staged selection + Done |
 | `scripts/e2e-taesd-settings.mjs` | `npm run e2e:taesd` | TAESD preview mode hint (`vae_approx/`, Settings → Paths), Settings → Paths status/installed state/download guidance/Open folder, `get_taesd_models` catalog, unknown-id rejection |
 | `scripts/e2e-mcp-workspace.mjs` | `npm run e2e:mcp` | Embedded MCP server: initialize/ping, 9-tool `tools/list`, MCP modal + Settings MCP tab, `get_workspace_state`, `set_prompt` (text + layers), `set_loras` replace/update/clear, `set_generation_params`, validation errors, `get_engine_status`, `list_gallery`, no-document error path |
-
-`scripts/e2e-welcome-screen.mjs` (`npm run e2e:welcome`) predates the unified
-menu bar and is not in the offline suite; run it manually after updating its
-copy expectations.
 
 ## Live generation E2E (manual, GPU + model required)
 
@@ -87,9 +84,10 @@ syntax-only prompt help (plus `{a|b}` seeded wildcards), DGL `switch_predictor` 
 timing sensitivity, `[from:to:0]` static expansion, negative-prompt schedules,
 LoRA loading in DGL mode, SDXL `batch_count=2` seeds and embedded PNG metadata,
 img2img (including switches outside the strength window), ControlNet hints, masked inpaint on a
-standard checkpoint, and MCP `generate_image` txt2img/img2img. Scheduled runs
-currently route to DGL and return a clear error when combined with Hires Fix or
-`ref_images` reference-image inputs.
+standard checkpoint, Hires Fix (Latent and Lanczos upscalers, using the final-stage `to`
+prompt for the second pass), and MCP `generate_image` txt2img/img2img. Scheduled runs
+currently route to DGL and return a clear error when combined with `ref_images`
+reference-image inputs.
 
 ## Existing scripts
 

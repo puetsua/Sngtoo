@@ -4,7 +4,7 @@
 // NOT run in CI: needs model weights, GPU, and the debug app binary.
 // Prerequisites mirror scripts/e2e-generation.mjs plus no other Sngtoo instance running.
 // Usage: node scripts/e2e-prompt-scheduling.mjs
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import zlib from "node:zlib";
 import {
@@ -357,8 +357,62 @@ try {
       steps: 8, seed: 55555,
     }));
     app.check("ControlNet + scheduled prompt completes via DGL", Boolean(cnItem?.filePath && existsSync(cnItem.filePath) && cnItem.meta?.prompt === cnPrompt), cnItem?.fileName);
+    const [cnHiresItem] = await runJob(baseReq({
+      prompt: cnPrompt, recipe: "sdxl-checkpoint", modelLabel: "sdxl-cn-e2e",
+      modelSlots: { model: sdxlModel, control_net: cnEntry.id },
+      cfgScale: 5.5, samplingMethod: "euler_a", scheduler: "karras", clipSkip: 2,
+      controlImage: initDataUrl, controlStrength: 0.8, controlType: cnType,
+      steps: 8, seed: 55556,
+      hires: { enabled: true, upscaler: "Latent", scale: 1.45, steps: 3, denoisingStrength: 0.45, upscaleTileSize: 128 },
+    }));
+    app.check("ControlNet + scheduled prompt + Hires Fix completes via DGL at 768x768",
+      Boolean(cnHiresItem?.filePath && existsSync(cnHiresItem.filePath) && cnHiresItem.meta?.prompt === cnPrompt && cnHiresItem.meta?.width === 768 && cnHiresItem.meta?.height === 768),
+      JSON.stringify({ file: cnHiresItem?.fileName, w: cnHiresItem?.meta?.width, h: cnHiresItem?.meta?.height }));
   } else {
     app.check("ControlNet model present for optional live check (skipped: none installed)", true);
+  }
+
+  // 6c. Hires Fix + scheduled prompt: DGL main pass, then a hires pass using the final-stage prompt.
+  const hiresPrompt = "1girl, solo, simple background, [red hair:blue hair:0.5]";
+  const hiresOpts = { enabled: true, upscaler: "Latent", scale: 1.5, steps: 3, denoisingStrength: 0.45, upscaleTileSize: 128 };
+  const hiresItems = await runJob(baseReq({
+    prompt: hiresPrompt, steps: 8, seed: 31337, batchCount: 2, hires: hiresOpts,
+  }));
+  const hiresItem = hiresItems[0];
+  app.check("scheduled txt2img + Hires Fix completes on DGL with batch 2 output at 768x768",
+    hiresItems.length === 2 &&
+      hiresItems.every((it, i) => it.meta?.width === 768 && it.meta?.height === 768 && it.meta?.baseWidth === 512 && it.meta?.baseHeight === 512 && it.meta?.seed === 31337 + i) &&
+      hiresItems.every((it) => existsSync(it.filePath) && statSync(it.filePath).size > 5000),
+    JSON.stringify(hiresItems.map((it) => ({ seed: it.meta?.seed, w: it.meta?.width, h: it.meta?.height, baseW: it.meta?.baseWidth }))));
+  app.check("Hires Fix + scheduled prompt preserves raw schedule and hires settings in metadata",
+    hiresItem?.meta?.prompt === hiresPrompt && hiresItem?.meta?.hiresEnabled === true &&
+      hiresItem?.meta?.hires?.upscaler === "Latent" && hiresItem?.meta?.hires?.steps === 3 && hiresItem?.meta?.hires?.denoisingStrength === 0.45,
+    JSON.stringify({ prompt: hiresItem?.meta?.prompt, hiresEnabled: hiresItem?.meta?.hiresEnabled, hires: hiresItem?.meta?.hires }));
+
+  const lanczosPrompt = "1girl, solo, simple background, [green hair:purple hair:0.4]";
+  const [lanczosItem] = await runJob(baseReq({
+    prompt: lanczosPrompt, steps: 8, seed: 31339,
+    hires: { enabled: true, upscaler: "Lanczos", scale: 1.5, steps: 3, denoisingStrength: 0.45, upscaleTileSize: 128 },
+  }));
+  app.check("scheduled txt2img + Hires Fix with pixel upscaler (Lanczos) completes at 768x768",
+    Boolean(lanczosItem?.filePath && existsSync(lanczosItem.filePath) && lanczosItem.meta?.width === 768 && lanczosItem.meta?.height === 768 && lanczosItem.meta?.prompt === lanczosPrompt),
+    JSON.stringify({ file: lanczosItem?.fileName, w: lanczosItem?.meta?.width, h: lanczosItem?.meta?.height }));
+
+  const modelUpscaler = realCfg.upscalerDir && existsSync(realCfg.upscalerDir)
+    ? readdirSync(realCfg.upscalerDir)
+      .map((f) => f.replace(/\.(pth|safetensors|pt|gguf)$/i, ""))
+      .find((name) => ["4x-AnimeSharp", "RealESRGAN_x2", "ESRGAN_4x", "RealESRGAN_x4"].includes(name))
+    : null;
+  if (modelUpscaler) {
+    const [modelUpItem] = await runJob(baseReq({
+      prompt: lanczosPrompt, steps: 8, seed: 31340,
+      hires: { enabled: true, upscaler: modelUpscaler, scale: 1.5, steps: 3, denoisingStrength: 0.45, upscaleTileSize: 128 },
+    }));
+    app.check(`scheduled txt2img + Hires Fix with model upscaler (${modelUpscaler}) completes at 768x768`,
+      Boolean(modelUpItem?.filePath && existsSync(modelUpItem.filePath) && modelUpItem.meta?.width === 768 && modelUpItem.meta?.height === 768 && modelUpItem.meta?.hires?.upscaler === modelUpscaler),
+      JSON.stringify({ file: modelUpItem?.fileName, w: modelUpItem?.meta?.width, h: modelUpItem?.meta?.height }));
+  } else {
+    app.check("model upscaler live check skipped (no upscaler model installed)", true);
   }
 
   // 7. Embedded MCP server: generate_image txt2img + img2img with prompt scheduling.
@@ -386,6 +440,16 @@ try {
   app.check("MCP generate_image img2img supports scheduled prompts",
     Boolean(mcpI2iItem?.meta?.prompt === i2iPrompt && existsSync(mcpI2iItem.filePath)),
     JSON.stringify({ prompt: mcpI2iItem?.meta?.prompt }));
+
+  const mcpHires = await mcpCall("generate_image", {
+    prompt: hiresPrompt, model: "anima", width: 512, height: 512, steps: 8, cfg_scale: 4.5,
+    seed: 424202, batch_count: 1, face_fix: false, hand_fix: false,
+    hires_fix: true, hires_upscaler: "Latent", hires_scale: 1.5, hires_steps: 3, hires_denoise: 0.45,
+  });
+  const mcpHiresItem = mcpHires.images?.[0];
+  app.check("MCP generate_image supports scheduled prompt + Hires Fix",
+    Boolean(mcpHiresItem?.meta?.prompt === hiresPrompt && mcpHiresItem?.meta?.width === 768 && mcpHiresItem?.meta?.height === 768 && existsSync(mcpHiresItem.filePath)),
+    JSON.stringify({ prompt: mcpHiresItem?.meta?.prompt, w: mcpHiresItem?.meta?.width, h: mcpHiresItem?.meta?.height }));
 
   await app.captureScreenshot(`${shotBase}-final.png`);
   // Keep a couple of outputs referenced for manual inspection in chat (fixture is cleaned on exit;
