@@ -234,12 +234,16 @@ pub fn build_scheduled_dgl(
 
     // Localize schedule stages onto the executed logical steps of sample().
     let steps_total = req.steps.clamp(1, 150);
+    let strength_lit = fnumber(req.strength.clamp(0.0, 1.0));
     let (local_steps, offset) = if has_init {
-        let strength = req.strength.clamp(0.0, 1.0) as f64;
+        // Parse the exact same shortest-decimal literal DGL parses as f64 (e.g. "0.7"
+        // -> 0.7f64, not 0.7f32 as f64 = 0.699999988...) so floor(steps * strength)
+        // matches the DGL slice_sigmas_by_strength boundary bit-for-bit.
+        let strength_dgl: f64 = strength_lit.parse().unwrap_or(1.0);
         // Upstream slice_sigmas_by_strength slices `sigmas[steps - retained:]` where
         // `retained = min(floor(steps*strength) + 1, steps)` is the number of local steps
         // (the returned sigma tensor has `retained + 1` entries, hence `retained` intervals).
-        let retained_steps = ((steps_total as f64 * strength).floor() as u32).saturating_add(1).min(steps_total).max(1);
+        let retained_steps = ((steps_total as f64 * strength_dgl).floor() as u32).saturating_add(1).min(steps_total).max(1);
         (retained_steps, steps_total.saturating_sub(retained_steps))
     } else {
         (steps_total, 0)
@@ -364,7 +368,6 @@ pub fn build_scheduled_dgl(
         }
     }
 
-    let strength_lit = fnumber(req.strength.clamp(0.0, 1.0));
     let predictor_opts = format!(
         "circular_x = {circular_x}, circular_y = {circular_y}, guidance = 3.5, prediction = \"auto\"{}",
         if spec.is_inpaint && mask_stage { ", concat = inpaint_condition" } else { "" }
@@ -632,6 +635,37 @@ mod tests {
         assert!(matches!(low, ScheduledBuild::Static { ref prompt, .. } if prompt == "b"),
             "global step 10 must select `b`: expected single static stage b");
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn img2img_strength_decimal_matches_dgl_floor() {
+        let dir = std::env::temp_dir().join(format!("sngtoo-dgl-str-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dp = dir.join("diff.safetensors").to_string_lossy().to_string();
+        let lp = dir.join("llm.safetensors").to_string_lossy().to_string();
+        std::fs::write(dir.join("diff.safetensors"), b"x").unwrap();
+        std::fs::write(dir.join("llm.safetensors"), b"x").unwrap();
+        let files = vec![
+            json!({"id": "diffusion_models/diff.safetensors", "path": dp}),
+            json!({"id": "llm.safetensors", "path": lp}),
+        ];
+        // steps=10, strength=0.7 -> DGL floor(10*0.7)=7 -> retained=8 local steps -> slice sigmas[2:]
+        // (9 sigmas = 8 steps). First local step = global step 3 -> `a` for `[a:b:3]`, so only
+        // local step 1 is `a` and local steps 2..8 are `b` (switch after_steps = 1).
+        let req: GenerateRequest = serde_json::from_value(json!({
+            "prompt": "[a:b:3]", "negativePrompt": "", "recipe": "anima", "modelLabel": "m",
+            "modelSlots": {"diffusion_model": "diffusion_models/diff.safetensors", "llm": "llm.safetensors"},
+            "width": 512, "height": 512, "steps": 10, "cfgScale": 4.5,
+            "samplingMethod": "euler", "scheduler": "discrete", "clipSkip": -1,
+            "seed": 1, "batchCount": 1, "loras": [], "initImage": "eA==",
+            "strength": 0.7, "preview": "none"
+        })).unwrap();
+        let ScheduledBuild::Dgl(b) = build_scheduled_dgl(&AppConfig::default_config(), &req, 1, &files).unwrap() else {
+            panic!("expected DGL switch at local step 1 vs 2");
+        };
+        assert!(b.source.contains("switch_predictor(pos_0, pos_1, after_steps = 1)"), "{}", b.source);
+        assert!(!b.source.contains("pos_2 = predictor"), "expected exactly 2 local stages");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
