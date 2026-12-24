@@ -158,11 +158,15 @@ struct HiresPlan {
     upscaler: HiresUpscaler,
 }
 
-fn vae_spatial_scale(spec: &ArchSpec) -> u32 {
+fn vae_geometry(spec: &ArchSpec) -> (u32, u32) {
+    // (VAE spatial scale, diffusion_down_factor) matching sd-server's model definitions.
     match spec.family.as_str() {
-        "qwen_image_2_1" | "flux2" | "flux2_klein" => 16,
-        "chroma_radiance" => 1,
-        _ => 8,
+        "sdxl" | "sdxl_inpaint" | "sd1" | "sd1_inpaint" => (8, 8),
+        "qwen_image_2_1" => (16, 2),
+        "qwen_image" | "flux" | "sd3" | "z_image" | "chroma" | "anima" => (8, 1),
+        "flux2" | "flux2_klein" => (16, 1),
+        "chroma_radiance" => (1, 1),
+        _ => (8, 1),
     }
 }
 
@@ -176,6 +180,12 @@ fn align_image_dimension(size: i64, multiple: i64) -> i64 {
     }
 }
 
+fn is_upscaler_model_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "gguf" | "pt" | "pth" | "safetensors"))
+}
+
 fn find_upscaler_model_path(cfg: &AppConfig, name: &str) -> Option<PathBuf> {
     std::fs::read_dir(&cfg.upscaler_dir)
         .ok()?
@@ -183,6 +193,7 @@ fn find_upscaler_model_path(cfg: &AppConfig, name: &str) -> Option<PathBuf> {
         .map(|e| e.path())
         .find(|p| {
             p.is_file()
+                && is_upscaler_model_file(p)
                 && [p.file_name(), p.file_stem()]
                     .into_iter()
                     .flatten()
@@ -220,8 +231,8 @@ fn plan_hires(cfg: &AppConfig, req: &GenerateRequest, spec: &ArchSpec) -> Result
         }
     };
     let scale = if h.scale.is_finite() { h.scale.clamp(1.1, 4.0) } else { 1.5 };
-    let vae_scale = vae_spatial_scale(spec);
-    let multiple = vae_scale as i64;
+    let (vae_scale, down_factor) = vae_geometry(spec);
+    let multiple = (vae_scale * down_factor) as i64;
     let base_w = align_image_dimension(req.width as i64, multiple);
     let base_h = align_image_dimension(req.height as i64, multiple);
     let target_w = align_image_dimension((base_w as f64 * scale as f64).round() as i64, multiple);
@@ -622,7 +633,8 @@ pub fn build_scheduled_dgl(
                 }
             }
             if mask_stage {
-                line(&mut src, format!("{p}hires_mask = tensor::interpolate(mask_latent, size = tensor::shape({hb})[:2], mode = \"nearest_max\")"));
+                let mask_var = if spec.is_inpaint { "denoise_mask" } else { "mask_latent" };
+                line(&mut src, format!("{p}hires_mask = tensor::interpolate({mask_var}, size = tensor::shape({hb})[:2], mode = \"nearest_max\")"));
             }
             line(&mut src, format!("{p}hires_schedule = make_sigmas(hires_guided, latent = {hb}, steps = {}, scheduler = {sched_lit})", hp.scheduler_steps));
             line(&mut src, format!("{p}hires_sigmas = {p}hires_schedule[-({} + 1):]", hp.steps));
@@ -961,6 +973,70 @@ mod tests {
         assert!(src.contains("b0_hires_latent = sample(b0_hires_start, b0_hires_sigmas, predict = hires_guided, method = \"euler\""), "{src}");
         assert!(src.contains("b0_image = vae_decode(vae, dit_to_vae_latents(vae, b0_hires_latent))"), "{src}");
         assert_eq!(built.inputs.len(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hires_alignment_uses_diffusion_down_factor_and_pixel_path() {
+        let dir = std::env::temp_dir().join(format!("sngtoo-dgl-hires-align-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ckpt.safetensors"), b"x").unwrap();
+        let ckpt = dir.join("ckpt.safetensors").to_string_lossy().to_string();
+        let files = vec![json!({"id": "checkpoints/ckpt.safetensors", "path": ckpt})];
+        let mut req: GenerateRequest = serde_json::from_value(json!({
+            "prompt": "1girl, [red hair:blue hair:0.5]",
+            "negativePrompt": "", "recipe": "sdxl-checkpoint", "modelLabel": "sdxl",
+            "modelSlots": {"model": "checkpoints/ckpt.safetensors"},
+            "width": 512, "height": 512, "steps": 10, "cfgScale": 5.5,
+            "samplingMethod": "euler_a", "scheduler": "karras", "clipSkip": 2,
+            "seed": 1, "batchCount": 1, "loras": [], "strength": 1.0, "preview": "none",
+            "hires": {"enabled": true, "upscaler": "Latent", "scale": 1.45, "steps": 4, "denoisingStrength": 0.45, "upscaleTileSize": 128}
+        })).unwrap();
+        let cfg = AppConfig::default_config();
+        let ScheduledBuild::Dgl(latent) = build_scheduled_dgl(&cfg, &req, 1, &files).unwrap() else { panic!("expected DGL build") };
+        // 512 * 1.45 = 742.4 -> 742, aligned to 8 * diffusion_down_factor(8) = 64 -> 768.
+        assert!(latent.source.contains("b0_hires_base = tensor::interpolate(b0_latent, size = [96, 96], mode = \"bilinear\", antialias = false)"), "{}", latent.source);
+
+        req.hires.as_mut().unwrap().upscaler = "Lanczos".into();
+        let ScheduledBuild::Dgl(pixel) = build_scheduled_dgl(&cfg, &req, 1, &files).unwrap() else { panic!("expected DGL build") };
+        assert!(pixel.source.contains("b0_hires_pixels = vae_decode(vae, unet_to_vae_latents(vae, b0_latent), dtype = \"f32\")"), "{}", pixel.source);
+        assert!(pixel.source.contains("b0_hires_resized = tensor::interpolate(b0_hires_pixels, size = [768, 768], mode = \"lanczos\")"), "{}", pixel.source);
+        assert!(pixel.source.contains("b0_hires_base = vae_to_unet_latents(vae, b0_hires_encoded)"), "{}", pixel.source);
+
+        let ups = dir.join("upscalers");
+        std::fs::create_dir_all(&ups).unwrap();
+        std::fs::write(ups.join("same.png"), b"x").unwrap();
+        let mut up_cfg = AppConfig::default_config();
+        up_cfg.upscaler_dir = ups.to_string_lossy().to_string();
+        assert!(find_upscaler_model_path(&up_cfg, "same").is_none());
+        std::fs::write(ups.join("same.safetensors"), b"x").unwrap();
+        assert!(find_upscaler_model_path(&up_cfg, "same").is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hires_inpaint_mask_uses_denoise_mask_and_rebuilds_condition() {
+        let dir = std::env::temp_dir().join(format!("sngtoo-dgl-hires-inpaint-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ckpt.safetensors"), b"x").unwrap();
+        let ckpt = dir.join("ckpt.safetensors").to_string_lossy().to_string();
+        let files = vec![json!({"id": "checkpoints/ckpt.safetensors", "path": ckpt})];
+        let req: GenerateRequest = serde_json::from_value(json!({
+            "prompt": "1girl, [red hair:blue hair:0.5]",
+            "negativePrompt": "", "recipe": "sdxl-inpaint", "modelLabel": "sdxl-inpaint",
+            "modelSlots": {"model": "checkpoints/ckpt.safetensors"},
+            "width": 512, "height": 512, "steps": 12, "cfgScale": 5.5,
+            "samplingMethod": "euler_a", "scheduler": "karras", "clipSkip": 2,
+            "seed": 1, "batchCount": 1, "loras": [], "initImage": "eA==", "maskImage": "eA==",
+            "strength": 0.8, "preview": "none",
+            "hires": {"enabled": true, "upscaler": "Latent", "scale": 1.5, "steps": 4, "denoisingStrength": 0.45, "upscaleTileSize": 128}
+        })).unwrap();
+        let ScheduledBuild::Dgl(built) = build_scheduled_dgl(&AppConfig::default_config(), &req, 1, &files).unwrap() else { panic!("expected DGL build") };
+        let src = &built.source;
+        assert!(src.contains("hires_inpaint_condition = tensor::interpolate(inpaint_condition, size = [96, 96])"), "{src}");
+        assert!(src.contains("concat = hires_inpaint_condition"), "{src}");
+        assert!(src.contains("b0_hires_mask = tensor::interpolate(denoise_mask, size = tensor::shape(b0_hires_base)[:2], mode = \"nearest_max\")"), "{src}");
+        assert!(src.contains("b0_hires_latent = sample(b0_hires_start, b0_hires_sigmas, predict = hires_guided, method = \"euler_a\", rng = b0_hires_rng, eta = 1.0, base = b0_hires_base, denoise_mask = b0_hires_mask)"), "{src}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

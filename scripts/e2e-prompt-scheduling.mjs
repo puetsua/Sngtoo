@@ -363,7 +363,7 @@ try {
       cfgScale: 5.5, samplingMethod: "euler_a", scheduler: "karras", clipSkip: 2,
       controlImage: initDataUrl, controlStrength: 0.8, controlType: cnType,
       steps: 8, seed: 55556,
-      hires: { enabled: true, upscaler: "Latent", scale: 1.5, steps: 3, denoisingStrength: 0.45, upscaleTileSize: 128 },
+      hires: { enabled: true, upscaler: "Latent", scale: 1.45, steps: 3, denoisingStrength: 0.45, upscaleTileSize: 128 },
     }));
     app.check("ControlNet + scheduled prompt + Hires Fix completes via DGL at 768x768",
       Boolean(cnHiresItem?.filePath && existsSync(cnHiresItem.filePath) && cnHiresItem.meta?.prompt === cnPrompt && cnHiresItem.meta?.width === 768 && cnHiresItem.meta?.height === 768),
