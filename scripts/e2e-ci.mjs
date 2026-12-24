@@ -1,9 +1,8 @@
 // Runs the full offline e2e suite (no GPU, models or network needed) against
-// the debug app binary: Settings dev-build info, Settings General/Paths/Engine
-// persistence, LoRA browser, TAESD settings and MCP workspace tools. Run
-// locally via `npm run e2e:ci` (hosted Windows CI runners are headless; see
-// docs/e2e.md). (The legacy welcome-screen script targets pre-unified-menu
-// copy and is intentionally excluded.)
+// the debug app binary: welcome screen, Settings dev-build info, Settings
+// General/Paths/Engine persistence, LoRA browser, TAESD settings and MCP
+// workspace tools. Run locally via `npm run e2e:ci` (hosted Windows CI runners
+// are headless; see docs/e2e.md).
 //
 // Prerequisites:
 //   - debug app binary at src-tauri/target/debug/sngtoo.exe
@@ -45,8 +44,7 @@ const baseEnv = {
 };
 
 const suite = [
-  // e2e-welcome-screen.mjs still targets the pre-unified header/welcome copy;
-  // kept as a manual script, not part of the CI gate (see docs/e2e.md).
+  { name: "welcome-screen", script: "scripts/e2e-welcome-screen.mjs", args: [join(outDir, "e2e-welcome-screen.png")] },
   { name: "settings-dev-build", script: "scripts/e2e-settings-dev-build.mjs", args: [join(outDir, "e2e-settings-dev-build.png")] },
   { name: "settings-general", script: "scripts/e2e-settings-general.mjs", args: [join(outDir, "e2e-settings-general.png")] },
   { name: "lora-browser", script: "scripts/e2e-lora-browser.mjs", args: [join(outDir, "e2e-lora-browser.png")] },
