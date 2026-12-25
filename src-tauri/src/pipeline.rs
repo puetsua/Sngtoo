@@ -962,12 +962,6 @@ where
             Err(e) => { item_errors.push(format!("Image {idx}: {e}")); continue; }
         };
         let item_seed = actual_seed.wrapping_add(idx as i64);
-        let ctx = DetailerContext {
-            base_url, client, recipe: &req.recipe, model_slots: &req.model_slots,
-            base_prompt: &req.prompt, negative_prompt: &req.negative_prompt, cfg_scale: req.cfg_scale,
-            sampling_method: &req.sampling_method, scheduler: &req.scheduler, clip_skip: req.clip_skip,
-            seed: item_seed, loras: &lora_val, preview_mode: "none", on_step: None,
-        };
         let (mut faces_fixed, mut hands_fixed) = (0, 0);
         for (kind, stage, opt, out_cnt) in [
             ("face", "refining faces", &req.face_fix, &mut faces_fixed),
@@ -975,6 +969,16 @@ where
         ] {
             if let Some(o) = opt.as_ref().filter(|o| o.enabled) {
                 on_progress(ProgressUpdate { stage: stage.into(), step: 0, total_steps: 0, preview_b64: None });
+                let on_step = |mut u: ProgressUpdate| {
+                    u.stage = stage.into();
+                    on_progress(u);
+                };
+                let ctx = DetailerContext {
+                    base_url, client, recipe: &req.recipe, model_slots: &req.model_slots,
+                    base_prompt: &req.prompt, negative_prompt: &req.negative_prompt, cfg_scale: req.cfg_scale,
+                    sampling_method: &req.sampling_method, scheduler: &req.scheduler, clip_skip: req.clip_skip,
+                    seed: item_seed, loras: &lora_val, preview_mode: &req.preview, on_step: Some(&on_step),
+                };
                 match run_detailer_pass(cur_img.clone(), kind, cfg, o, &ctx, None).await {
                     Ok((next, cnt)) => { cur_img = next; *out_cnt = cnt; }
                     Err(e) => item_errors.push(format!("Image {idx} {kind} fix: {e}")),
