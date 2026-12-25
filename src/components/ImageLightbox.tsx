@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { galleryItemSrc } from "../api";
 import { ChevronLeft, ChevronRight, Maximize2, Minus, Plus, X } from "lucide-react";
 import type { TranslationDict } from "../i18n";
 import type { GalleryItem } from "../types";
@@ -92,7 +92,7 @@ export function ImageLightbox({
           </button>
         )}
         <img
-          src={convertFileSrc(item.filePath)} alt={item.fileName} draggable={false}
+          src={galleryItemSrc(item)} alt={item.fileName} draggable={false}
           onClick={(e) => {
             e.stopPropagation();
             if (dragOrigin.current.moved) { dragOrigin.current.moved = false; return; }

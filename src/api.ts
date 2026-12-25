@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type {
   BuildInfo, AppConfig, CatalogResponse, CivitaiInfo, DetailerModelsResponse,
   DetectDetailerCropsRequest, DetectDetailerCropsResponse, FileStamp, GalleryItem,
@@ -60,3 +60,15 @@ export const api = {
   writeSngtooFile: (path: string, data: SngtooDocument) => invoke<SngtooFilePayload>("write_sngtoo_file", { path, data }),
   getSngtooFileStamps: (paths: string[]) => invoke<(FileStamp | null)[]>("get_sngtoo_file_stamps", { paths }),
 };
+
+/** Build a Tauri asset URL for a gallery item, cache-busted by `createdAt` so in-place refines reload immediately. */
+export function galleryItemSrc(item: Pick<GalleryItem, "filePath" | "createdAt">): string {
+  const base = convertFileSrc(item.filePath);
+  return item.createdAt ? `${base}?v=${encodeURIComponent(item.createdAt)}` : base;
+}
+
+/** Compare a possibly cache-busted asset URL against a gallery file path. */
+export function sameAssetFile(src: string | null, filePath: string): boolean {
+  if (!src) return false;
+  return src.split("?", 1)[0] === convertFileSrc(filePath);
+}
