@@ -816,6 +816,8 @@ export default function App() {
 
   const pollFallbackRef = useRef({ recipeId: "anima", modelLabel: "", effectiveSlots: {} as Record<string, string>, prompt: "", negativePrompt: "", cfgScale: 4.5, samplingMethod: "euler", scheduler: "discrete", clipSkip: -1, seed: -1, selectedLoras: [] as LoraSelection[], previewMode: "proj" });
   pollFallbackRef.current = { recipeId: currentModel?.recipeId ?? "anima", modelLabel: currentModel?.label ?? "", effectiveSlots, prompt, negativePrompt, cfgScale, samplingMethod, scheduler, clipSkip, seed, selectedLoras, previewMode };
+  const inpaintBaseSrcRef = useRef<string | null>(null);
+  inpaintBaseSrcRef.current = inpaintBaseSrc;
 
   // Poll active generation job + optional post-generation detailer pass
   useEffect(() => {
@@ -880,6 +882,14 @@ export default function App() {
                   const refPaths = new Set(refined.map((i) => i.filePath));
                   setGallery((p) => [...refined, ...p.filter((g) => !removed.has(g.filePath) && !refPaths.has(g.filePath))]);
                   if (refined.length && !browseWhileBusyRef.current) setActiveItem(refined[0]);
+                  const curInpaintSrc = inpaintBaseSrcRef.current;
+                  const matchedRefined = curInpaintSrc ? refined.find((i) => sameAssetFile(curInpaintSrc, i.filePath)) : null;
+                  if (matchedRefined) {
+                    const url = galleryItemSrc(matchedRefined);
+                    inpaintBaseSrcRef.current = url;
+                    setInpaintBaseSrc(url);
+                    void fetchAsDataUrl(url).then((d) => { if (inpaintBaseSrcRef.current === url) setInpaintBaseDataUrl(d); }).catch(() => { /* keep src */ });
+                  }
                 }
                 setPostProcessStage(null);
               }
@@ -2111,9 +2121,10 @@ export default function App() {
       )}
       {(mode === "create" || isAutoInpaint) && activeCrop && activeCropOnDisplayed && !browsingDuringBusy && (() => {
         const c = activeCrop, srcPath = c.filePath || activeItem?.filePath || detailerCrops?.filePath || null;
-        const imgSrc = srcPath
-          ? (activeItem && srcPath === activeItem.filePath ? galleryItemSrc(activeItem) : convertFileSrc(srcPath))
-          : (isAutoInpaint ? inpaintBaseSrc : null);
+        const srcItem = srcPath
+          ? (activeItem?.filePath === srcPath ? activeItem : inpaintSourceItem?.filePath === srcPath ? inpaintSourceItem : gallery.find((g) => g.filePath === srcPath) ?? null)
+          : null;
+        const imgSrc = srcItem ? galleryItemSrc(srcItem) : (srcPath ? convertFileSrc(srcPath) : (isAutoInpaint ? inpaintBaseSrc : null));
         if (!imgSrc) return null;
         const thumbSize = 168, scale = thumbSize / c.size, isFace = c.kind === "face";
         const imgStyle = { width: c.width * scale, height: c.height * scale, left: -c.x * scale, top: -c.y * scale };
