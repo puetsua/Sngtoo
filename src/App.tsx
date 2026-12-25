@@ -169,6 +169,8 @@ export default function App() {
 
   const [width, setWidth] = useState(832);
   const [height, setHeight] = useState(1216);
+  const sizeRef = useRef({ width, height });
+  sizeRef.current = { width, height };
   const [steps, setSteps] = useState(24);
   const [cfgScale, setCfgScale] = useState(4.5);
   const [samplingMethod, setSamplingMethod] = useState("euler");
@@ -2905,14 +2907,14 @@ export default function App() {
                           <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
                             <div className="flex items-center gap-2 rounded-control border border-line-control bg-sunken px-2.5 py-1.5">
                               <span className="text-sm text-fg-subtle">W</span>
-                              <DraftNumberInput ariaLabel="W" step={64} min={256} max={2048} value={width} onChange={setWidth} className="ds-focus-ring w-full bg-transparent font-mono text-xs text-fg-strong" />
+                              <DraftNumberInput ariaLabel="W" step={64} min={256} max={2048} value={width} onChange={(v) => { sizeRef.current.width = v; setWidth(v); }} className="ds-focus-ring w-full bg-transparent font-mono text-xs text-fg-strong" />
                             </div>
-                            <button type="button" onClick={() => { setWidth(height); setHeight(width); }} aria-label={t.swap} title={t.swap}
+                            <button type="button" onClick={() => { const { width: w, height: h } = sizeRef.current; sizeRef.current = { width: h, height: w }; setWidth(h); setHeight(w); }} aria-label={t.swap} title={t.swap}
                               className="ds-focus-ring inline-flex h-full items-center justify-center rounded-control border border-line-control bg-sunken px-2 text-fg-muted transition hover:border-line-strong hover:text-fg-strong"
                             ><ArrowLeftRight aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
                             <div className="flex items-center gap-2 rounded-control border border-line-control bg-sunken px-2.5 py-1.5">
                               <span className="text-sm text-fg-subtle">H</span>
-                              <DraftNumberInput ariaLabel="H" step={64} min={256} max={2048} value={height} onChange={setHeight} className="ds-focus-ring w-full bg-transparent font-mono text-xs text-fg-strong" />
+                              <DraftNumberInput ariaLabel="H" step={64} min={256} max={2048} value={height} onChange={(v) => { sizeRef.current.height = v; setHeight(v); }} className="ds-focus-ring w-full bg-transparent font-mono text-xs text-fg-strong" />
                             </div>
                           </div>
                         </div>
