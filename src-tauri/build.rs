@@ -38,7 +38,6 @@ fn main() {
     println!("cargo:rerun-if-env-changed=SNGTOO_DEV_BUILD");
 
     let dev_version = git(&["describe", "--tags", "--abbrev=0", "--match", "[0-9]*.[0-9]*.[0-9]*"])
-        .map(|t| t.strip_prefix('v').unwrap_or(&t).to_string())
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
     println!("cargo:rustc-env=SNGTOO_DEV_VERSION={dev_version}");
@@ -56,6 +55,9 @@ fn main() {
     }
     if let Some(common_dir) = git(&["rev-parse", "--git-common-dir"]) {
         watch_git_path(&format!("{common_dir}/packed-refs"));
+    }
+    if let Some(tags_dir) = git(&["rev-parse", "--git-path", "refs/tags"]) {
+        watch_git_path(&tags_dir);
     }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=tauri.conf.json");

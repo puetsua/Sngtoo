@@ -330,6 +330,9 @@ pub fn build_scheduled_dgl(
     let is_z_control = spec.family == "z_image";
     let requested_preview = req.preview.trim();
     let tae_path = if requested_preview == "tae" { resolve_slot("tae") } else { None };
+    if requested_preview == "tae" && tae_path.is_none() {
+        eprintln!("Warning: TAESD preview requested for prompt scheduling, but no TAESD slot resolved; falling back to proj.");
+    }
     let effective_preview = match requested_preview {
         "none" => "none",
         "vae" => "vae",
@@ -1100,6 +1103,69 @@ mod tests {
         })).unwrap();
         let err = build_scheduled_dgl(&AppConfig::default_config(), &req, 1234, &files).unwrap_err();
         assert!(err.contains("Unknown hires upscaler 'NoSuchUpscaler'"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preview_observer_emitted_for_all_modes_and_hires() {
+        let dir = std::env::temp_dir().join(format!("sngtoo-dgl-preview-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["model.safetensors", "tae.safetensors"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let s = |p: &str| dir.join(p).to_string_lossy().to_string();
+        let files = vec![
+            json!({"id": "checkpoints/model.safetensors", "path": s("model.safetensors")}),
+            json!({"id": "vae_approx/tae.safetensors", "path": s("tae.safetensors")}),
+        ];
+        let build = |preview: &str, with_tae: bool, circular: &str, with_hires: bool| {
+            let mut slots = json!({"model": "checkpoints/model.safetensors"});
+            if with_tae {
+                slots["tae"] = json!("vae_approx/tae.safetensors");
+            }
+            let mut req_val = json!({
+                "prompt": "1girl, [red hair:blue hair:0.5]",
+                "negativePrompt": "", "recipe": "sdxl-inpaint", "modelLabel": "demo",
+                "modelSlots": slots,
+                "width": 512, "height": 512, "steps": 10, "cfgScale": 5.0,
+                "samplingMethod": "euler", "scheduler": "discrete", "clipSkip": -1,
+                "seed": 42, "batchCount": 1, "loras": [], "strength": 1.0,
+                "preview": preview, "circularMode": circular,
+            });
+            if with_hires {
+                req_val["hires"] = json!({"enabled": true, "upscaler": "Latent", "scale": 1.5, "steps": 4, "denoisingStrength": 0.45, "upscaleTileSize": 128});
+            }
+            let req: GenerateRequest = serde_json::from_value(req_val).unwrap();
+            match build_scheduled_dgl(&AppConfig::default_config(), &req, 42, &files).unwrap() {
+                ScheduledBuild::Dgl(d) => d,
+                other => panic!("expected Dgl, got {other:?}"),
+            }
+        };
+
+        let none = build("none", false, "none", false);
+        assert_eq!(none.preview_mode, "none");
+        assert!(!none.source.contains("preview_observer"));
+
+        let proj = build("proj", false, "x", true);
+        assert_eq!(proj.preview_mode, "proj");
+        assert!(proj.source.contains("preview_observer = preview(circular_x = true)"), "{}", proj.source);
+        assert_eq!(proj.source.matches(", observer = preview_observer").count(), 2, "{}", proj.source);
+
+        let vae = build("vae", false, "both", false);
+        assert_eq!(vae.preview_mode, "vae");
+        assert!(vae.source.contains("preview_observer = preview(decoder = vae, circular_x = true, circular_y = true)"), "{}", vae.source);
+
+        let tae = build("tae", true, "none", false);
+        assert_eq!(tae.preview_mode, "tae");
+        assert!(tae.source.contains("preview_tae = load_tae("), "{}", tae.source);
+        assert!(tae.source.contains("family = \"sdxl\", decode_only = true)"), "{}", tae.source);
+        assert!(tae.source.contains("preview_observer = preview(decoder = preview_tae)"), "{}", tae.source);
+
+        let tae_fallback = build("tae", false, "none", false);
+        assert_eq!(tae_fallback.preview_mode, "proj");
+        assert!(!tae_fallback.source.contains("load_tae("), "{}", tae_fallback.source);
+        assert!(tae_fallback.source.contains("preview_observer = preview()"), "{}", tae_fallback.source);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 
