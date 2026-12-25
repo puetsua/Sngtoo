@@ -20,6 +20,10 @@ All UI rules live in **[docs/design-system.md](docs/design-system.md)** — sing
 
 Before changing UI, read that document and run `npm run design:lint`. Do not duplicate UI rules here.
 
+## Generation & Metadata Rules
+
+- **Never generate or refine using an input image's embedded metadata** (PNG metadata such as model, slots, LoRAs, prompts, CFG, sampler, scheduler, clipSkip, seed, or detailer settings). Always use the active UI settings/state. If metadata exists on an image, importing it must be an explicit user action (to be added as an opt-in option later), never implicit during generation or refinement.
+
 ## Workflow
 
 - Before opening a PR, verify with `npx tsc --noEmit`, `npm run build`, `cargo check --manifest-path src-tauri/Cargo.toml`, and `npm run design:lint`.

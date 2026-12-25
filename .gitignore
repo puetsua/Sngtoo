@@ -4,6 +4,7 @@ engine/
 outputs/
 cache/
 src-tauri/target/
+src-tauri/gen/schemas/
 sngtoo.json
 sngtoo.session.json
 .sngtoo.session.json.tmp-*

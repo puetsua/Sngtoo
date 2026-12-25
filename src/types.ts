@@ -310,13 +310,15 @@ export interface GenerateRequest extends PromptFields, ModelTarget, SamplingCore
 }
 
 export interface RefineRequest extends PromptFields, ModelTarget, SamplingCore {
-  filePath: string;
+  filePath?: string | null;
+  imageDataUrl?: string | null;
   faceFix: DetailerOptions | null;
   handFix: DetailerOptions | null;
   upscaler: string | null;
   upscaleTileSize: number | null;
   deleteSource?: boolean;
   skipIfUnchanged?: boolean;
+  preview?: string | null;
 }
 
 export interface DetailerCrop {
@@ -339,7 +341,8 @@ export interface DetailerCropProgress extends DetailerCrop {
 }
 
 export interface DetectDetailerCropsRequest {
-  filePath: string;
+  filePath?: string | null;
+  imageDataUrl?: string | null;
   faceFix: DetailerOptions | null;
   handFix: DetailerOptions | null;
 }

@@ -13,12 +13,13 @@ import {
 import { api } from "./api";
 import { applyUiScale } from "./utils/uiScale";
 import { stripPromptComments } from "./utils/promptComments";
-import { clonePromptLayers, createPromptLayer, mergePromptLayers, normalizeJoiner, normalizePromptLayers, resolveDetailerPrompt } from "./utils/promptLayers";
+import { clonePromptLayers, createPromptLayer, mergePromptLayers, resolveDetailerPrompt } from "./utils/promptLayers";
 import { PromptLayersEditor } from "./components/PromptLayersEditor";
 import { DetailerFixCard } from "./components/DetailerFixCard";
 import { ContextMenu, type ContextMenuItem, type ContextMenuState } from "./components/ContextMenu";
 import { DraftStudioCanvas, type DraftSourceMode } from "./components/DraftStudioCanvas";
 import { InpaintCanvas, type InpaintExportPayload, type OutpaintPadding } from "./components/InpaintCanvas";
+import { AutoInpaintStage } from "./components/AutoInpaintStage";
 import { GalleryMasonry } from "./components/GalleryMasonry";
 import { ImageLightbox } from "./components/ImageLightbox";
 import { McpModal } from "./components/McpModal";
@@ -43,7 +44,7 @@ import {
   createDefaultAttachments, createDocumentTab, DEFAULT_FACE_FIX, DEFAULT_HAND_FIX, DEFAULT_SAMPLERS,
   DEFAULT_SCHEDULERS, documentToSnapshot, fileNameFromPath, formatJobStage, formatMcpStage,
   formatPostProcessStage, fromPersistedAttachments, HISTORY_DEBOUNCE_MS, isCreateTab, isPlainObject,
-  isWorkspaceMode, makeBlankSnapshot, makeTabHistory, MAX_CLOSED_TABS, MAX_EDITOR_HISTORY,
+  normalizeWorkspaceMode, makeBlankSnapshot, makeTabHistory, MAX_CLOSED_TABS, MAX_EDITOR_HISTORY,
   MAX_RECENT_FILES, MODEL_FAMILY_ORDER, normalizeFilePath, normalizePreviewMode, parentDirFromPath,
   parsePersistedSession, RESTORED_DIRTY_KEY, restoreCursorState, SIZE_PRESETS, snapshotToSngtooDocument,
   toPersistedAttachments, toPngDataUrl, type ClosedTabEntry, type CreateTab, type DocumentTab,
@@ -81,7 +82,11 @@ async function fetchAsDataUrl(url: string): Promise<string> {
 export default function App() {
   const [mode, setMode] = useState<WorkspaceMode>("create");
   const [createTab, setCreateTab] = useState<CreateTab>("prompt");
-  const [refineTab, setRefineTab] = useState<"refine" | "prompt">("refine");
+  const [inpaintTab, setInpaintTab] = useState<"prompt" | "params" | "inpaint">("prompt");
+  const [inpaintMethod, setInpaintMethod] = useState<"manual" | "auto">("manual");
+  // Inpaint has two methods: hand-painted mask (canvas) or auto-detect face/hand fix on the selected gallery image
+  const inpaintCanvasMode = mode === "inpaint" && inpaintMethod === "manual";
+  const isAutoInpaint = mode === "inpaint" && inpaintMethod === "auto";
 
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [configSettled, setConfigSettled] = useState(false);
@@ -152,20 +157,15 @@ export default function App() {
   const finalPrompt = useMemo(() => mergePromptLayers(positiveLayers, layerJoiner, true), [positiveLayers, layerJoiner]);
   const finalNegativePrompt = useMemo(() => mergePromptLayers(negativeLayers, layerJoiner, true), [negativeLayers, layerJoiner]);
 
-  // Refine-only prompt/detailer state
-  const [refinePositiveLayers, setRefinePositiveLayers] = useState<PromptLayer[]>(() => clonePromptLayers(positiveLayers));
-  const [refineNegativeLayers, setRefineNegativeLayers] = useState<PromptLayer[]>(() => clonePromptLayers(negativeLayers));
-  const [refineLayerJoiner, setRefineLayerJoiner] = useState<PromptLayerJoiner>(layerJoiner);
+  // Refine shares prompts with Create (layers, joiner, detailer prompt overrides); only its on/off toggles are independent
+  const [refineFaceEnabled, setRefineFaceEnabled] = useState(false);
+  const [refineHandEnabled, setRefineHandEnabled] = useState(false);
   const [refineFaceModel, setRefineFaceModel] = useState("");
   const [refineHandModel, setRefineHandModel] = useState("");
-  const [refineFacePromptOverride, setRefineFacePromptOverride] = useState("");
-  const [refineFacePromptLayerIds, setRefineFacePromptLayerIds] = useState<string[]>([]);
-  const [refineHandPromptOverride, setRefineHandPromptOverride] = useState("");
-  const [refineHandPromptLayerIds, setRefineHandPromptLayerIds] = useState<string[]>([]);
   const resolvedRefineFaceModel = refineFaceModel && installedFaceModels.some((m) => m.id === refineFaceModel) ? refineFaceModel : installedFaceModels[0]?.id ?? "";
   const resolvedRefineHandModel = refineHandModel && installedHandModels.some((m) => m.id === refineHandModel) ? refineHandModel : installedHandModels[0]?.id ?? "";
-  const refineFinalPrompt = useMemo(() => mergePromptLayers(refinePositiveLayers, refineLayerJoiner, true), [refinePositiveLayers, refineLayerJoiner]);
-  const refineFinalNegativePrompt = useMemo(() => mergePromptLayers(refineNegativeLayers, refineLayerJoiner, true), [refineNegativeLayers, refineLayerJoiner]);
+  const refineFaceActive = refineFaceEnabled && installedFaceModels.length > 0;
+  const refineHandActive = refineHandEnabled && installedHandModels.length > 0;
 
   const [width, setWidth] = useState(832);
   const [height, setHeight] = useState(1216);
@@ -241,8 +241,16 @@ export default function App() {
   const [hires, setHires] = useState<HiresOptions>({ enabled: false, upscaler: "Latent", scale: 1.5, steps: 14, denoisingStrength: 0.45, upscaleTileSize: 128 });
   const [faceFix, setFaceFix] = useState<DetailerOptions>({ ...DEFAULT_FACE_FIX });
   const [handFix, setHandFix] = useState<DetailerOptions>({ ...DEFAULT_HAND_FIX });
-  const faceFixActive = faceFix.enabled && installedFaceModels.length > 0;
-  const handFixActive = handFix.enabled && installedHandModels.length > 0;
+  // Enhance on/off switches are per mode: Create keeps them in the document snapshot, Img2Img has its own (Inpaint ignores Enhance, Refine has its own too).
+  const [img2imgHiresEnabled, setImg2imgHiresEnabled] = useState(false);
+  const [img2imgFaceEnabled, setImg2imgFaceEnabled] = useState(false);
+  const [img2imgHandEnabled, setImg2imgHandEnabled] = useState(false);
+  const isImg2ImgMode = mode === "img2img";
+  const hiresEnabled = isImg2ImgMode ? img2imgHiresEnabled : hires.enabled;
+  const faceFixEnabled = isImg2ImgMode ? img2imgFaceEnabled : faceFix.enabled;
+  const handFixEnabled = isImg2ImgMode ? img2imgHandEnabled : handFix.enabled;
+  const faceFixActive = faceFixEnabled && installedFaceModels.length > 0;
+  const handFixActive = handFixEnabled && installedHandModels.length > 0;
   const [refineUpscaler, setRefineUpscaler] = useState("None");
   const [refineBusy, setRefineBusy] = useState(false);
   const [detailerCrops, setDetailerCrops] = useState<DetectDetailerCropsResponse | null>(null);
@@ -251,6 +259,7 @@ export default function App() {
   const previewStageRef = useRef<HTMLDivElement | null>(null);
   const [previewStageSize, setPreviewStageSize] = useState({ w: 0, h: 0 });
   const [activeCrop, setActiveCrop] = useState<Omit<DetailerCropProgress, "active"> | null>(null);
+  const [refinePreviewB64, setRefinePreviewB64] = useState<string | null>(null);
   const [hoveredCrop, setHoveredCrop] = useState<{ index: number; mode: WorkspaceMode; filePath: string | null; live: boolean; crops: DetectDetailerCropsResponse | null; active: typeof activeCrop } | null>(null);
 
   // Active Job, Toasts & MCP Activity
@@ -291,13 +300,14 @@ export default function App() {
   }, [pushError]);
   const showApplyFeedback = useCallback((text: string, warn = false) => pushToast(warn ? "warn" : "success", text), [pushToast]);
 
-  const runDetectCrops = useCallback(async (filePath: string, ff: DetailerOptions | null, hf: DetailerOptions | null) => {
+  const runDetectCrops = useCallback(async (source: { filePath?: string | null; imageDataUrl?: string | null }, ff: DetailerOptions | null, hf: DetailerOptions | null) => {
     if (!ff && !hf) return;
+    if (!source.filePath && !source.imageDataUrl) return;
     setHoveredCrop(null);
     const reqId = ++detailerCropsReqRef.current;
     setCropsBusy(true);
     try {
-      const res = await api.detectDetailerCrops({ filePath, faceFix: ff, handFix: hf });
+      const res = await api.detectDetailerCrops({ filePath: source.filePath ?? null, imageDataUrl: source.filePath ? null : (source.imageDataUrl ?? null), faceFix: ff, handFix: hf });
       if (detailerCropsReqRef.current === reqId) setDetailerCrops(res);
     } catch (e) { if (detailerCropsReqRef.current === reqId) pushError(String(e)); }
     finally { if (detailerCropsReqRef.current === reqId) setCropsBusy(false); }
@@ -741,10 +751,20 @@ export default function App() {
     let unlisten: (() => void) | null = null;
     listen<DetailerCropProgress>("detailer-progress", ({ payload: p }) => {
       setActiveCrop(p.active && p.size ? { filePath: p.filePath ?? null, kind: p.kind, x: p.x, y: p.y, size: p.size, boxX: p.boxX, boxY: p.boxY, boxW: p.boxW, boxH: p.boxH, width: p.width, height: p.height, maskPng: p.maskPng ?? null } : null);
+      setRefinePreviewB64(null);
     }).then((fn) => { unlisten = fn; });
     return () => { unlisten?.(); };
   }, []);
-  useEffect(() => { if (!isBusy) setActiveCrop(null); }, [isBusy]);
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    listen<{ stage?: string; step?: number; totalSteps?: number; previewB64?: string | null }>("detailer-step-progress", ({ payload: u }) => {
+      const total = u.totalSteps ?? 0, step = u.step ?? 0;
+      if (total > 0) setJobProgress({ step, steps: total, percent: Math.round((step / total) * 100) });
+      if (u.previewB64) setRefinePreviewB64(u.previewB64);
+    }).then((fn) => { unlisten = fn; });
+    return () => { unlisten?.(); };
+  }, []);
+  useEffect(() => { if (!isBusy) { setActiveCrop(null); setRefinePreviewB64(null); } }, [isBusy]);
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;
@@ -949,7 +969,7 @@ export default function App() {
     if (loraProblem) return pushError(`LoRA not available for this model: ${loraProblem.path.split(/[\\/]/).pop()?.replace(/\.safetensors$/i, "") ?? loraProblem.path}`);
 
     const cleanDetailer = (opts: DetailerOptions, active: boolean, ready?: boolean): DetailerOptions | null =>
-      !isInpaint && active && ready ? { ...opts, promptOverride: stripPromptComments(resolveDetailerPrompt(opts.promptOverride, opts.promptLayerIds, positiveLayers, layerJoiner)) } : null;
+      !isInpaint && active && ready ? { ...opts, enabled: true, promptOverride: stripPromptComments(resolveDetailerPrompt(opts.promptOverride, opts.promptLayerIds, positiveLayers, layerJoiner)) } : null;
     const cleanFace = cleanDetailer(faceFix, faceFixActive, catalog?.detectorsReady?.face);
     const cleanHand = cleanDetailer(handFix, handFixActive, catalog?.detectorsReady?.hand);
     let effectivePreview = previewMode;
@@ -976,7 +996,7 @@ export default function App() {
         initImage, maskImage: isInpaint ? inpaintMaskDataUrl : null, refImages: refImgs,
         controlImage, controlStrength: controlStrengthOut, controlType: controlTypeOut,
         strength: isInpaint ? inpaintStrength : strength, preview: effectivePreview,
-        hires: !isInpaint && hires.enabled && hiresUpscalers.some((u) => u.name === hires.upscaler) ? { ...hires } : null,
+        hires: !isInpaint && hiresEnabled && hiresUpscalers.some((u) => u.name === hires.upscaler) ? { ...hires, enabled: true } : null,
         faceFix: cleanFace, handFix: cleanHand, vaeTiling, circularMode: isInpaint ? "none" : circularMode,
       },
     };
@@ -988,16 +1008,22 @@ export default function App() {
     inpaintStrength, inpaintExportDims, vaeTiling, circularMode, effectiveSlots, width, height, steps, cfgScale, samplingMethod, scheduler,
     clipSkip, seed, batchCount, selectedLoras, useInitImage, draftCanvasDataUrl, controlEnabled, controlNetId, controlUseSeparate,
     separateControlUrl, processedControlUrl, controlPreprocessor, controlPreprocessPending, controlPreprocessError, controlStrength,
-    controlType, refImages, strength, previewMode, hires, faceFix, handFix, faceFixActive, handFixActive, t, samplers, schedulers, hiresUpscalers, catalog, pushError,
+    controlType, refImages, strength, previewMode, hires, hiresEnabled, faceFix, handFix, faceFixActive, handFixActive, t, samplers, schedulers, hiresUpscalers, catalog, pushError,
   ]);
 
+  const inpaintSourceItem = useMemo<GalleryItem | null>(() => {
+    if (!inpaintBaseSrc) return null;
+    if (activeItem && convertFileSrc(activeItem.filePath) === inpaintBaseSrc) return activeItem;
+    return gallery.find((g) => convertFileSrc(g.filePath) === inpaintBaseSrc) ?? null;
+  }, [inpaintBaseSrc, activeItem, gallery]);
+  const hasAutoInpaintInput = Boolean(inpaintSourceItem?.filePath || inpaintBaseDataUrl);
+
   const buildRefineDetailerOpts = () => {
-    const m = activeItem?.meta;
-    const mk = (active: boolean, base: DetailerOptions, metaOpt: DetailerOptions | null | undefined, def: DetailerOptions, model: string, ov: string, ids: string[]) =>
-      active ? { ...(m ? (metaOpt ?? def) : base), enabled: true, denoisingStrength: base.denoisingStrength, steps: base.steps, model: model || null, promptOverride: resolveDetailerPrompt(ov, ids, refinePositiveLayers, refineLayerJoiner) } : null;
+    const mk = (active: boolean, base: DetailerOptions, model: string) =>
+      active ? { ...base, enabled: true, model: model || null, promptOverride: stripPromptComments(resolveDetailerPrompt(base.promptOverride, base.promptLayerIds, positiveLayers, layerJoiner)) } : null;
     return {
-      faceFix: mk(faceFixActive, faceFix, m?.faceFix, DEFAULT_FACE_FIX, resolvedRefineFaceModel, refineFacePromptOverride, refineFacePromptLayerIds),
-      handFix: mk(handFixActive, handFix, m?.handFix, DEFAULT_HAND_FIX, resolvedRefineHandModel, refineHandPromptOverride, refineHandPromptLayerIds),
+      faceFix: mk(refineFaceActive, faceFix, resolvedRefineFaceModel),
+      handFix: mk(refineHandActive, handFix, resolvedRefineHandModel),
     };
   };
 
@@ -1005,24 +1031,9 @@ export default function App() {
   const browsingDuringBusy = isBusy && browseWhileBusy;
   const showLivePreview = Boolean(livePreviewSrc) && !browsingDuringBusy;
 
-  // Hydrate Refine state once per selected image
-  const refinePromptHydratedRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (mode !== "refine" || !activeItem || refinePromptHydratedRef.current === activeItem.filePath) return;
-    refinePromptHydratedRef.current = activeItem.filePath;
-    const m = activeItem.meta;
-    const unnamed = (n: number) => `${t.promptLayersNewName} ${n}`;
-    setRefinePositiveLayers(m ? normalizePromptLayers(m.promptLayers, m.prompt ?? "", t.promptLayersPositiveDefault, unnamed) : clonePromptLayers(positiveLayers));
-    setRefineNegativeLayers(m ? normalizePromptLayers(m.negativePromptLayers, m.negativePrompt ?? "", t.promptLayersNegativeDefault, unnamed) : clonePromptLayers(negativeLayers));
-    setRefineLayerJoiner(m ? normalizeJoiner(m.promptLayerJoiner) : layerJoiner);
-    setRefineFaceModel(m?.faceFix?.model ?? ""); setRefineHandModel(m?.handFix?.model ?? "");
-    setRefineFacePromptOverride(m?.faceFix?.promptOverride ?? ""); setRefineFacePromptLayerIds([]);
-    setRefineHandPromptOverride(m?.handFix?.promptOverride ?? ""); setRefineHandPromptLayerIds([]);
-  }, [mode, activeItem?.filePath, t]);
-
   useEffect(() => {
     detailerCropsReqRef.current += 1; setDetailerCrops(null); setCropsBusy(false); setHoveredCrop(null);
-  }, [mode, activeItem?.filePath, faceFixActive, handFixActive, faceFix.model, handFix.model, refineFaceModel, refineHandModel, showLivePreview]);
+  }, [mode, inpaintMethod, activeItem?.filePath, inpaintBaseSrc, faceFixActive, handFixActive, refineFaceActive, refineHandActive, faceFix.model, handFix.model, refineFaceModel, refineHandModel, showLivePreview]);
   useEffect(() => { setHoveredCrop(null); }, [detailerCrops, activeCrop, cropsBusy]);
 
   useEffect(() => {
@@ -1032,34 +1043,56 @@ export default function App() {
     measure();
     const ro = new ResizeObserver(measure); ro.observe(el);
     return () => ro.disconnect();
-  }, [mode, activeItem?.filePath, previewB64]);
+  }, [mode, inpaintMethod, inpaintBaseSrc, activeItem?.filePath, previewB64]);
 
   const handleDetectDetailerCrops = async () => {
-    if (!activeItem || cropsBusy) return;
-    const opts = mode === "refine" ? buildRefineDetailerOpts() : { faceFix: faceFixActive ? faceFix : null, handFix: handFixActive ? handFix : null };
-    if (opts.faceFix || opts.handFix) await runDetectCrops(activeItem.filePath, opts.faceFix, opts.handFix);
+    if (cropsBusy) return;
+    if (isAutoInpaint) {
+      if (!hasAutoInpaintInput) return;
+      const opts = buildRefineDetailerOpts();
+      if (opts.faceFix || opts.handFix) await runDetectCrops({ filePath: inpaintSourceItem?.filePath ?? null, imageDataUrl: inpaintBaseDataUrl }, opts.faceFix, opts.handFix);
+      return;
+    }
+    if (!activeItem) return;
+    const opts = { faceFix: faceFixActive ? faceFix : null, handFix: handFixActive ? handFix : null };
+    if (opts.faceFix || opts.handFix) await runDetectCrops({ filePath: activeItem.filePath }, opts.faceFix, opts.handFix);
   };
 
   const handleRunRefine = async () => {
-    if (!activeItem || !currentModel || refineBusy || isBusy || unloadingModel || serverStatus.state !== "ready") return;
-    if (!faceFixActive && !handFixActive && refineUpscaler === "None") return pushError("Enable Face Fix, Hand Fix, or pick an Upscaler.");
+    if (!hasAutoInpaintInput || !currentModel || refineBusy || isBusy || unloadingModel || serverStatus.state !== "ready") return;
+    if (!refineFaceActive && !refineHandActive && refineUpscaler === "None") return pushError("Enable Face Fix, Hand Fix, or pick an Upscaler.");
     setRefineBusy(true);
     try {
-      const opts = buildRefineDetailerOpts(), m = activeItem.meta;
+      const opts = buildRefineDetailerOpts();
+      // Always generate/refine from current UI state, never implicitly from input image metadata.
+      const refineSlots = { ...effectiveSlots };
+      const refinePreview = previewMode === "tae" && !refineSlots.tae?.trim() ? "proj" : previewMode;
+      if (refinePreview !== "tae") delete refineSlots.tae;
+      setJobProgress(null); setRefinePreviewB64(null);
       const res = await api.refineImage({
-        filePath: activeItem.filePath, recipe: m?.recipe ?? currentModel.recipeId, modelLabel: m?.modelLabel ?? currentModel.label,
-        modelSlots: m?.modelSlots ?? effectiveSlots, prompt: refineFinalPrompt.trim() || m?.prompt || "masterpiece, best quality, detailed",
-        negativePrompt: refineFinalNegativePrompt.trim() ? refineFinalNegativePrompt : (m?.negativePrompt ?? ""),
-        promptLayers: clonePromptLayers(refinePositiveLayers), negativePromptLayers: clonePromptLayers(refineNegativeLayers), promptLayerJoiner: refineLayerJoiner,
-        cfgScale: m?.cfgScale ?? cfgScale, samplingMethod: m?.samplingMethod ?? samplingMethod, scheduler: m?.scheduler ?? scheduler,
-        clipSkip: m?.clipSkip ?? clipSkip, seed: m?.seed ?? seed, loras: m ? m.loras ?? [] : selectedLoras,
+        filePath: inpaintSourceItem?.filePath ?? null,
+        imageDataUrl: inpaintSourceItem?.filePath ? null : inpaintBaseDataUrl,
+        recipe: currentModel.recipeId, modelLabel: currentModel.label,
+        modelSlots: refineSlots, prompt: finalPrompt.trim() || "masterpiece, best quality, detailed",
+        negativePrompt: finalNegativePrompt,
+        promptLayers: clonePromptLayers(positiveLayers), negativePromptLayers: clonePromptLayers(negativeLayers), promptLayerJoiner: layerJoiner,
+        cfgScale, samplingMethod, scheduler,
+        clipSkip, seed, loras: selectedLoras,
         faceFix: opts.faceFix, handFix: opts.handFix, upscaler: refineUpscaler !== "None" ? refineUpscaler : null, upscaleTileSize: 128,
+        preview: refinePreview,
       });
       setGallery((prev) => [res.item, ...prev]); setPreviewB64(null);
-      if (!browseWhileBusyRef.current) setActiveItem(res.item);
+      if (!browseWhileBusyRef.current) {
+        setActiveItem(res.item);
+        const url = convertFileSrc(res.item.filePath);
+        setInpaintBaseSrc(url);
+        setInpaintStrokesCanvas(null); setInpaintMaskDataUrl(null);
+        setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 }); setInpaintHasExpansion(false);
+        fetchAsDataUrl(url).then((d) => setInpaintBaseDataUrl(d)).catch(() => { /* keep src */ });
+      }
       const summary = [
-        faceFixActive ? `${res.facesFixed} face${res.facesFixed === 1 ? "" : "s"}` : "",
-        handFixActive ? `${res.handsFixed} hand${res.handsFixed === 1 ? "" : "s"}` : "",
+        refineFaceActive ? `${res.facesFixed} face${res.facesFixed === 1 ? "" : "s"}` : "",
+        refineHandActive ? `${res.handsFixed} hand${res.handsFixed === 1 ? "" : "s"}` : "",
         res.upscaled ? `upscaled (${refineUpscaler})` : "",
       ].filter(Boolean).join(" · ");
       pushToast("success", `Done: ${summary}`);
@@ -1488,7 +1521,7 @@ export default function App() {
     for (let i = 0; i < session.tabs.length; i++) {
       if (sessionRestoreAbandonedRef.current) return;
       const entry = session.tabs[i];
-      const entryMode = isWorkspaceMode(entry.mode) ? entry.mode : "create";
+      const entryMode = normalizeWorkspaceMode(entry.mode) ?? "create";
       const entryCreateTab = isCreateTab(entry.createTab) ? entry.createTab : "prompt";
       if (entry.draft) {
         const raw = entry.draft as unknown as Record<string, unknown>;
@@ -1709,7 +1742,7 @@ export default function App() {
       const hasDoc = tabsRef.current.length > 0;
 
       if (mod && !modalOpen) {
-        if (e.key === "Enter" && hasDoc && (mode === "create" || mode === "img2img" || mode === "inpaint")) { e.preventDefault(); void handleGenerate(); }
+        if (e.key === "Enter" && hasDoc && (mode === "create" || mode === "img2img" || inpaintCanvasMode)) { e.preventDefault(); void handleGenerate(); }
         else if (key === "s" && hasDoc) { e.preventDefault(); void handleSaveDocument(e.shiftKey); }
         else if (key === "o") { e.preventDefault(); void handleOpenDocument(); }
         else if (key === "n") { e.preventDefault(); handleNewDocument(); }
@@ -1767,18 +1800,31 @@ export default function App() {
   useEffect(() => { if (!activeItem && lightboxOpen) setLightboxOpen(false); }, [activeItem, lightboxOpen]);
 
   // Gallery item helpers
-  const openInInpaint = async (item: GalleryItem) => {
+  const openInInpaint = async (item: GalleryItem, method: "manual" | "auto" = "manual") => {
     try {
       const url = convertFileSrc(item.filePath), dataUrl = await fetchAsDataUrl(url);
       setInpaintBaseSrc(url); setInpaintBaseDataUrl(dataUrl); setInpaintMaskDataUrl(null); setInpaintStrokesCanvas(null);
       setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 }); setInpaintHasExpansion(false); setInpaintExportDims(null);
       if (item.meta) {
         setWidth(item.meta.width); setHeight(item.meta.height);
-        if (!finalPrompt.trim()) setPositiveLayers(normalizePromptLayers(item.meta.promptLayers, item.meta.prompt, t.promptLayersPositiveDefault, (n) => `${t.promptLayersNewName} ${n}`));
       }
+      setInpaintMethod(method);
+      if (method === "auto") setInpaintTab("inpaint");
       setMode("inpaint");
     } catch (e) { pushError(String(e)); }
   };
+
+  const handleUploadInpaintImage = useCallback((dataUrl: string, w: number, h: number) => {
+    setInpaintBaseSrc(dataUrl); setInpaintBaseDataUrl(dataUrl); setInpaintStrokesCanvas(null); setInpaintMaskDataUrl(null);
+    setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 }); setInpaintHasExpansion(false); setInpaintExportDims({ w, h });
+    setWidth(Math.round(w / 64) * 64 || 1024); setHeight(Math.round(h / 64) * 64 || 1024);
+  }, []);
+
+  const handleClearInpaintImage = useCallback(() => {
+    setInpaintBaseSrc(null); setInpaintBaseDataUrl(null); setInpaintStrokesCanvas(null); setInpaintMaskDataUrl(null);
+    setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 }); setInpaintHasExpansion(false); setInpaintExportDims(null);
+    setDetailerCrops(null); setHoveredCrop(null);
+  }, []);
 
   const sendToImg2Img = async (item: GalleryItem) => {
     try {
@@ -1836,7 +1882,7 @@ export default function App() {
     return g;
   }, [parsedCatalog.models]);
 
-  const activeEnhanceCount = (hires.enabled ? 1 : 0) + (faceFixActive ? 1 : 0) + (handFixActive ? 1 : 0);
+  const activeEnhanceCount = (hiresEnabled ? 1 : 0) + (faceFixActive ? 1 : 0) + (handFixActive ? 1 : 0);
 
   useEffect(() => {
     if (serverStatus.state !== "ready") { if (serverStatus.state !== "starting") setLoadedModelStatus(null); return; }
@@ -1924,7 +1970,7 @@ export default function App() {
       { separator: true },
       { label: t.img2img, onSelect: () => { setPreviewB64(null); void sendToImg2Img(item); } },
       { label: t.modeInpaint, onSelect: () => { setPreviewB64(null); void openInInpaint(item); } },
-      { label: t.modeRefine, onSelect: () => { setPreviewB64(null); setActiveItem(item); setMode("refine"); } },
+      { label: t.menuAutoInpaint, onSelect: () => { setPreviewB64(null); setActiveItem(item); void openInInpaint(item, "auto"); } },
       { separator: true },
       { label: t.delete, danger: true, onSelect: () => void handleDelete(item) },
       ...(inPreview ? [{ separator: true }, { label: t.clearPreview, onSelect: () => { setPreviewB64(null); setActiveItem(null); setBrowseWhileBusy(false); } }] : []),
@@ -1955,12 +2001,12 @@ export default function App() {
     };
   })() : null;
   const cropOverlayBoxes = cropOverlayLayout?.boxes ?? null;
-  const displayedFilePath = activeItem?.filePath ?? null;
-  const hoveredCropBox = mode === "refine" && !cropsBusy && hoveredCrop && hoveredCrop.mode === mode && hoveredCrop.filePath === displayedFilePath && hoveredCrop.live === showLivePreview && hoveredCrop.crops === detailerCrops && hoveredCrop.active === activeCrop && cropOverlayLayout
+  const displayedFilePath = isAutoInpaint ? (inpaintSourceItem?.filePath ?? inpaintBaseSrc) : (activeItem?.filePath ?? null);
+  const hoveredCropBox = isAutoInpaint && !cropsBusy && hoveredCrop && hoveredCrop.mode === mode && hoveredCrop.filePath === displayedFilePath && hoveredCrop.live === showLivePreview && hoveredCrop.crops === detailerCrops && hoveredCrop.active === activeCrop && cropOverlayLayout
     ? cropOverlayLayout.boxes[hoveredCrop.index] ?? null : null;
 
   const handlePreviewPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.pointerType !== "mouse" || mode !== "refine" || cropsBusy || !cropOverlayBoxes?.length) return setHoveredCrop((p) => (p === null ? p : null));
+    if (e.pointerType !== "mouse" || !isAutoInpaint || cropsBusy || !cropOverlayBoxes?.length) return setHoveredCrop((p) => (p === null ? p : null));
     const rect = e.currentTarget.getBoundingClientRect(), px = e.clientX - rect.left, py = e.clientY - rect.top;
     let next: number | null = null;
     for (let i = cropOverlayBoxes.length - 1; i >= 0; i--) {
@@ -1978,14 +2024,14 @@ export default function App() {
     const step = isMcp ? mcpActivity?.step ?? 0 : jobProgress?.step ?? 0;
     const total = isMcp ? mcpActivity?.totalSteps ?? 0 : jobProgress?.steps ?? 0;
     const label = isMcp ? `AI · ${formatMcpStage(mcpActivity?.stage || "generating", t)}` : postProcessStage ? formatPostProcessStage(postProcessStage, t) : refineBusy ? t.refining : formatJobStage(jobStage, jobStagePass, t) || t.working;
-    return { isMcp, step, total, pct: total > 0 ? Math.round((step / total) * 100) : 0, showBar: total > 0 && (isMcp || !postProcessStage), label };
+    return { isMcp, step, total, pct: total > 0 ? Math.round((step / total) * 100) : 0, showBar: total > 0 && (isMcp || refineBusy || !postProcessStage), label };
   })();
 
   const renderCropSpotlight = () => {
     if (!hoveredCropBox || !cropOverlayLayout) return null;
     const b = hoveredCropBox, { imageRect } = cropOverlayLayout, dim = 0.7;
     const cropLeft = b.left - imageRect.left, cropTop = b.top - imageRect.top;
-    const imageSrc = showLivePreview ? toPngDataUrl(livePreviewSrc || "") : activeItem ? convertFileSrc(activeItem.filePath) : null;
+    const imageSrc = isAutoInpaint ? inpaintBaseSrc : (showLivePreview ? toPngDataUrl(livePreviewSrc || "") : activeItem ? convertFileSrc(activeItem.filePath) : null);
     const maskUrl = b.maskPng ? `url(data:image/png;base64,${b.maskPng})` : null;
     const clampX = (v: number) => Math.max(0, Math.min(b.width, v * (b.width / b.size)));
     const clampY = (v: number) => Math.max(0, Math.min(b.height, v * (b.height / b.size)));
@@ -2022,7 +2068,7 @@ export default function App() {
   const renderCropOverlay = () => (
     <>
       {renderCropSpotlight()}
-      {(mode === "refine" || mode === "create") && cropOverlayBoxes?.map((b, i) => {
+      {(isAutoInpaint || mode === "create") && cropOverlayBoxes?.map((b, i) => {
         const isHovered = hoveredCropBox === b, isFace = b.kind === "face";
         return (
           <div key={i} data-crop-box={b.kind}
@@ -2052,22 +2098,25 @@ export default function App() {
           )}
         </div>
       )}
-      {cropsBusy && (mode === "create" || mode === "refine") && (
+      {cropsBusy && (mode === "create" || isAutoInpaint) && (
         <div className="flex items-center gap-1.5 rounded-card border border-line-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-fg-accent shadow-lg backdrop-blur-sm">
           <Loader2 aria-hidden="true" className="h-icon-sm w-icon-sm animate-spin" />{t.detectingCrops}
         </div>
       )}
-      {(mode === "create" || mode === "refine") && activeCrop && activeCropOnDisplayed && !browsingDuringBusy && (() => {
-        const c = activeCrop, srcPath = c.filePath ?? activeItem?.filePath ?? detailerCrops?.filePath ?? null;
-        if (!srcPath) return null;
-        const thumbSize = 168, scale = thumbSize / c.size, isFace = c.kind === "face", imgSrc = convertFileSrc(srcPath);
+      {(mode === "create" || isAutoInpaint) && activeCrop && activeCropOnDisplayed && !browsingDuringBusy && (() => {
+        const c = activeCrop, srcPath = c.filePath || activeItem?.filePath || detailerCrops?.filePath || null;
+        const imgSrc = srcPath ? convertFileSrc(srcPath) : (isAutoInpaint ? inpaintBaseSrc : null);
+        if (!imgSrc) return null;
+        const thumbSize = 168, scale = thumbSize / c.size, isFace = c.kind === "face";
         const imgStyle = { width: c.width * scale, height: c.height * scale, left: -c.x * scale, top: -c.y * scale };
         const maskUrl = c.maskPng ? `url(data:image/png;base64,${c.maskPng})` : null;
         const edges = bboxFalloffEdges(thumbSize, thumbSize, (c.boxX - c.x) * scale, (c.boxY - c.y) * scale, (c.boxX + c.boxW - c.x) * scale, (c.boxY + c.boxH - c.y) * scale, 0.96);
         return (
           <div data-active-crop={c.kind}>
             <div data-crop-thumb className={`relative h-[168px] w-[168px] overflow-hidden rounded-control border-2 bg-canvas shadow-lg ${isFace ? "border-line-success" : "border-line-warning"}`}>
-              {maskUrl ? (
+              {refineBusy && refinePreviewB64 ? (
+                <img src={toPngDataUrl(refinePreviewB64)} alt="" draggable={false} className="h-full w-full object-cover" />
+              ) : maskUrl ? (
                 <>
                   <img src={imgSrc} alt="" draggable={false} className="absolute max-w-none" style={{ ...imgStyle, filter: "brightness(0.10)" }} />
                   <div data-crop-mask={c.kind} aria-hidden className="pointer-events-none absolute inset-0" style={{ WebkitMaskImage: maskUrl, maskImage: maskUrl, WebkitMaskSize: "100% 100%", maskSize: "100% 100%" }}>
@@ -2100,7 +2149,7 @@ export default function App() {
     controlType: activeItem.meta.controlType ?? null, upscaledWith: activeItem.meta.upscaledWith ?? null,
   } : null;
 
-  const inpaintMetaMode = mode === "inpaint";
+  const inpaintMetaMode = inpaintCanvasMode;
   const round64 = (v: number) => Math.max(256, Math.round(v / 64) * 64);
   const generatingMetaBar: MetaBarInfo = {
     modelLabel: (mcpRunning ? mcpActivity?.model : undefined) || currentModel?.label || "",
@@ -2108,7 +2157,7 @@ export default function App() {
     height: (mcpRunning ? mcpActivity?.height : undefined) || (inpaintMetaMode && inpaintExportDims ? round64(inpaintExportDims.h) : height),
     steps: mcpRunning && mcpActivity?.totalSteps ? mcpActivity.totalSteps : steps,
     cfgScale, samplingMethod, seed,
-    hiresScale: mcpRunning ? (mcpActivity?.hires ? hires.scale : null) : (!inpaintMetaMode && hires.enabled ? hires.scale : null),
+    hiresScale: mcpRunning ? (mcpActivity?.hires ? hires.scale : null) : (!inpaintMetaMode && hiresEnabled ? hires.scale : null),
     facesFixed: 0, faceOn: mcpRunning ? Boolean(mcpActivity?.faceFix) : (!inpaintMetaMode && faceFixActive),
     handsFixed: 0, handOn: mcpRunning ? Boolean(mcpActivity?.handFix) : (!inpaintMetaMode && handFixActive),
     vaeTiling, circularMode: inpaintMetaMode ? "none" : circularMode,
@@ -2117,16 +2166,7 @@ export default function App() {
 
   const metaBar: MetaBarInfo | null = isBusy ? (browseWhileBusy || refineBusy || Boolean(postProcessStage) ? (itemMetaBar ?? generatingMetaBar) : generatingMetaBar) : (!previewB64 ? itemMetaBar : null);
   const metaBarIsItem = Boolean(itemMetaBar) && metaBar === itemMetaBar;
-  const showFooterQueue = genQueue.length > 0 && (mode === "gallery" || mode === "refine");
-  const isRefine = mode === "refine";
-  const promptPanelPositiveLayers = isRefine ? refinePositiveLayers : positiveLayers;
-  const promptPanelNegativeLayers = isRefine ? refineNegativeLayers : negativeLayers;
-  const promptPanelLayerJoiner = isRefine ? refineLayerJoiner : layerJoiner;
-  const promptPanelFinalPrompt = isRefine ? refineFinalPrompt : finalPrompt;
-  const promptPanelFinalNegativePrompt = isRefine ? refineFinalNegativePrompt : finalNegativePrompt;
-  const setPromptPanelPositiveLayers = isRefine ? setRefinePositiveLayers : setPositiveLayers;
-  const setPromptPanelNegativeLayers = isRefine ? setRefineNegativeLayers : setNegativeLayers;
-  const setPromptPanelLayerJoiner = isRefine ? setRefineLayerJoiner : setLayerJoiner;
+  const showFooterQueue = genQueue.length > 0 && (mode === "gallery" || isAutoInpaint);
 
   const eyeButtonRef = useRef<HTMLButtonElement | null>(null);
   const mergedPreviewEyeButton = (
@@ -2149,7 +2189,7 @@ export default function App() {
     ...(mode === "img2img" && useInitImage && draftCanvasDataUrl ? [{ text: `${t.img2img} ${strength.toFixed(2)}`, cls: "bg-info-soft text-fg-info" }] : []),
     ...(mode === "img2img" && controlEnabled ? [{ text: `CN: ${controlType} ${controlStrength.toFixed(2)}`, cls: "bg-accent-soft text-fg-accent" }] : []),
     ...(mode === "img2img" && refImages.length > 0 ? [{ text: `Ref×${refImages.length}`, cls: "bg-accent-soft text-fg-accent" }] : []),
-    ...(hires.enabled ? [{ text: `${t.hiresFix} ${hires.scale.toFixed(2)}×`, cls: "bg-accent-soft text-fg-accent" }] : []),
+    ...(hiresEnabled ? [{ text: `${t.hiresFix} ${hires.scale.toFixed(2)}×`, cls: "bg-accent-soft text-fg-accent" }] : []),
     ...(faceFixActive ? [{ text: t.faceFix, cls: "bg-success-soft text-fg-success" }] : []),
     ...(handFixActive ? [{ text: t.handFix, cls: "bg-warning-soft text-fg-warning" }] : []),
     ...(circularMode !== "none" ? [{ text: `Tile:${circularMode.toUpperCase()}`, cls: "bg-info-soft text-fg-info" }] : []),
@@ -2260,12 +2300,24 @@ export default function App() {
 
   const clearPreviewState = () => { setActiveItem(null); setPreviewB64(null); setBrowseWhileBusy(false); };
 
+  const setHiresEnabled = (enabled: boolean) => {
+    if (isImg2ImgMode) setImg2imgHiresEnabled(enabled);
+    else setHires((p) => ({ ...p, enabled }));
+  };
+
+  const patchEnhanceDetailer = (tone: "face" | "hand", patch: Partial<DetailerOptions>) => {
+    const isFace = tone === "face";
+    const { enabled, ...rest } = patch;
+    if (isImg2ImgMode && enabled !== undefined) (isFace ? setImg2imgFaceEnabled : setImg2imgHandEnabled)(enabled);
+    const next = isImg2ImgMode ? rest : patch;
+    if (Object.keys(next).length) (isFace ? setFaceFix : setHandFix)((p) => ({ ...p, ...next }));
+  };
+
   const patchRefineDetailer = (tone: "face" | "hand", patch: Partial<DetailerOptions>) => {
     const isFace = tone === "face";
     if ("model" in patch) (isFace ? setRefineFaceModel : setRefineHandModel)(patch.model ?? "");
-    if ("promptLayerIds" in patch) (isFace ? setRefineFacePromptLayerIds : setRefineHandPromptLayerIds)(patch.promptLayerIds ?? []);
-    if ("promptOverride" in patch) (isFace ? setRefineFacePromptOverride : setRefineHandPromptOverride)(patch.promptOverride ?? "");
-    const { model: _m, promptLayerIds: _ids, promptOverride: _po, ...rest } = patch;
+    if ("enabled" in patch) (isFace ? setRefineFaceEnabled : setRefineHandEnabled)(Boolean(patch.enabled));
+    const { model: _m, enabled: _en, ...rest } = patch;
     if (Object.keys(rest).length) (isFace ? setFaceFix : setHandFix)((p) => ({ ...p, ...rest }));
   };
 
@@ -2337,7 +2389,7 @@ export default function App() {
               {openMenu === "view" && (
                 <div role="menu" className="absolute top-full left-0 z-50 mt-1 w-56 rounded-card border border-line-strong bg-raised p-1 shadow-2xl">
                   <div role="group" aria-label={t.viewMenu}>
-                    {([["create", t.modeCreate], ["img2img", t.modeImg2Img], ["inpaint", t.modeInpaint], ["refine", t.modeRefine], ["gallery", t.modeGallery]] as const).map(([id, label]) => (
+                    {([["create", t.modeCreate], ["img2img", t.modeImg2Img], ["inpaint", t.modeInpaint], ["gallery", t.modeGallery]] as const).map(([id, label]) => (
                       <button key={id} type="button" role="menuitemradio" aria-checked={mode === id} onClick={() => { setMode(id); setOpenMenu(null); }} className={MENU_ITEM}>
                         <span>{label}</span>
                         {mode === id && <Check aria-hidden="true" className="h-icon-sm w-icon-sm shrink-0 text-fg-accent" />}
@@ -2436,7 +2488,7 @@ export default function App() {
       <div className="flex min-h-0 flex-1">
         <nav className="flex w-[72px] shrink-0 flex-col items-center justify-between border-r border-line-subtle bg-canvas py-3">
           <div className="flex flex-col items-center gap-1.5">
-            {([["create", Sparkles, t.modeCreate], ["img2img", ImagePlus, t.modeImg2Img], ["inpaint", Paintbrush, t.modeInpaint], ["refine", Wand2, t.modeRefine], ["gallery", Grid2x2, t.modeGallery]] as const).map(([id, Icon, label]) => (
+            {([["create", Sparkles, t.modeCreate], ["img2img", ImagePlus, t.modeImg2Img], ["inpaint", Paintbrush, t.modeInpaint], ["gallery", Grid2x2, t.modeGallery]] as const).map(([id, Icon, label]) => (
               <button key={id} type="button" onClick={() => setMode(id)} title={label}
                 className={`ds-focus-ring flex w-[64px] flex-col items-center gap-0.5 rounded-card px-0.5 py-2 text-xs leading-tight font-medium transition ${mode === id ? "border border-line-accent bg-accent-soft text-fg-strong" : "text-fg-subtle hover:bg-state-hover hover:text-fg"}`}
               >
@@ -2540,18 +2592,18 @@ export default function App() {
                 </div>
               )}
 
-              {mode === "refine" && (
-                <div className="grid grid-cols-2 gap-1 border-b border-line-subtle p-2">
-                  {([["prompt", t.tabPrompt], ["refine", t.modeRefine]] as const).map(([id, label]) => (
-                    <button key={id} type="button" onClick={() => setRefineTab(id)}
-                      className={`ds-focus-ring inline-flex items-center justify-center gap-1.5 rounded-control py-1.5 text-xs font-medium transition ${refineTab === id ? "bg-state-active text-fg-strong shadow-xs" : "text-fg-muted hover:bg-state-hover hover:text-fg"}`}
+              {mode === "inpaint" && (
+                <div className="grid grid-cols-3 gap-1 border-b border-line-subtle p-2">
+                  {([["prompt", t.tabPrompt], ["params", t.tabParams], ["inpaint", t.modeInpaint]] as const).map(([id, label]) => (
+                    <button key={id} type="button" onClick={() => setInpaintTab(id)}
+                      className={`ds-focus-ring inline-flex items-center justify-center gap-1.5 rounded-control py-1.5 text-xs font-medium transition ${inpaintTab === id ? "bg-state-active text-fg-strong shadow-xs" : "text-fg-muted hover:bg-state-hover hover:text-fg"}`}
                     >{label}</button>
                   ))}
                 </div>
               )}
 
               <div ref={sidebarScrollRef} className="flex-1 space-y-3.5 overflow-y-auto p-3.5">
-                {(((mode === "create" || mode === "img2img") && createTab === "prompt") || mode === "inpaint" || (mode === "refine" && refineTab === "prompt")) && (
+                {(((mode === "create" || mode === "img2img") && createTab === "prompt") || (mode === "inpaint" && inpaintTab === "prompt")) && (
                   <>
                     <div className="space-y-3.5">
                       {mergedPreviewOnly ? (
@@ -2561,18 +2613,18 @@ export default function App() {
                             <div className="flex items-center gap-1">
                               <div className="inline-flex rounded-control border border-line-subtle bg-sunken p-0.5">
                                 {([["comma", t.promptLayersJoinerComma], ["newline", t.promptLayersJoinerNewline]] as const).map(([id, label]) => (
-                                  <button key={id} type="button" onClick={() => setPromptPanelLayerJoiner(id)} className={`ds-focus-ring rounded-chip px-1.5 py-0.5 text-2xs transition ${promptPanelLayerJoiner === id ? "bg-state-active text-fg-strong" : "text-fg-subtle hover:text-fg"}`}>{label}</button>
+                                  <button key={id} type="button" onClick={() => setLayerJoiner(id)} className={`ds-focus-ring rounded-chip px-1.5 py-0.5 text-2xs transition ${layerJoiner === id ? "bg-state-active text-fg-strong" : "text-fg-subtle hover:text-fg"}`}>{label}</button>
                                 ))}
                               </div>
                               {mergedPreviewEyeButton}
                             </div>
                           </div>
                           <div className="overflow-hidden rounded-card border border-line-subtle bg-canvas px-2.5 py-2 font-mono text-2xs leading-relaxed break-words whitespace-pre-wrap text-fg-accent">
-                            {promptPanelFinalPrompt || <span className="text-fg-subtle">—</span>}
-                            {promptPanelFinalNegativePrompt && (
+                            {finalPrompt || <span className="text-fg-subtle">—</span>}
+                            {finalNegativePrompt && (
                               <div className="mt-1.5 border-t border-dashed border-line-subtle pt-1.5 text-fg-muted">
                                 <div className="mb-1 font-sans text-2xs text-fg-subtle">{t.promptLayersNegativeDefault}</div>
-                                {promptPanelFinalNegativePrompt}
+                                {finalNegativePrompt}
                               </div>
                             )}
                           </div>
@@ -2581,7 +2633,7 @@ export default function App() {
                         <>
                           <PromptLayersEditor
                             label={mode === "inpaint" ? t.inpaintPromptLabel : t.promptLabel}
-                            layers={promptPanelPositiveLayers} onChange={setPromptPanelPositiveLayers}
+                            layers={positiveLayers} onChange={setPositiveLayers}
                             placeholder={mode === "inpaint" ? t.promptPlaceholderInpaint : currentModel?.family === "anima" ? t.promptPlaceholderAnima : t.promptPlaceholderSdxl}
                             labels={layerLabels} textareaRef={promptTextareaRef} dragLabel={t.promptLayersDrag}
                             active={activeLayerSection === "positive"} onActivate={() => setActiveLayerSection("positive")}
@@ -2618,7 +2670,7 @@ export default function App() {
                             }
                           />
                           <PromptLayersEditor
-                            label={t.promptLayersNegativeDefault} layers={promptPanelNegativeLayers} onChange={setPromptPanelNegativeLayers}
+                            label={t.promptLayersNegativeDefault} layers={negativeLayers} onChange={setNegativeLayers}
                             placeholder={t.negativePlaceholder} labels={layerLabels} textareaRef={negativeTextareaRef} dragLabel={t.promptLayersDrag}
                             active={activeLayerSection === "negative"} onActivate={() => setActiveLayerSection("negative")}
                             onOpenContextMenu={openContextMenu} onFeedback={showApplyFeedback}
@@ -2626,22 +2678,6 @@ export default function App() {
                         </>
                       )}
                     </div>
-
-                    {mode === "inpaint" && (
-                      <div className="space-y-2.5 rounded-card border border-line-subtle bg-sunken p-3">
-                        <SliderField label={t.inpaintStrength} valueText={inpaintStrength.toFixed(2)} value={inpaintStrength} min={0.2} max={1} editMin={0} editMax={1} step={0.05} onChange={setInpaintStrength} hint={t.inpaintStrengthHint} />
-                        <SliderField label={t.maskFeather} valueText={`${inpaintMaskFeather}px`} value={inpaintMaskFeather} min={0} max={48} editMin={0} editMax={64} step={2} onChange={setInpaintMaskFeather} hint={t.maskFeatherHint} className="border-t border-line-subtle pt-2.5" />
-                        <div className="flex items-center justify-between border-t border-line-subtle pt-2.5 text-xs text-fg">
-                          <span>{t.invertMask}</span>
-                          <Switch size="sm" checked={inpaintInvertMask} onChange={setInpaintInvertMask} label={t.invertMask} />
-                        </div>
-                        {inpaintInvertMask && <p className="text-xs text-fg-warning">{t.invertMaskHint}</p>}
-                        <div className="flex items-center justify-between border-t border-line-subtle pt-2.5 text-xs text-fg">
-                          <span>{t.vaeTilingLabel}</span>
-                          <Switch size="sm" checked={vaeTiling} onChange={setVaeTiling} label={t.vaeTilingLabel} />
-                        </div>
-                      </div>
-                    )}
 
                     {/* LoRAs */}
                     {(!mergedPreviewOnly || selectedLoras.length > 0) && (
@@ -2839,35 +2875,41 @@ export default function App() {
                 )}
 
                 {/* PARAMS TAB */}
-                {(mode === "create" || mode === "img2img") && createTab === "params" && (
+                {(((mode === "create" || mode === "img2img") && createTab === "params") || (mode === "inpaint" && inpaintTab === "params")) && (
                   <>
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <label className="text-sm font-medium tracking-wide text-fg-muted uppercase">{t.aspectAndSize}</label>
-                        <button type="button" onClick={() => { setWidth(height); setHeight(width); }} className="ds-focus-ring inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg"><ArrowLeftRight aria-hidden="true" className="h-3 w-3" /> {t.swap}</button>
+                    {mode !== "inpaint" && (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <label className="text-sm font-medium tracking-wide text-fg-muted uppercase">{t.aspectAndSize}</label>
+                          <button type="button" onClick={() => { setWidth(height); setHeight(width); }} className="ds-focus-ring inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg"><ArrowLeftRight aria-hidden="true" className="h-3 w-3" /> {t.swap}</button>
+                        </div>
+                        <div className="grid grid-cols-5 gap-1">
+                          {SIZE_PRESETS.map((p) => (
+                            <button key={p.label} type="button" onClick={() => { setWidth(p.w); setHeight(p.h); }} title={p.sub}
+                              className={`ds-focus-ring rounded-control border py-1.5 text-center text-sm font-semibold transition ${width === p.w && height === p.h ? "border-line-accent bg-accent-soft text-fg-strong" : "border-line-subtle bg-sunken text-fg-muted hover:border-line-strong hover:text-fg"}`}
+                            >{p.label}</button>
+                          ))}
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          {([["W", width, setWidth], ["H", height, setHeight]] as const).map(([lbl, val, setVal]) => (
+                            <div key={lbl} className="flex items-center gap-2 rounded-control border border-line-control bg-sunken px-2.5 py-1.5">
+                              <span className="text-sm text-fg-subtle">{lbl}</span>
+                              <input type="number" aria-label={lbl} step={64} min={256} max={2048} value={val} onChange={(e) => setVal(Number(e.target.value) || 1024)} className="ds-focus-ring w-full bg-transparent font-mono text-xs text-fg-strong" />
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                      <div className="grid grid-cols-5 gap-1">
-                        {SIZE_PRESETS.map((p) => (
-                          <button key={p.label} type="button" onClick={() => { setWidth(p.w); setHeight(p.h); }} title={p.sub}
-                            className={`ds-focus-ring rounded-control border py-1.5 text-center text-sm font-semibold transition ${width === p.w && height === p.h ? "border-line-accent bg-accent-soft text-fg-strong" : "border-line-subtle bg-sunken text-fg-muted hover:border-line-strong hover:text-fg"}`}
-                          >{p.label}</button>
-                        ))}
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        {([["W", width, setWidth], ["H", height, setHeight]] as const).map(([lbl, val, setVal]) => (
-                          <div key={lbl} className="flex items-center gap-2 rounded-control border border-line-control bg-sunken px-2.5 py-1.5">
-                            <span className="text-sm text-fg-subtle">{lbl}</span>
-                            <input type="number" aria-label={lbl} step={64} min={256} max={2048} value={val} onChange={(e) => setVal(Number(e.target.value) || 1024)} className="ds-focus-ring w-full bg-transparent font-mono text-xs text-fg-strong" />
-                          </div>
-                        ))}
-                      </div>
-                    </div>
+                    )}
 
-                    <div className="space-y-3 border-t border-line-subtle pt-3">
-                      <div className="grid grid-cols-2 gap-3">
-                        <SliderField label={t.steps} value={steps} min={1} max={50} editMin={1} editMax={100} onChange={setSteps} />
+                    <div className={`space-y-3 ${mode !== "inpaint" ? "border-t border-line-subtle pt-3" : ""}`}>
+                      {mode === "inpaint" ? (
                         <SliderField label={t.cfg} valueText={cfgScale.toFixed(1)} value={cfgScale} min={1} max={12} editMin={0} editMax={30} step={0.5} onChange={setCfgScale} />
-                      </div>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-3">
+                          <SliderField label={t.steps} value={steps} min={1} max={50} editMin={1} editMax={100} onChange={setSteps} />
+                          <SliderField label={t.cfg} valueText={cfgScale.toFixed(1)} value={cfgScale} min={1} max={12} editMin={0} editMax={30} step={0.5} onChange={setCfgScale} />
+                        </div>
+                      )}
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <span className="mb-1 block text-sm text-fg-subtle">{t.sampler}</span>
@@ -2878,18 +2920,20 @@ export default function App() {
                           <select aria-label={t.scheduler} value={scheduler} onChange={(e) => setScheduler(e.target.value)} className={SELECT_FIELD}>{schedulers.map((s) => <option key={s} value={s}>{s}</option>)}</select>
                         </div>
                       </div>
-                      <div className="grid grid-cols-3 gap-2">
-                        <div className="col-span-2">
+                      <div className={`grid gap-2 ${mode === "inpaint" ? "grid-cols-1" : "grid-cols-3"}`}>
+                        <div className={mode === "inpaint" ? "" : "col-span-2"}>
                           <span className="mb-1 block text-sm text-fg-subtle">{t.seedLabel}</span>
                           <div className="flex gap-1">
                             <input type="number" aria-label={t.seedLabel} value={seed} onChange={(e) => setSeed(Number(e.target.value))} className={NUM_FIELD} />
                             <button type="button" onClick={() => setSeed(-1)} aria-label={t.randomSeed} title={t.randomSeed} className="ds-focus-ring rounded-control border border-line-control bg-sunken px-2 text-fg-muted hover:text-fg-strong"><Dices aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
                           </div>
                         </div>
-                        <div>
-                          <span className="mb-1 block text-sm text-fg-subtle">{t.batch}</span>
-                          <input type="number" aria-label={t.batch} min={1} max={8} value={batchCount} onChange={(e) => setBatchCount(Math.max(1, Math.min(8, Number(e.target.value) || 1)))} className={NUM_FIELD} />
-                        </div>
+                        {mode !== "inpaint" && (
+                          <div>
+                            <span className="mb-1 block text-sm text-fg-subtle">{t.batch}</span>
+                            <input type="number" aria-label={t.batch} min={1} max={8} value={batchCount} onChange={(e) => setBatchCount(Math.max(1, Math.min(8, Number(e.target.value) || 1)))} className={NUM_FIELD} />
+                          </div>
+                        )}
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         <div>
@@ -2911,24 +2955,26 @@ export default function App() {
                           {currentModel?.componentSlotIds.includes("tae") && <button type="button" onClick={() => setShowComponents(true)} className="ds-focus-ring shrink-0 text-fg-accent hover:text-fg-strong">{t.components}</button>}
                         </div>
                       )}
-                      <div className="space-y-2.5 border-t border-line-subtle pt-3">
-                        <div>
-                          <span className="mb-1.5 block text-sm text-fg-muted">{t.seamlessTiling}</span>
-                          <div className="grid grid-cols-4 gap-1 rounded-control border border-line-subtle bg-sunken p-0.5 text-xs">
-                            {([["none", t.seamlessOff], ["both", t.seamlessBoth], ["x", t.seamlessX], ["y", t.seamlessY]] as [CircularMode, string][]).map(([id, label]) => (
-                              <button key={id} type="button" onClick={() => setCircularMode(id)} className={`ds-focus-ring rounded-chip py-1 font-medium transition ${circularMode === id ? (id === "none" ? "bg-state-active text-fg-strong" : "border border-line-info bg-info-soft text-fg-info") : "text-fg-subtle hover:text-fg"}`}>{label}</button>
-                            ))}
+                      {mode !== "inpaint" && (
+                        <div className="space-y-2.5 border-t border-line-subtle pt-3">
+                          <div>
+                            <span className="mb-1.5 block text-sm text-fg-muted">{t.seamlessTiling}</span>
+                            <div className="grid grid-cols-4 gap-1 rounded-control border border-line-subtle bg-sunken p-0.5 text-xs">
+                              {([["none", t.seamlessOff], ["both", t.seamlessBoth], ["x", t.seamlessX], ["y", t.seamlessY]] as [CircularMode, string][]).map(([id, label]) => (
+                                <button key={id} type="button" onClick={() => setCircularMode(id)} className={`ds-focus-ring rounded-chip py-1 font-medium transition ${circularMode === id ? (id === "none" ? "bg-state-active text-fg-strong" : "border border-line-info bg-info-soft text-fg-info") : "text-fg-subtle hover:text-fg"}`}>{label}</button>
+                              ))}
+                            </div>
+                            <p className="mt-1 text-xs text-fg-subtle">{t.seamlessHint}</p>
                           </div>
-                          <p className="mt-1 text-xs text-fg-subtle">{t.seamlessHint}</p>
-                        </div>
-                        <div className="rounded-control border border-line-subtle bg-sunken px-2.5 py-2">
-                          <div className="flex items-center justify-between text-xs text-fg">
-                            <span>{t.vaeTilingLabel}</span>
-                            <Switch size="sm" checked={vaeTiling} onChange={setVaeTiling} label={t.vaeTilingLabel} />
+                          <div className="rounded-control border border-line-subtle bg-sunken px-2.5 py-2">
+                            <div className="flex items-center justify-between text-xs text-fg">
+                              <span>{t.vaeTilingLabel}</span>
+                              <Switch size="sm" checked={vaeTiling} onChange={setVaeTiling} label={t.vaeTilingLabel} />
+                            </div>
+                            <p className="mt-1 text-xs text-fg-subtle">{t.vaeTilingHint}</p>
                           </div>
-                          <p className="mt-1 text-xs text-fg-subtle">{t.vaeTilingHint}</p>
                         </div>
-                      </div>
+                      )}
                     </div>
                   </>
                 )}
@@ -2936,12 +2982,12 @@ export default function App() {
                 {/* ENHANCE TAB */}
                 {(mode === "create" || mode === "img2img") && createTab === "enhance" && (
                   <div className="space-y-2.5">
-                    <div className={`rounded-card border p-3 transition ${hires.enabled ? "border-line-accent bg-accent-subtle" : "border-line-subtle bg-sunken"}`}>
+                    <div className={`rounded-card border p-3 transition ${hiresEnabled ? "border-line-accent bg-accent-subtle" : "border-line-subtle bg-sunken"}`}>
                       <div className="flex items-center justify-between">
                         <span className="flex items-center gap-2 text-xs font-medium text-fg-strong"><Maximize2 aria-hidden="true" className="h-icon-sm w-icon-sm text-fg-accent" />{t.hiresFix}</span>
-                        <Switch size="sm" checked={hires.enabled} onChange={(enabled) => setHires({ ...hires, enabled })} label={t.hiresFix} />
+                        <Switch size="sm" checked={hiresEnabled} onChange={setHiresEnabled} label={t.hiresFix} />
                       </div>
-                      {hires.enabled && (
+                      {hiresEnabled && (
                         <div className="mt-3 space-y-2.5 border-t border-line-subtle pt-2.5">
                           <div>
                             <span className="mb-1 block text-sm text-fg-muted">{t.upscaler}</span>
@@ -2958,27 +3004,53 @@ export default function App() {
                         </div>
                       )}
                     </div>
-                    <DetailerFixCard tone="face" t={t} opts={faceFix} onPatch={(p) => setFaceFix((cur) => ({ ...cur, ...p }))} models={installedFaceModels} promptLayers={positiveLayers} />
-                    <DetailerFixCard tone="hand" t={t} opts={handFix} onPatch={(p) => setHandFix((cur) => ({ ...cur, ...p }))} models={installedHandModels} promptLayers={positiveLayers} />
+                    <DetailerFixCard tone="face" t={t} opts={{ ...faceFix, enabled: faceFixEnabled }} onPatch={(p) => patchEnhanceDetailer("face", p)} models={installedFaceModels} promptLayers={positiveLayers} />
+                    <DetailerFixCard tone="hand" t={t} opts={{ ...handFix, enabled: handFixEnabled }} onPatch={(p) => patchEnhanceDetailer("hand", p)} models={installedHandModels} promptLayers={positiveLayers} />
                   </div>
                 )}
 
-                {/* REFINE WORKBENCH SIDEBAR */}
-                {mode === "refine" && refineTab === "refine" && (
+                {/* INPAINT TAB: manual mask or auto-detect */}
+                {mode === "inpaint" && inpaintTab === "inpaint" && (
                   <div className="space-y-3">
-                    <div>
-                      <div className="text-xs font-semibold text-fg-strong">{t.refineTitle}</div>
-                      <p className="mt-1 text-sm text-fg-muted">{t.refineDesc}</p>
+                    <div role="group" aria-label={t.inpaintMethodLabel} className="grid grid-cols-2 gap-1 rounded-control border border-line-subtle bg-sunken p-0.5">
+                      {([["manual", t.inpaintMethodManual], ["auto", t.inpaintMethodAuto]] as const).map(([id, label]) => (
+                        <button key={id} type="button" aria-pressed={inpaintMethod === id} onClick={() => setInpaintMethod(id)}
+                          className={`ds-focus-ring rounded-control py-1.5 text-xs font-medium transition ${inpaintMethod === id ? "bg-state-active text-fg-strong shadow-xs" : "text-fg-muted hover:bg-state-hover hover:text-fg"}`}
+                        >{label}</button>
+                      ))}
                     </div>
-                    <DetailerFixCard tone="face" t={t} opts={{ ...faceFix, model: resolvedRefineFaceModel, promptLayerIds: refineFacePromptLayerIds, promptOverride: refineFacePromptOverride }} onPatch={(p) => patchRefineDetailer("face", p)} models={installedFaceModels} promptLayers={refinePositiveLayers} />
-                    <DetailerFixCard tone="hand" t={t} opts={{ ...handFix, model: resolvedRefineHandModel, promptLayerIds: refineHandPromptLayerIds, promptOverride: refineHandPromptOverride }} onPatch={(p) => patchRefineDetailer("hand", p)} models={installedHandModels} promptLayers={refinePositiveLayers} />
-                    <div className="rounded-card border border-line-subtle bg-sunken p-3">
-                      <label htmlFor="refine-upscaler" className="mb-1.5 block text-xs font-medium text-fg">{t.standaloneUpscale}</label>
-                      <select id="refine-upscaler" value={refineUpscaler} onChange={(e) => setRefineUpscaler(e.target.value)} className={SELECT_FIELD}>
-                        <option value="None">{t.keepResolution}</option>
-                        {modelUpscalers.map((u) => <option key={u.name} value={u.name}>{u.name}</option>)}
-                      </select>
-                    </div>
+                    {inpaintMethod === "manual" ? (
+                      <div className="space-y-2.5 rounded-card border border-line-subtle bg-sunken p-3">
+                        <SliderField label={t.inpaintStrength} valueText={inpaintStrength.toFixed(2)} value={inpaintStrength} min={0.2} max={1} editMin={0} editMax={1} step={0.05} onChange={setInpaintStrength} hint={t.inpaintStrengthHint} />
+                        <SliderField label={t.steps} value={steps} min={1} max={50} editMin={1} editMax={100} onChange={setSteps} className="border-t border-line-subtle pt-2.5" />
+                        <SliderField label={t.maskFeather} valueText={`${inpaintMaskFeather}px`} value={inpaintMaskFeather} min={0} max={48} editMin={0} editMax={64} step={2} onChange={setInpaintMaskFeather} hint={t.maskFeatherHint} className="border-t border-line-subtle pt-2.5" />
+                        <div className="flex items-center justify-between border-t border-line-subtle pt-2.5 text-xs text-fg">
+                          <span>{t.invertMask}</span>
+                          <Switch size="sm" checked={inpaintInvertMask} onChange={setInpaintInvertMask} label={t.invertMask} />
+                        </div>
+                        {inpaintInvertMask && <p className="text-xs text-fg-warning">{t.invertMaskHint}</p>}
+                        <div className="flex items-center justify-between border-t border-line-subtle pt-2.5 text-xs text-fg">
+                          <span>{t.vaeTilingLabel}</span>
+                          <Switch size="sm" checked={vaeTiling} onChange={setVaeTiling} label={t.vaeTilingLabel} />
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div>
+                          <div className="text-xs font-semibold text-fg-strong">{t.refineTitle}</div>
+                          <p className="mt-1 text-sm text-fg-muted">{t.refineDesc}</p>
+                        </div>
+                        <DetailerFixCard tone="face" t={t} opts={{ ...faceFix, enabled: refineFaceEnabled, model: resolvedRefineFaceModel }} onPatch={(p) => patchRefineDetailer("face", p)} models={installedFaceModels} promptLayers={positiveLayers} />
+                        <DetailerFixCard tone="hand" t={t} opts={{ ...handFix, enabled: refineHandEnabled, model: resolvedRefineHandModel }} onPatch={(p) => patchRefineDetailer("hand", p)} models={installedHandModels} promptLayers={positiveLayers} />
+                        <div className="rounded-card border border-line-subtle bg-sunken p-3">
+                          <label htmlFor="refine-upscaler" className="mb-1.5 block text-xs font-medium text-fg">{t.standaloneUpscale}</label>
+                          <select id="refine-upscaler" value={refineUpscaler} onChange={(e) => setRefineUpscaler(e.target.value)} className={SELECT_FIELD}>
+                            <option value="None">{t.keepResolution}</option>
+                            {modelUpscalers.map((u) => <option key={u.name} value={u.name}>{u.name}</option>)}
+                          </select>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -2991,7 +3063,7 @@ export default function App() {
                   </div>
                 )}
 
-                {genQueue.length > 0 && mode !== "refine" && (
+                {genQueue.length > 0 && !isAutoInpaint && (
                   <div className="mb-2 rounded-card border border-line-accent bg-accent-subtle">
                     <div className="flex items-center justify-between px-2.5 py-1.5 text-xs">
                       <button type="button" onClick={() => setShowQueueList((v) => !v)} className="ds-focus-ring flex items-center gap-1.5 font-medium text-fg-accent hover:text-fg-strong">
@@ -3018,12 +3090,12 @@ export default function App() {
                   </div>
                 )}
 
-                {mode === "refine" ? (
+                {isAutoInpaint ? (
                   <>
-                    <button type="button" onClick={handleDetectDetailerCrops} disabled={!activeItem || cropsBusy || refineBusy || isBusy || !(faceFixActive || handFixActive)}
+                    <button type="button" onClick={handleDetectDetailerCrops} disabled={!hasAutoInpaintInput || cropsBusy || refineBusy || isBusy || !(refineFaceActive || refineHandActive)}
                       className={`ds-focus-ring flex w-full items-center justify-center gap-1.5 rounded-control border px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${detailerCrops ? "border-line-accent bg-accent-soft text-fg-accent" : "border-line-control bg-state-hover text-fg hover:bg-state-active"}`}
                     >{cropsBusy && <Loader2 aria-hidden="true" className="h-icon-sm w-icon-sm animate-spin" />}{t.previewCrops}</button>
-                    <button type="button" onClick={handleRunRefine} disabled={!activeItem || isBusy || unloadingModel || serverStatus.state !== "ready"}
+                    <button type="button" onClick={handleRunRefine} disabled={!hasAutoInpaintInput || isBusy || unloadingModel || serverStatus.state !== "ready"}
                       className="ds-focus-ring flex w-full items-center justify-center gap-2 rounded-control bg-accent-solid py-2.5 text-xs font-semibold text-fg-on-accent shadow-lg transition hover:bg-accent-solid-hover active:bg-accent-solid-active disabled:opacity-40"
                     >
                       {refineBusy ? <><Loader2 aria-hidden="true" className="h-icon-sm w-icon-sm animate-spin" />{t.refining}</> : <><Wand2 aria-hidden="true" className="h-icon-sm w-icon-sm" />{t.runRefinePass}</>}
@@ -3101,18 +3173,29 @@ export default function App() {
                 onItemContextMenu={(item, x, y) => openGalleryItemMenu(item, x, y)}
               />
             </div>
-          ) : mode === "img2img" ? null : mode === "inpaint" ? (
+          ) : mode === "img2img" ? null : inpaintCanvasMode ? (
             <InpaintCanvas
               key={activeTabId} t={t} imageSrc={inpaintBaseSrc} strokesCanvas={inpaintStrokesCanvas} onStrokesCanvasChange={setInpaintStrokesCanvas}
               padding={inpaintPadding} invertMask={inpaintInvertMask} maskFeather={inpaintMaskFeather}
               rmbgReady={effectivePreprocessors ? effectivePreprocessors.rmbg : undefined} onPaddingChange={setInpaintPadding}
-              onUploadImage={(dataUrl, w, h) => {
-                setInpaintBaseSrc(dataUrl); setInpaintBaseDataUrl(dataUrl); setInpaintStrokesCanvas(null); setInpaintMaskDataUrl(null);
-                setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 }); setInpaintHasExpansion(false); setInpaintExportDims({ w, h });
-                setWidth(Math.round(w / 64) * 64 || 1024); setHeight(Math.round(h / 64) * 64 || 1024);
-              }}
+              onUploadImage={handleUploadInpaintImage}
               onExportChange={handleInpaintExportChange}
             />
+          ) : isAutoInpaint ? (
+            <AutoInpaintStage
+              t={t}
+              imageSrc={inpaintBaseSrc}
+              imageAlt={inpaintSourceItem?.fileName ?? ""}
+              stageRef={previewStageRef}
+              onUploadImage={handleUploadInpaintImage}
+              onClearImage={handleClearInpaintImage}
+              onPointerMove={handlePreviewPointerMove}
+              onPointerLeave={handlePreviewPointerLeave}
+              onContextMenu={inpaintSourceItem ? (e) => { e.preventDefault(); e.stopPropagation(); openGalleryItemMenu(inpaintSourceItem, e.clientX, e.clientY, true); } : undefined}
+            >
+              {renderCropOverlay()}
+              {renderPreviewHud()}
+            </AutoInpaintStage>
           ) : (
             <div className="relative flex min-h-0 flex-1 items-center justify-center p-5">
               {showLivePreview ? (
@@ -3205,7 +3288,7 @@ export default function App() {
                   return (
                     <button key={item.id} type="button" aria-pressed={selected} aria-label={item.fileName} title={mode === "inpaint" || !selected ? item.fileName : t.clearPreview}
                       onClick={() => {
-                        if (mode === "inpaint") { if (!inpaintLoaded) { setActiveItem(item); openInInpaint(item); } return; }
+                        if (mode === "inpaint") { if (!inpaintLoaded) { setActiveItem(item); void openInInpaint(item, inpaintMethod); } return; }
                         if (selected) { setActiveItem(null); setBrowseWhileBusy(false); if (!isBusy) setPreviewB64(null); return; }
                         setActiveItem(item); setBrowseWhileBusy(isBusy); if (!isBusy) setPreviewB64(null);
                       }}
@@ -3267,7 +3350,7 @@ export default function App() {
         </div>
 
         <div className="flex min-w-0 items-center justify-end gap-2.5">
-          {previewBusyStatus && mode !== "create" && mode !== "refine" && (
+          {previewBusyStatus && mode !== "create" && !isAutoInpaint && (
             <>
               <span data-footer-status className={`inline-flex shrink-0 items-center gap-1.5 ${previewBusyStatus.isMcp ? "text-fg-info" : "text-fg-accent"}`}>
                 {previewBusyStatus.isMcp ? <Bot aria-hidden="true" className="h-3 w-3 animate-pulse" /> : <Loader2 aria-hidden="true" className="h-3 w-3 animate-spin" />}

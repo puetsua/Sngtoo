@@ -580,7 +580,7 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
                 o
             });
             let out = run_refine_pipeline(&cfg, &base, &ctx.client, RefineParams {
-                file_path: a.image_path, recipe, model_label, model_slots: slots,
+                file_path: Some(a.image_path), image_data_url: None, recipe, model_label, model_slots: slots,
                 prompt: a.prompt.or_else(|| existing.as_ref().map(|m| m.prompt.clone())).unwrap_or_else(|| "masterpiece, best quality, detailed".into()),
                 negative_prompt: a.negative_prompt.or_else(|| existing.as_ref().map(|m| m.negative_prompt.clone())).unwrap_or_else(|| "lowres, bad anatomy, bad hands, blurry".into()),
                 prompt_layers: None, negative_prompt_layers: None, prompt_layer_joiner: None,
@@ -591,8 +591,8 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
                 seed: existing.as_ref().map_or(-1, |m| m.seed),
                 loras: existing.as_ref().map(|m| m.loras.clone()).unwrap_or_default(),
                 face_fix, hand_fix, upscaler: (!upscaler.is_empty()).then(|| upscaler.to_string()),
-                upscale_tile_size: 128, delete_source: false, skip_if_unchanged: false, track_elapsed: false,
-            }, None).await?;
+                upscale_tile_size: 128, delete_source: false, skip_if_unchanged: false, track_elapsed: false, preview: None,
+            }, None, None).await?;
             guard.disarm();
             ctx.emit_activity(json!({ "active": false, "tool": "refine_image", "savedItems": [out.item] }));
             Ok(json!({

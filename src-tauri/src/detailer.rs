@@ -476,6 +476,8 @@ pub struct DetailerContext<'a> {
     pub clip_skip: i32,
     pub seed: i64,
     pub loras: &'a Value,
+    pub preview_mode: &'a str,
+    pub on_step: Option<&'a (dyn Fn(crate::pipeline::ProgressUpdate) + Send + Sync)>,
 }
 
 async fn run_crop_img2img(
@@ -487,10 +489,18 @@ async fn run_crop_img2img(
     strength: f32,
     seed: i64,
 ) -> Result<DynamicImage, String> {
+    let has_tae = ctx.model_slots.get("tae").is_some_and(|v| !v.trim().is_empty());
+    let req_preview = match ctx.preview_mode.trim() {
+        "tae" if has_tae => "tae",
+        "tae" => "proj",
+        "proj" | "vae" | "none" => ctx.preview_mode.trim(),
+        _ => "none",
+    };
+    let include_tae = req_preview == "tae";
     let clean_slots: serde_json::Map<String, Value> = ctx
         .model_slots
         .iter()
-        .filter(|(_, v)| !v.trim().is_empty())
+        .filter(|(k, v)| (include_tae || k.as_str() != "tae") && !v.trim().is_empty())
         .map(|(k, v)| (k.clone(), Value::String(v.clone())))
         .collect();
     // Auxiliary crop passes run on /img_gen with a short step count; collapse any prompt
@@ -501,7 +511,7 @@ async fn run_crop_img2img(
         "prompt": static_prompt, "negative_prompt": static_neg,
         "width": crop_size, "height": crop_size, "seed": seed, "batch_count": 1,
         "init_image": crop_b64, "strength": strength, "embed_image_metadata": false,
-        "lora": ctx.loras, "preview": "none", "output_format": "png", "output_compression": 100,
+        "lora": ctx.loras, "preview": req_preview, "output_format": "png", "output_compression": 100,
         "model": { "recipe": ctx.recipe, "models": clean_slots },
         "sample_params": {
             "sample_method": ctx.sampling_method, "scheduler": ctx.scheduler,
@@ -521,7 +531,7 @@ async fn run_crop_img2img(
         steps,
         std::time::Duration::from_secs(180),
         std::time::Duration::from_millis(300),
-        |_| {},
+        |u| { if let Some(cb) = ctx.on_step { cb(u); } },
     )
     .await?;
     let b64 = poll.pointer("/result/images/0/b64_json").and_then(|v| v.as_str())
