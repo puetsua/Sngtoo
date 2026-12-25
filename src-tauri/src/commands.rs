@@ -171,10 +171,16 @@ pub struct BuildInfo {
 
 #[tauri::command]
 pub fn get_build_info() -> BuildInfo {
+    let is_dev = cfg!(debug_assertions) || env!("SNGTOO_DEV_BUILD") == "1";
+    let version = if is_dev {
+        env!("SNGTOO_DEV_VERSION")
+    } else {
+        env!("CARGO_PKG_VERSION")
+    };
     BuildInfo {
-        version: env!("CARGO_PKG_VERSION").to_string(),
+        version: version.to_string(),
         git_hash: env!("SNGTOO_GIT_HASH").to_string(),
-        is_dev: cfg!(debug_assertions),
+        is_dev,
     }
 }
 

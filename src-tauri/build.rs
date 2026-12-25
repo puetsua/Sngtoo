@@ -26,6 +26,22 @@ fn main() {
     let hash = git(&["rev-parse", "--short=7", "HEAD"]).unwrap_or_else(|| "unknown".to_string());
     println!("cargo:rustc-env=SNGTOO_GIT_HASH={hash}");
 
+    let dev_build = matches!(
+        std::env::var("SNGTOO_DEV_BUILD")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "1" | "true" | "yes"
+    );
+    println!("cargo:rustc-env=SNGTOO_DEV_BUILD={}", if dev_build { "1" } else { "0" });
+    println!("cargo:rerun-if-env-changed=SNGTOO_DEV_BUILD");
+
+    let dev_version = git(&["describe", "--tags", "--abbrev=0", "--match", "[0-9]*.[0-9]*.[0-9]*"])
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    println!("cargo:rustc-env=SNGTOO_DEV_VERSION={dev_version}");
+
     if let Some(head) = git(&["rev-parse", "--git-path", "HEAD"]) {
         watch_git_path(&head);
     }
@@ -39,6 +55,9 @@ fn main() {
     }
     if let Some(common_dir) = git(&["rev-parse", "--git-common-dir"]) {
         watch_git_path(&format!("{common_dir}/packed-refs"));
+    }
+    if let Some(tags_dir) = git(&["rev-parse", "--git-path", "refs/tags"]) {
+        watch_git_path(&tags_dir);
     }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=tauri.conf.json");
