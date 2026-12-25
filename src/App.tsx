@@ -24,7 +24,7 @@ import { GalleryMasonry } from "./components/GalleryMasonry";
 import { ImageLightbox } from "./components/ImageLightbox";
 import { McpModal } from "./components/McpModal";
 import { Switch } from "./components/Switch";
-import { EditableNumber, ModalShell, SliderField } from "./components/ui";
+import { DraftNumberInput, EditableNumber, ModalShell, SliderField } from "./components/ui";
 import { bboxFalloffEdges, CROP_GLOW_FACE, CROP_GLOW_HAND } from "./utils/canvasUtils";
 import { LoraBrowser } from "./components/LoraBrowser";
 import { WelcomeScreen } from "./components/WelcomeScreen";
@@ -169,6 +169,8 @@ export default function App() {
 
   const [width, setWidth] = useState(832);
   const [height, setHeight] = useState(1216);
+  const sizeRef = useRef({ width, height });
+  sizeRef.current = { width, height };
   const [steps, setSteps] = useState(24);
   const [cfgScale, setCfgScale] = useState(4.5);
   const [samplingMethod, setSamplingMethod] = useState("euler");
@@ -812,8 +814,8 @@ export default function App() {
     return () => { unlisten?.(); };
   }, [pushError]);
 
-  const pollFallbackRef = useRef({ recipeId: "anima", modelLabel: "", effectiveSlots: {} as Record<string, string>, prompt: "", negativePrompt: "", cfgScale: 4.5, samplingMethod: "euler", scheduler: "discrete", clipSkip: -1, seed: -1, selectedLoras: [] as LoraSelection[] });
-  pollFallbackRef.current = { recipeId: currentModel?.recipeId ?? "anima", modelLabel: currentModel?.label ?? "", effectiveSlots, prompt, negativePrompt, cfgScale, samplingMethod, scheduler, clipSkip, seed, selectedLoras };
+  const pollFallbackRef = useRef({ recipeId: "anima", modelLabel: "", effectiveSlots: {} as Record<string, string>, prompt: "", negativePrompt: "", cfgScale: 4.5, samplingMethod: "euler", scheduler: "discrete", clipSkip: -1, seed: -1, selectedLoras: [] as LoraSelection[], previewMode: "proj" });
+  pollFallbackRef.current = { recipeId: currentModel?.recipeId ?? "anima", modelLabel: currentModel?.label ?? "", effectiveSlots, prompt, negativePrompt, cfgScale, samplingMethod, scheduler, clipSkip, seed, selectedLoras, previewMode };
 
   // Poll active generation job + optional post-generation detailer pass
   useEffect(() => {
@@ -847,7 +849,7 @@ export default function App() {
           const det = pendingDetailerRef.current; pendingDetailerRef.current = null;
           const willRefine = Boolean(res.savedItems.length && det && (det.faceFix.enabled || det.handFix.enabled));
           if (willRefine && det) setPostProcessStage(det.faceFix.enabled ? (det.handFix.enabled ? "faces_hands" : "faces") : "hands");
-          setActiveJobId(null); setJobProgress(null); setJobStage(""); setJobStagePass(0); setPreviewB64(null);
+          setActiveJobId(null); setJobProgress(null); setJobStage(""); setJobStagePass(0); setPreviewB64(null); setRefinePreviewB64(null);
           if (res.savedItems.length) {
             setGallery((prev) => { const ids = new Set(prev.map((x) => x.id)); return [...res.savedItems.filter((x) => !ids.has(x.id)), ...prev]; });
             if (!browseWhileBusyRef.current) setActiveItem(res.savedItems[0]);
@@ -857,14 +859,18 @@ export default function App() {
               try {
                 for (const item of res.savedItems) {
                   const m = item.meta;
+                  const refineSlots = { ...(m?.modelSlots ?? fb.effectiveSlots) };
+                  const refinePreview = fb.previewMode === "tae" && !refineSlots.tae?.trim() ? "proj" : fb.previewMode;
+                  if (refinePreview !== "tae") delete refineSlots.tae;
                   if (!browseWhileBusyRef.current) setActiveItem(item);
                   const r = await api.refineImage({
                     filePath: item.filePath, recipe: m?.recipe ?? fb.recipeId, modelLabel: m?.modelLabel ?? fb.modelLabel,
-                    modelSlots: m?.modelSlots ?? fb.effectiveSlots, prompt: m?.prompt ?? fb.prompt, negativePrompt: m?.negativePrompt ?? fb.negativePrompt,
+                    modelSlots: refineSlots, prompt: m?.prompt ?? fb.prompt, negativePrompt: m?.negativePrompt ?? fb.negativePrompt,
                     cfgScale: m?.cfgScale ?? fb.cfgScale, samplingMethod: m?.samplingMethod ?? fb.samplingMethod, scheduler: m?.scheduler ?? fb.scheduler,
                     clipSkip: m?.clipSkip ?? fb.clipSkip, seed: m?.seed ?? fb.seed, loras: m?.loras ?? fb.selectedLoras,
                     faceFix: det.faceFix.enabled ? det.faceFix : null, handFix: det.handFix.enabled ? det.handFix : null,
                     upscaler: null, upscaleTileSize: null, deleteSource: dropInter, skipIfUnchanged: true,
+                    preview: refinePreview,
                   });
                   if (r.facesFixed > 0 || r.handsFixed > 0) { refined.push(r.item); if (dropInter && r.item.filePath !== item.filePath) removed.add(item.filePath); }
                 }
@@ -2024,7 +2030,7 @@ export default function App() {
     const step = isMcp ? mcpActivity?.step ?? 0 : jobProgress?.step ?? 0;
     const total = isMcp ? mcpActivity?.totalSteps ?? 0 : jobProgress?.steps ?? 0;
     const label = isMcp ? `AI · ${formatMcpStage(mcpActivity?.stage || "generating", t)}` : postProcessStage ? formatPostProcessStage(postProcessStage, t) : refineBusy ? t.refining : formatJobStage(jobStage, jobStagePass, t) || t.working;
-    return { isMcp, step, total, pct: total > 0 ? Math.round((step / total) * 100) : 0, showBar: total > 0 && (isMcp || refineBusy || !postProcessStage), label };
+    return { isMcp, step, total, pct: total > 0 ? Math.round((step / total) * 100) : 0, showBar: total > 0, label };
   })();
 
   const renderCropSpotlight = () => {
@@ -2111,21 +2117,24 @@ export default function App() {
         const imgStyle = { width: c.width * scale, height: c.height * scale, left: -c.x * scale, top: -c.y * scale };
         const maskUrl = c.maskPng ? `url(data:image/png;base64,${c.maskPng})` : null;
         const edges = bboxFalloffEdges(thumbSize, thumbSize, (c.boxX - c.x) * scale, (c.boxY - c.y) * scale, (c.boxX + c.boxW - c.x) * scale, (c.boxY + c.boxH - c.y) * scale, 0.96);
+        const liveThumbSrc = (refineBusy || postProcessStage) && refinePreviewB64 ? toPngDataUrl(refinePreviewB64) : null;
         return (
           <div data-active-crop={c.kind}>
             <div data-crop-thumb className={`relative h-[168px] w-[168px] overflow-hidden rounded-control border-2 bg-canvas shadow-lg ${isFace ? "border-line-success" : "border-line-warning"}`}>
-              {refineBusy && refinePreviewB64 ? (
-                <img src={toPngDataUrl(refinePreviewB64)} alt="" draggable={false} className="h-full w-full object-cover" />
-              ) : maskUrl ? (
+              {maskUrl ? (
                 <>
                   <img src={imgSrc} alt="" draggable={false} className="absolute max-w-none" style={{ ...imgStyle, filter: "brightness(0.10)" }} />
                   <div data-crop-mask={c.kind} aria-hidden className="pointer-events-none absolute inset-0" style={{ WebkitMaskImage: maskUrl, maskImage: maskUrl, WebkitMaskSize: "100% 100%", maskSize: "100% 100%" }}>
-                    <img src={imgSrc} alt="" draggable={false} className="absolute max-w-none" style={imgStyle} />
+                    {liveThumbSrc
+                      ? <img src={liveThumbSrc} alt="" draggable={false} className="h-full w-full object-cover" />
+                      : <img src={imgSrc} alt="" draggable={false} className="absolute max-w-none" style={imgStyle} />}
                   </div>
                 </>
               ) : (
                 <>
-                  <img src={imgSrc} alt="" draggable={false} className="absolute max-w-none" style={imgStyle} />
+                  {liveThumbSrc
+                    ? <img src={liveThumbSrc} alt="" draggable={false} className="h-full w-full object-cover" />
+                    : <img src={imgSrc} alt="" draggable={false} className="absolute max-w-none" style={imgStyle} />}
                   <div aria-hidden data-crop-mask={c.kind} className="pointer-events-none absolute inset-0">
                     {edges.map((e, i) => <div key={i} className={`absolute ${e.cls}`} style={e.style} />)}
                   </div>
@@ -2877,29 +2886,40 @@ export default function App() {
                 {/* PARAMS TAB */}
                 {(((mode === "create" || mode === "img2img") && createTab === "params") || (mode === "inpaint" && inpaintTab === "params")) && (
                   <>
-                    {mode !== "inpaint" && (
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <label className="text-sm font-medium tracking-wide text-fg-muted uppercase">{t.aspectAndSize}</label>
-                          <button type="button" onClick={() => { setWidth(height); setHeight(width); }} className="ds-focus-ring inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg"><ArrowLeftRight aria-hidden="true" className="h-3 w-3" /> {t.swap}</button>
-                        </div>
-                        <div className="grid grid-cols-5 gap-1">
-                          {SIZE_PRESETS.map((p) => (
-                            <button key={p.label} type="button" onClick={() => { setWidth(p.w); setHeight(p.h); }} title={p.sub}
-                              className={`ds-focus-ring rounded-control border py-1.5 text-center text-sm font-semibold transition ${width === p.w && height === p.h ? "border-line-accent bg-accent-soft text-fg-strong" : "border-line-subtle bg-sunken text-fg-muted hover:border-line-strong hover:text-fg"}`}
-                            >{p.label}</button>
-                          ))}
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          {([["W", width, setWidth], ["H", height, setHeight]] as const).map(([lbl, val, setVal]) => (
-                            <div key={lbl} className="flex items-center gap-2 rounded-control border border-line-control bg-sunken px-2.5 py-1.5">
-                              <span className="text-sm text-fg-subtle">{lbl}</span>
-                              <input type="number" aria-label={lbl} step={64} min={256} max={2048} value={val} onChange={(e) => setVal(Number(e.target.value) || 1024)} className="ds-focus-ring w-full bg-transparent font-mono text-xs text-fg-strong" />
+                    {mode !== "inpaint" && (() => {
+                      const isLandscape = width > height;
+                      return (
+                        <div className="space-y-2">
+                          <label className="block text-sm font-medium tracking-wide text-fg-muted uppercase">{t.aspectAndSize}</label>
+                          <div className="grid grid-cols-5 gap-1">
+                            {SIZE_PRESETS.map((p) => {
+                              const pw = isLandscape ? p.h : p.w;
+                              const ph = isLandscape ? p.w : p.h;
+                              const [a, b] = p.label.split(":");
+                              const label = isLandscape && a !== b ? `${b}:${a}` : p.label;
+                              return (
+                                <button key={p.label} type="button" onClick={() => { setWidth(pw); setHeight(ph); }} title={`${pw}×${ph}`}
+                                  className={`ds-focus-ring rounded-control border py-1.5 text-center text-sm font-semibold transition ${width === pw && height === ph ? "border-line-accent bg-accent-soft text-fg-strong" : "border-line-subtle bg-sunken text-fg-muted hover:border-line-strong hover:text-fg"}`}
+                                >{label}</button>
+                              );
+                            })}
+                          </div>
+                          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
+                            <div className="flex items-center gap-2 rounded-control border border-line-control bg-sunken px-2.5 py-1.5">
+                              <span className="text-sm text-fg-subtle">W</span>
+                              <DraftNumberInput ariaLabel="W" step={64} min={256} max={2048} value={width} onChange={(v) => { sizeRef.current.width = v; setWidth(v); }} className="ds-focus-ring w-full bg-transparent font-mono text-xs text-fg-strong" />
                             </div>
-                          ))}
+                            <button type="button" onClick={() => { const { width: w, height: h } = sizeRef.current; sizeRef.current = { width: h, height: w }; setWidth(h); setHeight(w); }} aria-label={t.swap} title={t.swap}
+                              className="ds-focus-ring inline-flex h-full items-center justify-center rounded-control border border-line-control bg-sunken px-2 text-fg-muted transition hover:border-line-strong hover:text-fg-strong"
+                            ><ArrowLeftRight aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
+                            <div className="flex items-center gap-2 rounded-control border border-line-control bg-sunken px-2.5 py-1.5">
+                              <span className="text-sm text-fg-subtle">H</span>
+                              <DraftNumberInput ariaLabel="H" step={64} min={256} max={2048} value={height} onChange={(v) => { sizeRef.current.height = v; setHeight(v); }} className="ds-focus-ring w-full bg-transparent font-mono text-xs text-fg-strong" />
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                     <div className={`space-y-3 ${mode !== "inpaint" ? "border-t border-line-subtle pt-3" : ""}`}>
                       {mode === "inpaint" ? (

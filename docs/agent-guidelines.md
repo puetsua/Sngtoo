@@ -23,6 +23,7 @@ Before changing UI, read that document and run `npm run design:lint`. Do not dup
 ## Generation & Metadata Rules
 
 - **Never generate or refine using an input image's embedded metadata** (PNG metadata such as model, slots, LoRAs, prompts, CFG, sampler, scheduler, clipSkip, seed, or detailer settings). Always use the active UI settings/state. If metadata exists on an image, importing it must be an explicit user action (to be added as an opt-in option later), never implicit during generation or refinement.
+- **All image generation must provide Live Preview unless the user opts out** (i.e. `previewMode === "none"`). This includes every sampling pass across all modes and pipelines (txt2img, img2img, inpaint, Hires Fix, Face/Hand Fix / detailer passes, prompt scheduling / DGL, and MCP-triggered generation). Default to the active preview mode (falling back from `"tae"` to `"proj"` when no `tae` slot is available), and surface step previews in the UI whenever the pass is running.
 
 ## Workflow
 

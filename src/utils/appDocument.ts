@@ -79,9 +79,11 @@ export const CONTROL_TYPES = [
 ];
 
 export const SIZE_PRESETS = [
-  { label: "2:3", sub: "832×1216", w: 832, h: 1216 }, { label: "3:4", sub: "896×1152", w: 896, h: 1152 },
-  { label: "1:1", sub: "1024×1024", w: 1024, h: 1024 }, { label: "4:3", sub: "1152×896", w: 1152, h: 896 },
-  { label: "3:2", sub: "1216×832", w: 1216, h: 832 },
+  { label: "1:2", sub: "704×1408", w: 704, h: 1408 },
+  { label: "9:16", sub: "768×1344", w: 768, h: 1344 },
+  { label: "2:3", sub: "832×1216", w: 832, h: 1216 },
+  { label: "3:4", sub: "896×1152", w: 896, h: 1152 },
+  { label: "1:1", sub: "1024×1024", w: 1024, h: 1024 },
 ];
 
 export const DEFAULT_SAMPLERS = ["euler", "euler_a", "dpm++2m", "dpm++2m_sde", "dpm++2s_a", "er_sde", "res_multistep", "lcm"];
