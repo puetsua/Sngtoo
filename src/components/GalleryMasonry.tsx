@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { galleryItemSrc } from "../api";
 import type { TranslationDict } from "../i18n";
 import type { GalleryItem } from "../types";
 
@@ -54,7 +54,7 @@ export function GalleryMasonry({
               >
                 <button type="button" onClick={() => onOpen(item)} aria-label={item.fileName} className="ds-focus-ring block w-full overflow-hidden bg-sunken text-left">
                   <img
-                    src={convertFileSrc(item.filePath)} alt={item.fileName}
+                    src={galleryItemSrc(item)} alt={item.fileName}
                     width={item.meta?.width || undefined} height={item.meta?.height || undefined}
                     loading="lazy" decoding="async"
                     className="block h-auto w-full transition duration-200 group-hover:scale-[1.02]"

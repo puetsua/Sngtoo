@@ -10,7 +10,7 @@ import {
   Images, Info, Layers, ListOrdered, Loader2, Maximize2, Minus, Network, Paintbrush, Plug,
   Plus, Power, RefreshCw, Search, SlidersHorizontal, Sparkles, Square, Upload, Wand2, X,
 } from "lucide-react";
-import { api } from "./api";
+import { api, galleryItemSrc, sameAssetFile } from "./api";
 import { applyUiScale } from "./utils/uiScale";
 import { stripPromptComments } from "./utils/promptComments";
 import { clonePromptLayers, createPromptLayer, mergePromptLayers, resolveDetailerPrompt } from "./utils/promptLayers";
@@ -816,6 +816,8 @@ export default function App() {
 
   const pollFallbackRef = useRef({ recipeId: "anima", modelLabel: "", effectiveSlots: {} as Record<string, string>, prompt: "", negativePrompt: "", cfgScale: 4.5, samplingMethod: "euler", scheduler: "discrete", clipSkip: -1, seed: -1, selectedLoras: [] as LoraSelection[], previewMode: "proj" });
   pollFallbackRef.current = { recipeId: currentModel?.recipeId ?? "anima", modelLabel: currentModel?.label ?? "", effectiveSlots, prompt, negativePrompt, cfgScale, samplingMethod, scheduler, clipSkip, seed, selectedLoras, previewMode };
+  const inpaintBaseSrcRef = useRef<string | null>(null);
+  inpaintBaseSrcRef.current = inpaintBaseSrc;
 
   // Poll active generation job + optional post-generation detailer pass
   useEffect(() => {
@@ -880,6 +882,14 @@ export default function App() {
                   const refPaths = new Set(refined.map((i) => i.filePath));
                   setGallery((p) => [...refined, ...p.filter((g) => !removed.has(g.filePath) && !refPaths.has(g.filePath))]);
                   if (refined.length && !browseWhileBusyRef.current) setActiveItem(refined[0]);
+                  const curInpaintSrc = inpaintBaseSrcRef.current;
+                  const matchedRefined = curInpaintSrc ? refined.find((i) => sameAssetFile(curInpaintSrc, i.filePath)) : null;
+                  if (matchedRefined) {
+                    const url = galleryItemSrc(matchedRefined);
+                    inpaintBaseSrcRef.current = url;
+                    setInpaintBaseSrc(url);
+                    void fetchAsDataUrl(url).then((d) => { if (inpaintBaseSrcRef.current === url) setInpaintBaseDataUrl(d); }).catch(() => { /* keep src */ });
+                  }
                 }
                 setPostProcessStage(null);
               }
@@ -1019,8 +1029,8 @@ export default function App() {
 
   const inpaintSourceItem = useMemo<GalleryItem | null>(() => {
     if (!inpaintBaseSrc) return null;
-    if (activeItem && convertFileSrc(activeItem.filePath) === inpaintBaseSrc) return activeItem;
-    return gallery.find((g) => convertFileSrc(g.filePath) === inpaintBaseSrc) ?? null;
+    if (activeItem && sameAssetFile(inpaintBaseSrc, activeItem.filePath)) return activeItem;
+    return gallery.find((g) => sameAssetFile(inpaintBaseSrc, g.filePath)) ?? null;
   }, [inpaintBaseSrc, activeItem, gallery]);
   const hasAutoInpaintInput = Boolean(inpaintSourceItem?.filePath || inpaintBaseDataUrl);
 
@@ -1090,7 +1100,7 @@ export default function App() {
       setGallery((prev) => [res.item, ...prev]); setPreviewB64(null);
       if (!browseWhileBusyRef.current) {
         setActiveItem(res.item);
-        const url = convertFileSrc(res.item.filePath);
+        const url = galleryItemSrc(res.item);
         setInpaintBaseSrc(url);
         setInpaintStrokesCanvas(null); setInpaintMaskDataUrl(null);
         setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 }); setInpaintHasExpansion(false);
@@ -1808,7 +1818,7 @@ export default function App() {
   // Gallery item helpers
   const openInInpaint = async (item: GalleryItem, method: "manual" | "auto" = "manual") => {
     try {
-      const url = convertFileSrc(item.filePath), dataUrl = await fetchAsDataUrl(url);
+      const url = galleryItemSrc(item), dataUrl = await fetchAsDataUrl(url);
       setInpaintBaseSrc(url); setInpaintBaseDataUrl(dataUrl); setInpaintMaskDataUrl(null); setInpaintStrokesCanvas(null);
       setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 }); setInpaintHasExpansion(false); setInpaintExportDims(null);
       if (item.meta) {
@@ -1834,7 +1844,7 @@ export default function App() {
 
   const sendToImg2Img = async (item: GalleryItem) => {
     try {
-      const dataUrl = await fetchAsDataUrl(convertFileSrc(item.filePath));
+      const dataUrl = await fetchAsDataUrl(galleryItemSrc(item));
       setUploadedDraftUrl(dataUrl); setDraftCanvasDataUrl(dataUrl); setDraftSourceMode("image"); setUseInitImage(true);
       setMode("img2img"); setCreateTab("prompt");
     } catch (e) { pushError(String(e)); }
@@ -1972,7 +1982,7 @@ export default function App() {
       ] : []),
       { label: t.showInExplorer, onSelect: () => void api.revealFile(item.filePath) },
       { separator: true },
-      { label: t.copyImage, onSelect: () => void copyImageToClipboard(convertFileSrc(item.filePath)) },
+      { label: t.copyImage, onSelect: () => void copyImageToClipboard(galleryItemSrc(item)) },
       { separator: true },
       { label: t.img2img, onSelect: () => { setPreviewB64(null); void sendToImg2Img(item); } },
       { label: t.modeInpaint, onSelect: () => { setPreviewB64(null); void openInInpaint(item); } },
@@ -2037,7 +2047,7 @@ export default function App() {
     if (!hoveredCropBox || !cropOverlayLayout) return null;
     const b = hoveredCropBox, { imageRect } = cropOverlayLayout, dim = 0.7;
     const cropLeft = b.left - imageRect.left, cropTop = b.top - imageRect.top;
-    const imageSrc = isAutoInpaint ? inpaintBaseSrc : (showLivePreview ? toPngDataUrl(livePreviewSrc || "") : activeItem ? convertFileSrc(activeItem.filePath) : null);
+    const imageSrc = isAutoInpaint ? inpaintBaseSrc : (showLivePreview ? toPngDataUrl(livePreviewSrc || "") : activeItem ? galleryItemSrc(activeItem) : null);
     const maskUrl = b.maskPng ? `url(data:image/png;base64,${b.maskPng})` : null;
     const clampX = (v: number) => Math.max(0, Math.min(b.width, v * (b.width / b.size)));
     const clampY = (v: number) => Math.max(0, Math.min(b.height, v * (b.height / b.size)));
@@ -2111,7 +2121,10 @@ export default function App() {
       )}
       {(mode === "create" || isAutoInpaint) && activeCrop && activeCropOnDisplayed && !browsingDuringBusy && (() => {
         const c = activeCrop, srcPath = c.filePath || activeItem?.filePath || detailerCrops?.filePath || null;
-        const imgSrc = srcPath ? convertFileSrc(srcPath) : (isAutoInpaint ? inpaintBaseSrc : null);
+        const srcItem = srcPath
+          ? (activeItem?.filePath === srcPath ? activeItem : inpaintSourceItem?.filePath === srcPath ? inpaintSourceItem : gallery.find((g) => g.filePath === srcPath) ?? null)
+          : null;
+        const imgSrc = srcItem ? galleryItemSrc(srcItem) : (srcPath ? convertFileSrc(srcPath) : (isAutoInpaint ? inpaintBaseSrc : null));
         if (!imgSrc) return null;
         const thumbSize = 168, scale = thumbSize / c.size, isFace = c.kind === "face";
         const imgStyle = { width: c.width * scale, height: c.height * scale, left: -c.x * scale, top: -c.y * scale };
@@ -3166,7 +3179,7 @@ export default function App() {
               onDraftExport={setDraftCanvasDataUrl} sketchDataUrl={sketchDataUrl} onSketchChange={setSketchDataUrl}
               controlPreviewUrl={controlEnabled && controlPreprocessor !== "none" ? processedControlUrl : null}
               showControlPreview={showControlPreview} onToggleControlPreview={() => setShowControlPreview((v) => !v)}
-              resultImageSrc={activeItem ? convertFileSrc(activeItem.filePath) : null}
+              resultImageSrc={activeItem ? galleryItemSrc(activeItem) : null}
               livePreviewB64={browsingDuringBusy ? null : (mcpRunning ? mcpActivity?.previewB64 : null) || previewB64}
               isBusy={isBusy} mcpRunning={mcpRunning} browsingDuringBusy={browsingDuringBusy} onReturnToLivePreview={() => setBrowseWhileBusy(false)}
             />
@@ -3230,7 +3243,7 @@ export default function App() {
                 </div>
               ) : activeItem ? (
                 <div ref={previewStageRef} onPointerMove={handlePreviewPointerMove} onPointerLeave={handlePreviewPointerLeave} className="group relative flex h-full w-full items-center justify-center">
-                  <img src={convertFileSrc(activeItem.filePath)} alt={activeItem.fileName} onClick={() => setLightboxOpen(true)} title={t.enlargeImage}
+                  <img src={galleryItemSrc(activeItem)} alt={activeItem.fileName} onClick={() => setLightboxOpen(true)} title={t.enlargeImage}
                     onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openGalleryItemMenu(activeItem, e.clientX, e.clientY, true); }}
                     className="h-full w-full cursor-zoom-in object-contain drop-shadow-2xl"
                   />
@@ -3303,7 +3316,7 @@ export default function App() {
               </button>
               <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-3 py-2">
                 {gallery.map((item) => {
-                  const inpaintLoaded = mode === "inpaint" && inpaintBaseSrc !== null && inpaintBaseSrc === convertFileSrc(item.filePath);
+                  const inpaintLoaded = mode === "inpaint" && sameAssetFile(inpaintBaseSrc, item.filePath);
                   const selected = mode === "inpaint" ? inpaintLoaded : (browsingDuringBusy || !previewB64) && activeItem?.id === item.id;
                   return (
                     <button key={item.id} type="button" aria-pressed={selected} aria-label={item.fileName} title={mode === "inpaint" || !selected ? item.fileName : t.clearPreview}
@@ -3314,7 +3327,7 @@ export default function App() {
                       }}
                       className={`ds-focus-ring relative h-[68px] w-[68px] shrink-0 overflow-hidden rounded-card border transition ${selected ? "border-line-accent ring-2 ring-focus-ring" : "border-line-subtle opacity-75 hover:opacity-100"}`}
                     >
-                      <img src={convertFileSrc(item.filePath)} alt={item.fileName} loading="lazy" className="h-full w-full object-cover" />
+                      <img src={galleryItemSrc(item)} alt={item.fileName} loading="lazy" className="h-full w-full object-cover" />
                       {mcpItemIds.has(item.id) && <span className="absolute top-1 left-1 rounded-chip bg-accent-solid px-1 text-2xs font-semibold text-fg-on-accent">AI</span>}
                     </button>
                   );
