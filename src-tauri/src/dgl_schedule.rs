@@ -265,6 +265,7 @@ fn plan_hires(cfg: &AppConfig, req: &GenerateRequest, spec: &ArchSpec) -> Result
 pub struct ScheduledDgl {
     pub source: String,
     pub inputs: Map<String, Value>,
+    pub preview_mode: String,
 }
 
 #[derive(Debug)]
@@ -327,6 +328,14 @@ pub fn build_scheduled_dgl(
         None
     };
     let is_z_control = spec.family == "z_image";
+    let requested_preview = req.preview.trim();
+    let tae_path = if requested_preview == "tae" { resolve_slot("tae") } else { None };
+    let effective_preview = match requested_preview {
+        "none" => "none",
+        "vae" => "vae",
+        "tae" if tae_path.is_some() => "tae",
+        _ => "proj",
+    };
 
     let circular = crate::engine::normalize_circular_mode(&req.circular_mode);
     let circular_x = circular == "both" || circular == "x";
@@ -421,6 +430,25 @@ pub fn build_scheduled_dgl(
     line(&mut src, format!("base_text = load_text_encoder({}, family = {fam_lit}{te_extra_args})", dstr(&text_path.to_string_lossy())));
     let vae_conv = if spec.is_unet && spec.family.starts_with("sdxl") && !has_separate_vae { ", conv_scale = 0.03125" } else { "" };
     line(&mut src, format!("vae = load_vae({}, family = {fam_lit}{vae_conv})", dstr(&vae_path.to_string_lossy())));
+    let mut preview_args: Vec<String> = Vec::new();
+    match effective_preview {
+        "tae" => {
+            let tp = tae_path.as_ref().unwrap();
+            let tae_family = spec.family.trim_end_matches("_inpaint");
+            line(&mut src, format!("preview_tae = load_tae({}, family = {}, decode_only = true)", dstr(&tp.to_string_lossy()), dstr(tae_family)));
+            preview_args.push("decoder = preview_tae".into());
+        }
+        "vae" => preview_args.push("decoder = vae".into()),
+        _ => {}
+    }
+    let observer_opt = if effective_preview != "none" {
+        if circular_x { preview_args.push("circular_x = true".into()); }
+        if circular_y { preview_args.push("circular_y = true".into()); }
+        line(&mut src, format!("preview_observer = preview({})", preview_args.join(", ")));
+        ", observer = preview_observer"
+    } else {
+        ""
+    };
 
     let mut owned_loras: Vec<(PathBuf, f32)> = Vec::new();
     for l in req.loras.iter().filter(|l| l.enabled && l.multiplier.is_finite() && l.multiplier.abs() > 0.001) {
@@ -610,7 +638,7 @@ pub fn build_scheduled_dgl(
         } else {
             ""
         };
-        line(&mut src, format!("{p}latent = sample({p}start, sigmas, predict = guided, method = {method_lit}, rng = {p}rng, eta = {}{mask_opts})", fnumber(eta)));
+        line(&mut src, format!("{p}latent = sample({p}start, sigmas, predict = guided, method = {method_lit}, rng = {p}rng, eta = {}{mask_opts}{observer_opt})", fnumber(eta)));
         if let Some(hp) = hires.as_ref() {
             let hr = format!("{p}hires_rng");
             let hb = format!("{p}hires_base");
@@ -644,7 +672,7 @@ pub fn build_scheduled_dgl(
             } else {
                 String::new()
             };
-            line(&mut src, format!("{p}hires_latent = sample({p}hires_start, {p}hires_sigmas, predict = hires_guided, method = {method_lit}, rng = {hr}, eta = {}{hires_mask_opts})", fnumber(eta)));
+            line(&mut src, format!("{p}hires_latent = sample({p}hires_start, {p}hires_sigmas, predict = hires_guided, method = {method_lit}, rng = {hr}, eta = {}{hires_mask_opts}{observer_opt})", fnumber(eta)));
         }
         let final_latent = if hires.is_some() { format!("{p}hires_latent") } else { format!("{p}latent") };
         line(&mut src, format!("{p}image = vae_decode(vae, {to_vae}(vae, {final_latent}))"));
@@ -657,7 +685,11 @@ pub fn build_scheduled_dgl(
         src.push_str(&format!("    return {{{fields}}}\n}}\n"));
     }
 
-    Ok(ScheduledBuild::Dgl(ScheduledDgl { source: src, inputs }))
+    Ok(ScheduledBuild::Dgl(ScheduledDgl {
+        source: src,
+        inputs,
+        preview_mode: effective_preview.to_string(),
+    }))
 }
 
 /// Submit a generation request to the right engine endpoint:
@@ -702,7 +734,7 @@ pub async fn submit_generation_job(
     let body = json!({
         "source": built.source,
         "inputs": built.inputs,
-        "preview": if req.preview == "none" { "none" } else { "proj" },
+        "preview": built.preview_mode,
         "preview_interval": 2,
     });
     let resp = client
