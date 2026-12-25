@@ -9,7 +9,7 @@ import type {
 } from "../types";
 
 export type PostProcessStage = "faces" | "hands" | "faces_hands";
-export type WorkspaceMode = "create" | "img2img" | "inpaint" | "refine" | "gallery";
+export type WorkspaceMode = "create" | "img2img" | "inpaint" | "gallery";
 export type CreateTab = "prompt" | "params" | "enhance";
 
 export interface MetaBarInfo {
@@ -124,7 +124,9 @@ export function formatMcpStage(raw: string, t: TranslationDict): string {
 
 export const toPngDataUrl = (s: string) => (s.startsWith("data:") ? s : `data:image/png;base64,${s}`);
 export const isPlainObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
-export const isWorkspaceMode = (v: unknown): v is WorkspaceMode => v === "create" || v === "img2img" || v === "inpaint" || v === "refine" || v === "gallery";
+export const isWorkspaceMode = (v: unknown): v is WorkspaceMode => v === "create" || v === "img2img" || v === "inpaint" || v === "gallery";
+/** Accepts saved values, mapping the retired "refine" workspace onto Inpaint (auto-detect). */
+export const normalizeWorkspaceMode = (v: unknown): WorkspaceMode | null => (v === "refine" ? "inpaint" : isWorkspaceMode(v) ? v : null);
 export const isCreateTab = (v: unknown): v is CreateTab => v === "prompt" || v === "params" || v === "enhance";
 export const normalizePreviewMode = (v: unknown, fb: string) => (v === "none" || v === "proj" || v === "tae" || v === "vae" ? v : fb);
 export const normalizeFilePath = (p: string) => { const n = p.replace(/\\/g, "/"); return /^[a-zA-Z]:\//.test(n) ? n.toLowerCase() : n; };
@@ -198,7 +200,7 @@ export function parsePersistedSession(parsed: unknown): PersistedSession | null 
     if (!path && !draft) continue;
     tabs.push({
       path, fileName: typeof item.fileName === "string" ? item.fileName : null,
-      mode: isWorkspaceMode(item.mode) ? item.mode : "create", createTab: isCreateTab(item.createTab) ? item.createTab : "prompt",
+      mode: normalizeWorkspaceMode(item.mode) ?? "create", createTab: isCreateTab(item.createTab) ? item.createTab : "prompt",
       dirty: Boolean(item.dirty), draft, attachments: isPlainObject(item.attachments) ? (item.attachments as unknown as PersistedAttachments) : undefined,
     });
   }
@@ -325,6 +327,6 @@ export function documentToSnapshot(
     inpaintStrength: finiteOr(d.inpaintStrength, cur.inpaintStrength), inpaintInvertMask: boolOr(d.inpaintInvertMask, cur.inpaintInvertMask),
     inpaintMaskFeather: finiteOr(d.inpaintMaskFeather, cur.inpaintMaskFeather),
   };
-  const docMode: WorkspaceMode = d.mode === "create" || d.mode === "img2img" || d.mode === "inpaint" || d.mode === "refine" ? d.mode : fallbackMode === "gallery" ? "create" : fallbackMode;
+  const docMode: WorkspaceMode = (normalizeWorkspaceMode(d.mode) !== "gallery" ? normalizeWorkspaceMode(d.mode) : null) ?? (fallbackMode === "gallery" ? "create" : fallbackMode);
   return { snapshot, docMode, modelMissingName };
 }

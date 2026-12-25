@@ -966,7 +966,7 @@ where
             base_url, client, recipe: &req.recipe, model_slots: &req.model_slots,
             base_prompt: &req.prompt, negative_prompt: &req.negative_prompt, cfg_scale: req.cfg_scale,
             sampling_method: &req.sampling_method, scheduler: &req.scheduler, clip_skip: req.clip_skip,
-            seed: item_seed, loras: &lora_val,
+            seed: item_seed, loras: &lora_val, preview_mode: "none", on_step: None,
         };
         let (mut faces_fixed, mut hands_fixed) = (0, 0);
         for (kind, stage, opt, out_cnt) in [
@@ -995,8 +995,21 @@ where
     Ok((saved, item_errors))
 }
 
+pub fn decode_data_url_image(raw: &str) -> Result<image::DynamicImage, String> {
+    let b64 = raw.trim();
+    let b64 = match b64.split_once(";base64,") {
+        Some((_, rest)) => rest,
+        None => b64,
+    };
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .map_err(|e| format!("Invalid image base64: {e}"))?;
+    image::load_from_memory(&bytes).map_err(|e| format!("Failed to decode image data: {e}"))
+}
+
 pub struct RefineParams {
-    pub file_path: String,
+    pub file_path: Option<String>,
+    pub image_data_url: Option<String>,
     pub recipe: String,
     pub model_label: String,
     pub model_slots: HashMap<String, String>,
@@ -1018,6 +1031,7 @@ pub struct RefineParams {
     pub delete_source: bool,
     pub skip_if_unchanged: bool,
     pub track_elapsed: bool,
+    pub preview: Option<String>,
 }
 
 pub struct RefineOutcome {
@@ -1033,6 +1047,7 @@ pub async fn run_refine_pipeline(
     client: &reqwest::Client,
     mut p: RefineParams,
     on_progress: Option<DetailerProgressFn<'_>>,
+    on_step: Option<&(dyn Fn(ProgressUpdate) + Send + Sync)>,
 ) -> Result<RefineOutcome, String> {
     p.prompt = strip_prompt_comments(&p.prompt);
     p.negative_prompt = strip_prompt_comments(&p.negative_prompt);
@@ -1041,19 +1056,26 @@ pub async fn run_refine_pipeline(
     if let Some(l) = p.prompt_layers.as_mut() { strip_layer_comments(l); }
     if let Some(l) = p.negative_prompt_layers.as_mut() { strip_layer_comments(l); }
 
-    let src_path = PathBuf::from(&p.file_path);
-    if !src_path.exists() {
-        return Err(format!("Source image not found: {}", src_path.display()));
-    }
+    let src_path = p.file_path.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from);
     let started = std::time::Instant::now();
-    let mut cur_img = image::open(&src_path).map_err(|e| format!("Failed to open {}: {e}", src_path.display()))?;
+    let mut cur_img = match (&src_path, p.image_data_url.as_deref().map(str::trim).filter(|s| !s.is_empty())) {
+        (Some(sp), _) => {
+            if !sp.exists() {
+                return Err(format!("Source image not found: {}", sp.display()));
+            }
+            image::open(sp).map_err(|e| format!("Failed to open {}: {e}", sp.display()))?
+        }
+        (None, Some(data_url)) => decode_data_url_image(data_url)?,
+        (None, None) => return Err("Missing source image (filePath or imageDataUrl required).".into()),
+    };
     let lora_val = build_lora_json(&p.loras);
     let actual_seed = resolve_seed(p.seed);
+    let preview_mode = p.preview.as_deref().unwrap_or("none");
     let ctx = DetailerContext {
         base_url, client, recipe: &p.recipe, model_slots: &p.model_slots,
         base_prompt: &p.prompt, negative_prompt: &p.negative_prompt, cfg_scale: p.cfg_scale,
         sampling_method: &p.sampling_method, scheduler: &p.scheduler, clip_skip: p.clip_skip,
-        seed: actual_seed, loras: &lora_val,
+        seed: actual_seed, loras: &lora_val, preview_mode, on_step,
     };
 
     let mut faces_fixed = 0usize;
@@ -1088,16 +1110,18 @@ pub async fn run_refine_pipeline(
     };
 
     let (fw, fh) = image::load_from_memory(&final_bytes).map(|im| (im.width(), im.height())).unwrap_or((cur_img.width(), cur_img.height()));
-    let existing = crate::png_meta::read_meta_for_image(&src_path);
-    let file_name = src_path.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
+    let existing = src_path.as_deref().and_then(crate::png_meta::read_meta_for_image);
+    let file_name = src_path.as_deref().and_then(|s| s.file_name()).and_then(|s| s.to_str()).unwrap_or("").to_string();
 
     if p.skip_if_unchanged && faces_fixed == 0 && hands_fixed == 0 && upscaled_with.is_none() {
-        let rel = src_path.strip_prefix(&cfg.output_dir).unwrap_or(&src_path).to_string_lossy().replace('\\', "/");
-        let created_at = existing.as_ref().map_or_else(|| Local::now().to_rfc3339(), |m| m.created_at.clone());
-        return Ok(RefineOutcome {
-            item: GalleryItem { id: rel, file_path: src_path.to_string_lossy().into(), file_name, created_at, meta: existing },
-            faces_fixed: 0, hands_fixed: 0, upscaled_with: None,
-        });
+        if let Some(sp) = src_path.as_ref() {
+            let rel = sp.strip_prefix(&cfg.output_dir).unwrap_or(sp).to_string_lossy().replace('\\', "/");
+            let created_at = existing.as_ref().map_or_else(|| Local::now().to_rfc3339(), |m| m.created_at.clone());
+            return Ok(RefineOutcome {
+                item: GalleryItem { id: rel, file_path: sp.to_string_lossy().into(), file_name, created_at, meta: existing },
+                faces_fixed: 0, hands_fixed: 0, upscaled_with: None,
+            });
+        }
     }
 
     let elapsed_ms = if p.track_elapsed {
@@ -1136,22 +1160,24 @@ pub async fn run_refine_pipeline(
         circular_mode: existing.as_ref().and_then(|m| m.circular_mode.clone()),
     };
 
-    let (canon_out, canon_src) = (std::fs::canonicalize(&cfg.output_dir).ok(), std::fs::canonicalize(&src_path).ok());
+    let canon_out = std::fs::canonicalize(&cfg.output_dir).ok();
+    let canon_src = src_path.as_deref().and_then(|sp| std::fs::canonicalize(sp).ok());
     let in_output = matches!((&canon_out, &canon_src), (Some(out), Some(src)) if src.starts_with(out));
-    let item = if p.delete_source && in_output {
-        let meta_json = serde_json::to_string(&meta).map_err(|e| e.to_string())?;
-        let embedded = crate::png_meta::embed_json(&final_bytes, &meta_json);
-        write_atomic_strict(&src_path, embedded.as_deref().unwrap_or(&final_bytes))?;
-        if embedded.is_none() {
-            let _ = std::fs::write(src_path.with_extension("json"), serde_json::to_string_pretty(&meta).unwrap_or_default());
+    let item = match (p.delete_source && in_output, src_path.as_ref()) {
+        (true, Some(sp)) => {
+            let meta_json = serde_json::to_string(&meta).map_err(|e| e.to_string())?;
+            let embedded = crate::png_meta::embed_json(&final_bytes, &meta_json);
+            write_atomic_strict(sp, embedded.as_deref().unwrap_or(&final_bytes))?;
+            if embedded.is_none() {
+                let _ = std::fs::write(sp.with_extension("json"), serde_json::to_string_pretty(&meta).unwrap_or_default());
+            }
+            let rel_id = match (&canon_out, &canon_src) {
+                (Some(out), Some(src)) => src.strip_prefix(out).unwrap_or(src).to_string_lossy().replace('\\', "/"),
+                _ => sp.strip_prefix(&cfg.output_dir).unwrap_or(sp).to_string_lossy().replace('\\', "/"),
+            };
+            GalleryItem { id: rel_id, file_path: sp.to_string_lossy().into(), file_name, created_at: meta.created_at.clone(), meta: Some(meta) }
         }
-        let rel_id = match (&canon_out, &canon_src) {
-            (Some(out), Some(src)) => src.strip_prefix(out).unwrap_or(src).to_string_lossy().replace('\\', "/"),
-            _ => src_path.strip_prefix(&cfg.output_dir).unwrap_or(&src_path).to_string_lossy().replace('\\', "/"),
-        };
-        GalleryItem { id: rel_id, file_path: src_path.to_string_lossy().into(), file_name, created_at: meta.created_at.clone(), meta: Some(meta) }
-    } else {
-        save_png_and_meta(&cfg.output_dir, &cfg.filename_template, &final_bytes, Some(meta), "0")?
+        _ => save_png_and_meta(&cfg.output_dir, &cfg.filename_template, &final_bytes, Some(meta), "0")?,
     };
 
     if p.delete_source {

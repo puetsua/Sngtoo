@@ -500,8 +500,8 @@ try {
     );
   }
 
-  // 4. Refine mode flow.
-  await clickTab("精修");
+  // 4. Inpaint > Auto-detect flow (formerly the Refine mode).
+  await clickTab("重繪");
   const refinePromptTab = await exec(`(() => {
     const b = [...document.querySelectorAll('button')].find(x => x.textContent.trim() === '提示詞' && x.className.includes('py-1.5'));
     if (!b) return false;
@@ -511,7 +511,7 @@ try {
   await sleep(400);
   const refinePromptShown = await exec(`return !!document.querySelector('textarea')`);
   const backToRefine = await exec(`(() => {
-    const b = [...document.querySelectorAll('button')].find(x => x.textContent.trim() === '精修' && x.className.includes('py-1.5'));
+    const b = [...document.querySelectorAll('button')].find(x => x.textContent.trim() === '重繪' && x.className.includes('py-1.5'));
     if (!b) return false;
     b.click();
     return true;
@@ -522,6 +522,8 @@ try {
     refinePromptTab === true && refinePromptShown === true && backToRefine === true,
     JSON.stringify({ refinePromptTab, refinePromptShown, backToRefine }),
   );
+  await clickByText("自動偵測");
+  await sleep(400);
   await ensureFaceChecked();
   await ensureHandChecked();
   await poll("recent refine image selected", selectTestImage, 30000);

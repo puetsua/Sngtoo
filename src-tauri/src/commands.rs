@@ -5,7 +5,7 @@ use crate::detailer::{
 };
 use crate::engine::{ensure_engine_circular_mode, start_engine, stop_engine, EngineState, ServerStatus};
 use crate::pipeline::{
-    attach_detected_arch, resolve_seed, run_refine_pipeline, save_png_and_meta,
+    attach_detected_arch, decode_data_url_image, resolve_seed, run_refine_pipeline, save_png_and_meta,
     GalleryItem, GenerateRequest, GenerationMeta, LoraSelection, PromptLayer, RefineParams,
 };
 use crate::project::{
@@ -71,7 +71,10 @@ pub struct PollJobResponse {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefineRequest {
-    pub file_path: String,
+    #[serde(default)]
+    pub file_path: Option<String>,
+    #[serde(default)]
+    pub image_data_url: Option<String>,
     pub recipe: String,
     pub model_label: String,
     pub model_slots: HashMap<String, String>,
@@ -97,6 +100,17 @@ pub struct RefineRequest {
     pub delete_source: bool,
     #[serde(default)]
     pub skip_if_unchanged: bool,
+    #[serde(default)]
+    pub preview: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DetailerStepProgress {
+    stage: String,
+    step: u32,
+    total_steps: u32,
+    preview_b64: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -111,7 +125,10 @@ pub struct RefineResponse {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetectDetailerCropsRequest {
-    pub file_path: String,
+    #[serde(default)]
+    pub file_path: Option<String>,
+    #[serde(default)]
+    pub image_data_url: Option<String>,
     pub face_fix: Option<DetailerOptions>,
     pub hand_fix: Option<DetailerOptions>,
 }
@@ -485,35 +502,51 @@ pub async fn cancel_job(state: State<'_, AppState>, job_id: String) -> Result<Va
 #[tauri::command]
 pub async fn detect_detailer_crops_cmd(state: State<'_, AppState>, req: DetectDetailerCropsRequest) -> Result<DetectDetailerCropsResponse, String> {
     let cfg = state.config.lock().await.clone();
-    let src_path = PathBuf::from(&req.file_path);
-    if !src_path.exists() { return Err(format!("Source image not found: {}", src_path.display())); }
-    let img = image::open(&src_path).map_err(|e| format!("Failed to open {}: {e}", src_path.display()))?;
+    let fp = req.file_path.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let img = match (fp, req.image_data_url.as_deref().map(str::trim).filter(|s| !s.is_empty())) {
+        (Some(p), _) => {
+            let src_path = PathBuf::from(p);
+            if !src_path.exists() { return Err(format!("Source image not found: {}", src_path.display())); }
+            image::open(&src_path).map_err(|e| format!("Failed to open {}: {e}", src_path.display()))?
+        }
+        (None, Some(data_url)) => decode_data_url_image(data_url)?,
+        (None, None) => return Err("Missing source image (filePath or imageDataUrl required).".into()),
+    };
     let (width, height) = img.dimensions();
     let mut kinds = Vec::new();
     if let Some(f) = req.face_fix.as_ref().filter(|o| o.enabled) { kinds.push(("face", f)); }
     if let Some(h) = req.hand_fix.as_ref().filter(|o| o.enabled) { kinds.push(("hand", h)); }
     let crops = detect_detailer_crops(&img, &cfg, &kinds).await?;
-    Ok(DetectDetailerCropsResponse { file_path: req.file_path, width, height, crops })
+    Ok(DetectDetailerCropsResponse { file_path: fp.unwrap_or_default().to_string(), width, height, crops })
 }
 
 #[tauri::command]
 pub async fn refine_image(app: AppHandle, state: State<'_, AppState>, req: RefineRequest) -> Result<RefineResponse, String> {
     let base = engine_base_url(&state).await?;
     let cfg = state.config.lock().await.clone();
-    let progress_path = req.file_path.clone();
+    let progress_path = req.file_path.clone().unwrap_or_default();
     let on_progress = |mut p: DetailerCropProgress| {
         p.file_path = progress_path.clone();
         let _ = app.emit("detailer-progress", p);
     };
+    let on_step = |u: crate::pipeline::ProgressUpdate| {
+        let _ = app.emit("detailer-step-progress", DetailerStepProgress {
+            stage: u.stage,
+            step: u.step,
+            total_steps: u.total_steps,
+            preview_b64: u.preview_b64,
+        });
+    };
     let out = run_refine_pipeline(&cfg, &base, &state.client, RefineParams {
-        file_path: req.file_path, recipe: req.recipe, model_label: req.model_label, model_slots: req.model_slots,
+        file_path: req.file_path, image_data_url: req.image_data_url, recipe: req.recipe, model_label: req.model_label, model_slots: req.model_slots,
         prompt: req.prompt, negative_prompt: req.negative_prompt, prompt_layers: req.prompt_layers,
         negative_prompt_layers: req.negative_prompt_layers, prompt_layer_joiner: req.prompt_layer_joiner,
         cfg_scale: req.cfg_scale, sampling_method: req.sampling_method, scheduler: req.scheduler,
         clip_skip: req.clip_skip, seed: req.seed, loras: req.loras, face_fix: req.face_fix, hand_fix: req.hand_fix,
         upscaler: req.upscaler, upscale_tile_size: req.upscale_tile_size.unwrap_or(128),
         delete_source: req.delete_source, skip_if_unchanged: req.skip_if_unchanged, track_elapsed: true,
-    }, Some(&on_progress)).await?;
+        preview: req.preview,
+    }, Some(&on_progress), Some(&on_step)).await?;
     Ok(RefineResponse { item: out.item, faces_fixed: out.faces_fixed, hands_fixed: out.hands_fixed, upscaled: out.upscaled_with.is_some() })
 }
 
