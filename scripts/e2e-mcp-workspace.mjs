@@ -293,6 +293,9 @@ try {
   );
   const cleared = await callTool("set_loras", { loras: [] });
   app.check("set_loras with an empty list clears selected LoRAs", !cleared.error && cleared.data.loras.length === 0, JSON.stringify(cleared.error ?? cleared.data?.loras));
+  const defaulted = await callTool("set_loras", { loras: [{ path: heroRel }] });
+  app.check("new LoRA via set_loras defaults to multiplier 1 when omitted", !defaulted.error && defaulted.data.loras[0]?.multiplier === 1, JSON.stringify(defaulted.error ?? defaulted.data?.loras));
+  await callTool("set_loras", { loras: [] });
   await app.poll("LoRA row removed from sidebar", `return ![...document.querySelectorAll('input[type=range]')].some(i => i.getAttribute('aria-label') === 'Hero Style');`, 5000);
   app.check("cleared LoRA row disappears from the workspace", true);
 

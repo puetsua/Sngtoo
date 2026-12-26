@@ -1928,7 +1928,7 @@ export default function App() {
     finally { setUnloadingModel(false); }
   }, [unloadingModel, isBusy, serverStatus.state, showApplyFeedback, t.modelUnloaded, pushError]);
 
-  const toggleLora = (path: string) => setSelectedLoras((p) => (p.some((l) => l.path === path) ? p.filter((l) => l.path !== path) : [...p, { path, multiplier: 0.8, enabled: true }]));
+  const toggleLora = (path: string) => setSelectedLoras((p) => (p.some((l) => l.path === path) ? p.filter((l) => l.path !== path) : [...p, { path, multiplier: 1, enabled: true }]));
   const loadLoraIndex = useCallback(async (force = false) => {
     setLoraIndexLoading(true); setLoraIndexError(null);
     try { const idx = await api.getLoraIndex(force); setLoraEntries(idx.entries); setLoraScannedAt(idx.scannedAt); }

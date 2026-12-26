@@ -230,7 +230,7 @@ pub fn tool_definitions() -> Value {
                         "type": "array", "description": "Full replacement list of selected LoRAs. Pass [] to clear.",
                         "items": { "type": "object", "properties": {
                             "path": { "type": "string", "description": "LoRA path from the index or workspace state." },
-                            "multiplier": { "type": "number", "description": "LoRA weight (-3 to 3, default keeps existing or 0.8)." },
+                            "multiplier": { "type": "number", "description": "LoRA weight (-3 to 3, default keeps existing or 1.0)." },
                             "enabled": { "type": "boolean", "description": "Whether this LoRA is applied (default true)." }
                         }, "required": ["path"] }
                     },
@@ -449,7 +449,7 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
             // filename-derived family defaults when the caller omits them.
             let steps = a.steps.or(cfg.steps).unwrap_or(chosen.default_steps);
             let loras: Vec<LoraSelection> = a.loras.unwrap_or_default().into_iter().map(|l| LoraSelection {
-                path: l.path, multiplier: l.multiplier.unwrap_or(0.8), enabled: l.enabled.unwrap_or(true),
+                path: l.path, multiplier: l.multiplier.unwrap_or(1.0), enabled: l.enabled.unwrap_or(true),
             }).collect();
             let init_image = read_file_b64(a.init_image_path.as_deref(), "init_image_path")?;
             let control_image = read_file_b64(a.control_image_path.as_deref(), "control_image_path")?;

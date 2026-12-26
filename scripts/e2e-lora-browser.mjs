@@ -1,7 +1,7 @@
 // E2E verification for the LoRA Browser: opening from the sidebar, index
 // scanning, search, library/base-model filters, grid/list toggle, trigger
 // word copy buttons, seeded custom cover + reset, favorite toggle, and
-// staging selections with "Done". Driven through the Tauri MCP bridge.
+// immediate LoRA selection toggling (no Done/Cancel) and closing via X. Driven through the Tauri MCP bridge.
 //
 // Isolated fixture: temp folder owns sngtoo.json, modelDirs/loras (header-only
 // .safetensors fixtures with __metadata__), cover images and cache. No engine,
@@ -55,6 +55,13 @@ const app = await launchApp({ label: "lora-browser", cwd: fixture, cleanupDir: f
 
 const dialogJs = `document.querySelector('[role=dialog][aria-label="LoRA 瀏覽器"]')`;
 const cardNamesScript = `[...document.querySelectorAll('[role=dialog][aria-label="LoRA 瀏覽器"] button[aria-pressed][aria-label]')].map(b => b.getAttribute('aria-label'))`;
+const clickCard = (name) => app.exec(`(() => {
+  const b = [...document.querySelectorAll('[role=dialog][aria-label="LoRA 瀏覽器"] button[aria-pressed][aria-label]')]
+    .find(x => x.getAttribute('aria-label') === ${JSON.stringify(name)});
+  if (!b) return false;
+  b.click();
+  return true;
+})()`);
 
 try {
   await waitForAppReady(app);
@@ -218,37 +225,60 @@ try {
     JSON.stringify(readConfig().loraFavorites),
   );
 
-  // 8. Screenshot with browser open and hero selected (before commit closes it).
+  // 8. Screenshot with browser open, hero already selected immediately and no footer buttons.
+  const noFooterBtns = await app.exec(`(() => {
+    const dlg = ${dialogJs};
+    return ![...dlg.querySelectorAll('button')].some(b => ['取消', '完成'].includes(b.textContent.trim()));
+  })()`);
+  app.check("Cancel and Done footer buttons are removed", noFooterBtns);
   const shotOk = await app.captureScreenshot(shotOut);
   app.check("LoRA browser screenshot captured", shotOk, shotOut);
 
-  // 9. Staged selections commit when clicking Done: hero + soft become selected.
-  await app.clickByAria("soft_light_ilxl");
-  await app.poll(
-    "soft_light_ilxl selected in detail",
-    `return (${dialogJs}?.querySelectorAll('aside')[1]?.innerText ?? '').includes('soft_light_ilxl');`,
+  // 9. Clicking a card immediately toggles it in the workspace; close via X keeps selection.
+  const workspaceRangesJs = `[...document.querySelectorAll('input[type=range]')].map(i => ({ a: i.getAttribute('aria-label'), v: i.value }))`;
+  const heroAlreadyApplied = await app.poll(
+    "hero already applied to workspace without Done",
+    `return (${workspaceRangesJs}).length === 1 ? (${workspaceRangesJs}) : null;`,
     3000,
   );
+  app.check("card click adds LoRA to workspace immediately while dialog stays open", heroAlreadyApplied?.[0]?.a === "Hero Style" && Boolean(await app.exec(`return !!${dialogJs};`)), JSON.stringify(heroAlreadyApplied));
+
+  await clickCard("soft_light_ilxl");
+  const twoSelected = await app.poll(
+    "soft_light_ilxl added immediately",
+    `return (${workspaceRangesJs}).length === 2 ? (${workspaceRangesJs}) : null;`,
+    5000,
+  );
+  app.check("second card click immediately adds second LoRA without closing dialog", twoSelected.length === 2 && Boolean(await app.exec(`return !!${dialogJs};`)), JSON.stringify(twoSelected));
+
+  await clickCard("soft_light_ilxl");
+  const toggledOff = await app.poll(
+    "soft_light_ilxl removed immediately on second click",
+    `return (${workspaceRangesJs}).length === 1 ? (${workspaceRangesJs}) : null;`,
+    5000,
+  );
+  app.check("clicking selected card again removes it immediately", toggledOff.length === 1 && toggledOff[0].a === "Hero Style", JSON.stringify(toggledOff));
+
+  await clickCard("soft_light_ilxl");
+  await app.poll("soft_light_ilxl re-added", `return (${workspaceRangesJs}).length === 2;`, 3000);
   await app.exec(`(() => {
-    const dlg = ${dialogJs};
-    const b = [...dlg.querySelectorAll('button')].find(x => x.textContent.trim() === '完成');
+    const b = ${dialogJs}?.querySelector('button[aria-label="關閉"]');
     if (!b) return false;
     b.click();
     return true;
   })()`);
-  await app.poll("LoRA browser closed after Done", `return !${dialogJs};`, 5000);
+  await app.poll("LoRA browser closed via X", `return !${dialogJs};`, 5000);
   const selectedInWorkspace = await app.poll(
-    "selected LoRAs in sidebar",
+    "selected LoRAs in sidebar after close",
     `(() => {
-      const text = document.body.innerText;
-      const ranges = [...document.querySelectorAll('input[type=range]')].map(i => ({ a: i.getAttribute('aria-label'), v: i.value }));
+      const ranges = ${workspaceRangesJs};
       return ranges.length === 2 && ranges.some(r => (r.a ?? '') === 'Hero Style') && ranges.some(r => (r.a ?? '').includes('soft_light_ilxl')) ? ranges : null;
     })()`,
     5000,
   );
   app.check(
-    "Done commits both staged LoRAs to the workspace LoRA list",
-    selectedInWorkspace.length === 2 && selectedInWorkspace.every((r) => r.v === "0.8"),
+    "immediate selection persists after closing with X",
+    selectedInWorkspace.length === 2 && selectedInWorkspace.every((r) => r.v === "1"),
     JSON.stringify(selectedInWorkspace),
   );
   app.check("hero output name (Hero Style) is used for the selected LoRA label", selectedInWorkspace.some((r) => r.a === "Hero Style"), JSON.stringify(selectedInWorkspace));

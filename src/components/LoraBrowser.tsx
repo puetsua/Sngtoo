@@ -123,7 +123,6 @@ export function LoraBrowser({
   const [matchOnly, setMatchOnly] = useState(true);
   const [sort, setSort] = useState<"recent" | "name" | "size" | "modified">("recent");
   const [view, setView] = useState<"grid" | "list">("grid");
-  const [stagedPaths, setStagedPaths] = useState<Set<string>>(() => new Set(selectedLoras.map((l) => l.path)));
   const [detailPath, setDetailPath] = useState<string | null>(null);
   const [leftOpen, setLeftOpen] = useState(leftOpenDefault);
   const [rightOpen, setRightOpen] = useState(rightOpenDefault);
@@ -158,21 +157,7 @@ export function LoraBrowser({
     }
   }, [notify, t.loraCopyFailed, t.loraTriggerCopied]);
 
-  const toggleStaged = useCallback((path: string) => {
-    setStagedPaths((prev) => { const n = new Set(prev); if (n.has(path)) n.delete(path); else n.add(path); return n; });
-  }, []);
-
-  const commitAndClose = useCallback(() => {
-    const orig = new Set(selectedLoras.map((l) => l.path));
-    for (const p of stagedPaths) if (!orig.has(p)) onToggle(p);
-    for (const p of orig) if (!stagedPaths.has(p)) onToggle(p);
-    onClose();
-  }, [selectedLoras, stagedPaths, onToggle, onClose]);
-
-  const selectedMap = useMemo(() => {
-    const orig = new Map(selectedLoras.map((l) => [l.path, l]));
-    return new Map([...stagedPaths].map((p) => [p, orig.get(p) ?? { path: p, multiplier: 1 }]));
-  }, [selectedLoras, stagedPaths]);
+  const selectedMap = useMemo(() => new Map(selectedLoras.map((l) => [l.path, l])), [selectedLoras]);
 
   const entryByPath = useMemo(() => new Map(entries.map((e) => [e.path, e])), [entries]);
   const canMatchFamily = currentFamily === "anima" || currentFamily === "sdxl";
@@ -211,7 +196,7 @@ export function LoraBrowser({
   const activeSel = activeEntry ? selectedMap.get(activeEntry.path) ?? null : null;
   const activeCivitai = useCivitaiInfo(activeEntry?.path ?? "", civitaiEnabled && !!activeEntry && !activeEntry.missing, activeEntry ? loraCacheKey(activeEntry) : "");
   const detailTriggers = activeEntry ? (activeEntry.triggers.length > 0 ? activeEntry.triggers : activeCivitai?.trainedWords ?? []) : [];
-  const handleCardClick = (entry: LoraIndexEntry) => { setDetailPath(entry.path); if (!entry.missing) toggleStaged(entry.path); };
+  const handleCardClick = (entry: LoraIndexEntry) => { setDetailPath(entry.path); if (!entry.missing) onToggle(entry.path); };
   const activeIncompatible = Boolean(activeEntry && !activeEntry.missing && loraCompatStatus(activeEntry.baseModel, currentFamily, activeEntry.animaLayout, currentAnimaLayout) === "bad");
 
   const chooseCover = async () => {
@@ -454,19 +439,13 @@ export function LoraBrowser({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line-subtle bg-sunken px-3 py-2">
-          <div className="min-w-0 flex-1">
-            {feedback && (
-              <span role={feedback.kind === "error" ? "alert" : "status"} className={`block break-words text-2xs ${feedback.kind === "error" ? "text-fg-danger" : "text-fg-success"}`}>
-                {feedback.text}
-              </span>
-            )}
+        {feedback && (
+          <div className="flex shrink-0 items-center border-t border-line-subtle bg-sunken px-3 py-2">
+            <span role={feedback.kind === "error" ? "alert" : "status"} className={`block break-words text-2xs ${feedback.kind === "error" ? "text-fg-danger" : "text-fg-success"}`}>
+              {feedback.text}
+            </span>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <button type="button" onClick={onClose} className="ds-focus-ring rounded-control border border-line-control bg-state-hover px-3 py-1.5 text-xs font-medium text-fg hover:bg-state-active">{t.cancel}</button>
-            <button type="button" onClick={commitAndClose} className="ds-focus-ring rounded-control bg-accent-solid px-3 py-1.5 text-xs font-semibold text-fg-on-accent hover:bg-accent-solid-hover">{t.loraDone}</button>
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );
