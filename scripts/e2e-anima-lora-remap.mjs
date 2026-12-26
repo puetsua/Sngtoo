@@ -295,15 +295,37 @@ try {
     8000,
   );
   app.check("native 40-layout LoRA on Anima 1.0 is marked Incompatible", Boolean(detail40On28), String(detail40On28).slice(0, 200));
+
+  // Backend guard also rejects 40-on-28 outside handleGenerate (MCP / refine / direct submit).
+  await app.exec(`(() => {
+    window.__guardErr = undefined;
+    window.__TAURI_INTERNALS__.invoke("submit_generation", { req: {
+      prompt: "test", negativePrompt: "", recipe: "anima", modelLabel: "anima-base-v1.0",
+      modelSlots: { diffusion_model: ${JSON.stringify(model28)} }, width: 512, height: 512, steps: 1,
+      cfgScale: 4.5, samplingMethod: "euler", scheduler: "discrete", clipSkip: -1, seed: 1, batchCount: 1,
+      loras: [{ path: ${JSON.stringify(lora29Native.path)}, multiplier: 1.0, enabled: true }],
+      refImages: [], strength: 0.7, preview: "none", circularMode: "none"
+    } }).then(() => { window.__guardErr = { ok: true }; }).catch(e => { window.__guardErr = String(e); });
+    return true;
+  })()`);
+  const guardResult = await app.poll("backend 40-on-28 guard rejects submit_generation", `return window.__guardErr !== undefined ? window.__guardErr : null;`, 15000);
+  app.check("backend submit_generation rejects native 40-on-28 with descriptive error", typeof guardResult === "string" && guardResult.includes("40-block"), JSON.stringify(guardResult));
   const shotBrowser28 = `${shotPrefix}-browser-28-incompat.png`;
   app.check("screenshot of incompatible 2.9B LoRA on Anima 1.0 captured", await app.captureScreenshot(shotBrowser28), shotBrowser28);
   await closeBrowserCancel();
 
   // 5. Real generation on Anima 2.9B: auto-remapped 28-block LoRA works on /img_gen and DGL.
   await selectModelByLabel(model29);
-  const sourceLoraFs = join(realCfg.modelDirs[0], "loras", targetLora28.path.replace(/\//g, "\\"));
+  const relLora = targetLora28.path.replace(/\//g, "\\");
+  const sourceLoraFs = realCfg.modelDirs
+    .flatMap((d) => [join(d, "loras", relLora), join(d, relLora)])
+    .find((p) => existsSync(p));
+  if (!sourceLoraFs) throw new Error(`could not resolve source LoRA on disk for ${targetLora28.path}`);
   const shaBefore = createHash("sha256").update(readFileSync(sourceLoraFs)).digest("hex");
-  const cacheDir = join(realCfg.modelDirs[0], "loras", ".sngtoo-cache");
+  const primaryLoraRoot = realCfg.modelDirs
+    .flatMap((d) => [join(d, "loras"), d])
+    .find((p) => existsSync(p) && statSync(p).isDirectory() && p.toLowerCase().endsWith("loras"));
+  const cacheDir = join(primaryLoraRoot, ".sngtoo-cache");
   const cacheBefore = existsSync(cacheDir) ? new Set(readdirSync(cacheDir)) : new Set();
 
   const switchCreateTab = async (label) => {
@@ -405,9 +427,11 @@ try {
     let diTChecked = 0;
     for (const [k, info] of Object.entries(sh)) {
       if (k === "__metadata__") continue;
-      const m = k.match(/^(lora_unet_blocks_)(\d+)_/) || k.match(/(\.blocks\.)(\d+)\./);
+      const isAux = k.startsWith("lora_te") || k.startsWith("lora_clip") || k.includes("text_encoder") || k.includes("llm_adapter") || k.includes("semantic_connector");
+      const m = !isAux && (k.match(/^(lora_unet_blocks_)(\d+)_/) || k.match(/(\.blocks\.)(\d+)\./));
       const MAP = [0, 1, 3, 4, 6, 7, 9, 10, 12, 13, 15, 16, 18, 19, 20, 22, 23, 25, 26, 28, 29, 31, 32, 34, 35, 37, 38, 39];
-      const nk = m ? k.replace(m[0], `${m[1]}${MAP[Number(m[2])]}${m[0].endsWith("_") ? "_" : "."}`) : k;
+      const idx = m ? Number(m[2]) : -1;
+      const nk = m && idx < 28 ? k.replace(m[0], `${m[1]}${MAP[idx]}${m[0].endsWith("_") ? "_" : "."}`) : k;
       const found = ch[nk];
       if (!found || JSON.stringify(found.shape) !== JSON.stringify(info.shape) || JSON.stringify(found.data_offsets) !== JSON.stringify(info.data_offsets)) allMapped = false;
       if (m) diTChecked++;

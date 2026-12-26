@@ -706,7 +706,7 @@ pub async fn submit_generation_job(
     actual_seed: i64,
 ) -> Result<Value, String> {
     let mut remapped_req = req.clone();
-    remapped_req.loras = crate::lora_remap::remap_loras_for_target(cfg, &req.recipe, &req.model_slots, &req.loras);
+    remapped_req.loras = crate::lora_remap::prepare_loras_for_target_async(cfg, &req.recipe, &req.model_slots, &req.loras).await?;
     let req = &remapped_req;
     let pos_expanded = crate::prompt_schedule::expand_wildcards(&req.prompt, actual_seed);
     let neg_expanded = crate::prompt_schedule::expand_wildcards(&req.negative_prompt, actual_seed);

@@ -962,7 +962,7 @@ where
     let images = crate::dgl_schedule::extract_job_image_b64s(&final_job);
     if images.is_empty() { return Err("Generation completed with no images".into()); }
 
-    let lora_val = build_lora_json(&crate::lora_remap::remap_loras_for_target(cfg, &req.recipe, &req.model_slots, &req.loras));
+    let lora_val = build_lora_json(&crate::lora_remap::prepare_loras_for_target_async(cfg, &req.recipe, &req.model_slots, &req.loras).await?);
     let (mut saved, mut item_errors) = (Vec::new(), Vec::new());
     for (idx, b64) in images.iter().enumerate() {
         let mut cur_img = match base64::engine::general_purpose::STANDARD.decode(b64)
@@ -1083,7 +1083,7 @@ pub async fn run_refine_pipeline(
         (None, Some(data_url)) => decode_data_url_image(data_url)?,
         (None, None) => return Err("Missing source image (filePath or imageDataUrl required).".into()),
     };
-    let lora_val = build_lora_json(&crate::lora_remap::remap_loras_for_target(cfg, &p.recipe, &p.model_slots, &p.loras));
+    let lora_val = build_lora_json(&crate::lora_remap::prepare_loras_for_target_async(cfg, &p.recipe, &p.model_slots, &p.loras).await?);
     let actual_seed = resolve_seed(p.seed);
     let preview_mode = p.preview.as_deref().unwrap_or("none");
     let ctx = DetailerContext {
