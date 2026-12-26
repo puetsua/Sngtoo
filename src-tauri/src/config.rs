@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-const DEFAULT_UPSCALER_CANDIDATE: &str = r"E:\Projects\ComfyUI\models\upscale_models";
+const UPSCALER_SUBDIR_CANDIDATES: &[&str] = &["upscale_models", "upscalers", "esrgan", "realesrgan"];
+const EMBD_SUBDIR_CANDIDATES: &[&str] = &["embeddings", "textual_inversion", "embd"];
 
 fn backup_corrupt_config(path: &Path) -> Result<PathBuf, String> {
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
@@ -40,6 +41,14 @@ pub struct AppConfig {
     pub upscaler_dir: String,
     #[serde(default)]
     pub embd_dir: String,
+    #[serde(default)]
+    pub lora_dir: String,
+    #[serde(default)]
+    pub taesd_dir: String,
+    #[serde(default)]
+    pub detectors_dir: String,
+    #[serde(default)]
+    pub preprocessors_dir: String,
     pub output_dir: String,
     #[serde(default = "default_filename_template")]
     pub filename_template: String,
@@ -115,21 +124,24 @@ fn default_mcp_port() -> u16 { 17861 }
 fn default_filename_template() -> String { "{date}/{seq:5d}_{seed}".into() }
 fn default_language() -> String { "en".into() }
 
-fn detect_upscaler_dir() -> String {
-    if Path::new(DEFAULT_UPSCALER_CANDIDATE).exists() {
-        DEFAULT_UPSCALER_CANDIDATE.into()
-    } else {
-        String::new()
+fn detect_subdir(model_dirs: &[String], candidates: &[&str]) -> String {
+    for dir in model_dirs.iter().map(|d| d.trim()).filter(|d| !d.is_empty()) {
+        for sub in candidates {
+            let p = Path::new(dir).join(sub);
+            if p.is_dir() {
+                return p.to_string_lossy().to_string();
+            }
+        }
     }
+    String::new()
+}
+
+fn detect_upscaler_dir(model_dirs: &[String]) -> String {
+    detect_subdir(model_dirs, UPSCALER_SUBDIR_CANDIDATES)
 }
 
 fn detect_embd_dir(model_dirs: &[String]) -> String {
-    model_dirs
-        .iter()
-        .map(|d| Path::new(d).join("embeddings"))
-        .find(|p| p.exists())
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_default()
+    detect_subdir(model_dirs, EMBD_SUBDIR_CANDIDATES)
 }
 
 impl AppConfig {
@@ -153,25 +165,29 @@ impl AppConfig {
     }
 
     pub fn config_path() -> PathBuf { Self::resolve_base_dir().join("sngtoo.json") }
-    pub fn detectors_dir(&self) -> PathBuf { PathBuf::from(&self.engine_dir).join("detectors") }
-    pub fn preprocessors_dir(&self) -> PathBuf { PathBuf::from(&self.engine_dir).join("preprocessors") }
+    pub fn detectors_dir(&self) -> PathBuf {
+        let t = self.detectors_dir.trim();
+        if !t.is_empty() { PathBuf::from(t) } else { PathBuf::from(&self.engine_dir).join("detectors") }
+    }
+    pub fn preprocessors_dir(&self) -> PathBuf {
+        let t = self.preprocessors_dir.trim();
+        if !t.is_empty() { PathBuf::from(t) } else { PathBuf::from(&self.engine_dir).join("preprocessors") }
+    }
 
     pub fn default_config() -> Self {
         let base = Self::resolve_base_dir();
-        let mut model_dirs: Vec<String> = [r"E:\Projects\ComfyUI\models", r"F:\models"]
-            .into_iter()
-            .filter(|c| Path::new(c).exists())
-            .map(String::from)
-            .collect();
-        if model_dirs.is_empty() {
-            model_dirs.push(base.join("models").to_string_lossy().to_string());
-        }
+        let model_dirs = vec![base.join("models").to_string_lossy().to_string()];
+        let upscaler_dir = detect_upscaler_dir(&model_dirs);
         let embd_dir = detect_embd_dir(&model_dirs);
         Self {
             engine_dir: base.join("engine").to_string_lossy().to_string(),
             model_dirs,
-            upscaler_dir: detect_upscaler_dir(),
+            upscaler_dir,
             embd_dir,
+            lora_dir: String::new(),
+            taesd_dir: String::new(),
+            detectors_dir: String::new(),
+            preprocessors_dir: String::new(),
             output_dir: base.join("outputs").to_string_lossy().to_string(),
             filename_template: default_filename_template(),
             save_intermediate_images: false,
@@ -230,7 +246,7 @@ impl AppConfig {
                         let _ = std::fs::create_dir_all(&cfg.output_dir);
                     }
                     if cfg.upscaler_dir.is_empty() {
-                        cfg.upscaler_dir = detect_upscaler_dir();
+                        cfg.upscaler_dir = detect_upscaler_dir(&cfg.model_dirs);
                     }
                     if cfg.embd_dir.is_empty() {
                         cfg.embd_dir = detect_embd_dir(&cfg.model_dirs);
@@ -310,5 +326,38 @@ mod tests {
         write_atomic(&path, br#"{"ok":false}"#).expect("overwrite should succeed");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"ok":false}"#);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detects_generic_upscaler_and_embedding_subdirs() {
+        let dir = test_dir("subdirs");
+        let models = dir.join("models");
+        let upscalers = models.join("upscalers");
+        let embd = models.join("textual_inversion");
+        std::fs::create_dir_all(&upscalers).unwrap();
+        std::fs::create_dir_all(&embd).unwrap();
+        let dirs = vec![models.to_string_lossy().to_string()];
+        assert_eq!(detect_upscaler_dir(&dirs), upscalers.to_string_lossy());
+        assert_eq!(detect_embd_dir(&dirs), embd.to_string_lossy());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_config_uses_app_local_models_dir() {
+        let cfg = AppConfig::default_config();
+        let expected = AppConfig::resolve_base_dir().join("models").to_string_lossy().to_string();
+        assert_eq!(cfg.model_dirs, vec![expected]);
+        assert!(!cfg.upscaler_dir.to_ascii_lowercase().contains("comfyui"));
+    }
+
+    #[test]
+    fn custom_detectors_and_preprocessors_dirs_override_engine_defaults() {
+        let mut cfg = AppConfig::default_config();
+        assert_eq!(cfg.detectors_dir(), PathBuf::from(&cfg.engine_dir).join("detectors"));
+        assert_eq!(cfg.preprocessors_dir(), PathBuf::from(&cfg.engine_dir).join("preprocessors"));
+        cfg.detectors_dir = r"D:\custom\det".into();
+        cfg.preprocessors_dir = r"D:\custom\prep".into();
+        assert_eq!(cfg.detectors_dir(), PathBuf::from(r"D:\custom\det"));
+        assert_eq!(cfg.preprocessors_dir(), PathBuf::from(r"D:\custom\prep"));
     }
 }

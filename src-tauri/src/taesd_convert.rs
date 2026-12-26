@@ -298,30 +298,61 @@ pub fn convert_comfy_taesd_to_safetensors(decoder_pth: &Path, encoder_pth: Optio
 
 fn file_mtime(path: &Path) -> Option<SystemTime> { fs::metadata(path).ok()?.modified().ok() }
 
+const TAESD_SUBDIR_CANDIDATES: &[&str] = &["vae_approx", "taesd", "tae"];
+
 pub fn sync_comfy_taesd_cache(model_dirs: &[String], cache_root: &Path) -> (Option<PathBuf>, Vec<String>) {
-    let out_dir = cache_root.join("vae_approx");
-    let (mut logs, mut any_available) = (Vec::new(), false);
-    for dir in model_dirs.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        let vae_dir = PathBuf::from(dir).join("vae_approx");
-        let Ok(rd) = fs::read_dir(&vae_dir) else { continue };
-        for path in rd.flatten().map(|e| e.path()).filter(|p| p.is_file()) {
-            let Some(fname) = path.file_name().and_then(|s| s.to_str()) else { continue };
-            if !fname.to_ascii_lowercase().ends_with("_decoder.pth") { continue; }
-            let stem = &fname[..fname.len() - "_decoder.pth".len()];
-            if stem.is_empty() { continue; }
-            let enc = vae_dir.join(format!("{stem}_encoder.pth"));
-            let enc_opt = enc.is_file().then_some(enc.as_path());
-            let out_path = out_dir.join(format!("{stem}.safetensors"));
-            let up_to_date = file_mtime(&out_path).zip(file_mtime(&path))
-                .is_some_and(|(om, dm)| om >= dm && enc_opt.and_then(file_mtime).is_none_or(|em| om >= em));
+    sync_taesd_cache_with_override(model_dirs, "", cache_root)
+}
+
+fn sync_taesd_dir(vae_dir: &Path, out_dir: &Path, copy_safetensors: bool, logs: &mut Vec<String>, any_available: &mut bool) {
+    let Ok(rd) = fs::read_dir(vae_dir) else { return };
+    for path in rd.flatten().map(|e| e.path()).filter(|p| p.is_file()) {
+        let Some(fname) = path.file_name().and_then(|s| s.to_str()) else { continue };
+        let lower = fname.to_ascii_lowercase();
+        if copy_safetensors && lower.ends_with(".safetensors") {
+            let out_path = out_dir.join(fname);
+            let up_to_date = file_mtime(&out_path).zip(file_mtime(&path)).is_some_and(|(om, dm)| om >= dm);
             if up_to_date {
-                any_available = true;
+                *any_available = true;
                 continue;
             }
-            match convert_comfy_taesd_to_safetensors(&path, enc_opt, &out_path) {
-                Ok(n) => { any_available = true; logs.push(format!("[taesd] Converted {fname} -> {} ({n} tensors)", out_path.display())); }
+            let _ = fs::create_dir_all(out_dir);
+            match fs::copy(&path, &out_path) {
+                Ok(_) => { *any_available = true; logs.push(format!("[taesd] Linked {fname} -> {}", out_path.display())); }
                 Err(e) => logs.push(format!("[taesd] Skipped {fname}: {e}")),
             }
+            continue;
+        }
+        if !lower.ends_with("_decoder.pth") { continue; }
+        let stem = &fname[..fname.len() - "_decoder.pth".len()];
+        if stem.is_empty() { continue; }
+        let enc = vae_dir.join(format!("{stem}_encoder.pth"));
+        let enc_opt = enc.is_file().then_some(enc.as_path());
+        let out_path = out_dir.join(format!("{stem}.safetensors"));
+        let up_to_date = file_mtime(&out_path).zip(file_mtime(&path))
+            .is_some_and(|(om, dm)| om >= dm && enc_opt.and_then(file_mtime).is_none_or(|em| om >= em));
+        if up_to_date {
+            *any_available = true;
+            continue;
+        }
+        match convert_comfy_taesd_to_safetensors(&path, enc_opt, &out_path) {
+            Ok(n) => { *any_available = true; logs.push(format!("[taesd] Converted {fname} -> {} ({n} tensors)", out_path.display())); }
+            Err(e) => logs.push(format!("[taesd] Skipped {fname}: {e}")),
+        }
+    }
+}
+
+pub fn sync_taesd_cache_with_override(model_dirs: &[String], taesd_dir: &str, cache_root: &Path) -> (Option<PathBuf>, Vec<String>) {
+    let out_dir = cache_root.join("vae_approx");
+    let (mut logs, mut any_available) = (Vec::new(), false);
+    let custom = taesd_dir.trim();
+    if !custom.is_empty() {
+        sync_taesd_dir(Path::new(custom), &out_dir, true, &mut logs, &mut any_available);
+    }
+    for dir in model_dirs.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        for sub in TAESD_SUBDIR_CANDIDATES {
+            let vae_dir = PathBuf::from(dir).join(sub);
+            sync_taesd_dir(&vae_dir, &out_dir, false, &mut logs, &mut any_available);
         }
     }
     if !any_available {
@@ -382,9 +413,19 @@ fn list_dir_names(dir: &Path) -> Vec<String> {
 }
 
 pub fn taesd_catalog(model_dirs: &[String], cache_root: &Path) -> Vec<TaesdCatalogEntry> {
+    taesd_catalog_with_override(model_dirs, "", cache_root)
+}
+
+pub fn taesd_catalog_with_override(model_dirs: &[String], taesd_dir: &str, cache_root: &Path) -> Vec<TaesdCatalogEntry> {
     let mut names: Vec<String> = Vec::new();
+    let custom = taesd_dir.trim();
+    if !custom.is_empty() {
+        names.extend(list_dir_names(Path::new(custom)));
+    }
     for dir in model_dirs.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        names.extend(list_dir_names(&Path::new(dir).join("vae_approx")));
+        for sub in TAESD_SUBDIR_CANDIDATES {
+            names.extend(list_dir_names(&Path::new(dir).join(sub)));
+        }
         // `.pth` files under `vae/` are never converted by `sync_comfy_taesd_cache`.
         names.extend(list_dir_names(&Path::new(dir).join("vae")).into_iter().filter(|n| n.to_ascii_lowercase().ends_with(".safetensors")));
     }
@@ -398,6 +439,14 @@ pub fn taesd_catalog(model_dirs: &[String], cache_root: &Path) -> Vec<TaesdCatal
 }
 
 pub fn taesd_target_dir(model_dirs: &[String]) -> Option<PathBuf> {
+    taesd_target_dir_with_override(model_dirs, "")
+}
+
+pub fn taesd_target_dir_with_override(model_dirs: &[String], taesd_dir: &str) -> Option<PathBuf> {
+    let custom = taesd_dir.trim();
+    if !custom.is_empty() {
+        return Some(PathBuf::from(custom));
+    }
     let dirs: Vec<&str> = model_dirs.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
     let chosen = dirs.iter().find(|d| Path::new(d).exists()).copied().or_else(|| dirs.first().copied())?;
     Some(Path::new(chosen).join("vae_approx"))
@@ -442,9 +491,13 @@ fn write_downloaded_files(dir: &Path, files: Vec<(&str, Vec<u8>)>) -> Result<(),
 }
 
 pub async fn download_taesd_model(client: &reqwest::Client, model_dirs: &[String], id: &str) -> Result<PathBuf, String> {
+    download_taesd_model_with_override(client, model_dirs, "", id).await
+}
+
+pub async fn download_taesd_model_with_override(client: &reqwest::Client, model_dirs: &[String], taesd_dir: &str, id: &str) -> Result<PathBuf, String> {
     let variant = TAESD_VARIANTS.iter().find(|v| v.id == id)
         .ok_or_else(|| format!("Unknown TAESD model: {id}"))?;
-    let dir = taesd_target_dir(model_dirs)
+    let dir = taesd_target_dir_with_override(model_dirs, taesd_dir)
         .ok_or_else(|| "No model folder configured. Add one in Settings → Paths first.".to_string())?;
     // Fetch and validate every file before touching disk so a failed multi-file
     // download (e.g. missing encoder) never leaves a partial install behind.
@@ -603,6 +656,17 @@ mod tests {
         assert_eq!(taesd_target_dir(&[missing, existing.clone()]).unwrap(), Path::new(&existing).join("vae_approx"));
         assert!(taesd_target_dir(&[]).is_none());
         assert!(taesd_target_dir(&["  ".into()]).is_none());
+        let custom = tmp.join("custom_taesd");
+        let custom_str = custom.to_string_lossy().into_owned();
+        assert_eq!(taesd_target_dir_with_override(&[], &custom_str).unwrap(), custom);
+        fs::create_dir_all(&custom).unwrap();
+        let src_file = custom.join(WAN_TAESD_FILE);
+        fs::write(&src_file, b"safetensors-stub").unwrap();
+        let cache = tmp.join("cache");
+        let (found, _logs) = sync_taesd_cache_with_override(&[], &custom_str, &cache);
+        assert_eq!(found, Some(cache.clone()));
+        assert!(cache.join("vae_approx").join(WAN_TAESD_FILE).is_file());
+        assert!(taesd_catalog_with_override(&[], &custom_str, &cache).iter().any(|e| e.id == "wan" && e.installed));
         let _ = fs::remove_dir_all(&tmp);
     }
 

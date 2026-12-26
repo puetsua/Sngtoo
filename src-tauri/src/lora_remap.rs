@@ -280,7 +280,7 @@ fn prune_cache_dir(cache_dir: &Path) {
 }
 
 fn cache_file_for(cfg: &AppConfig, src: &Path, header_len: u64, src_obj: &Map<String, Value>) -> Result<PathBuf, String> {
-    let root = crate::lora::lora_roots(&cfg.model_dirs)
+    let root = crate::lora::lora_roots_for_config(cfg)
         .into_iter()
         .next()
         .ok_or_else(|| "No LoRA root available for Anima LoRA remap cache".to_string())?;
@@ -426,7 +426,7 @@ pub fn prepare_loras_for_target(
         return Ok(out);
     }
     if target_layout == Some("anima29") {
-        let Some(primary_root) = crate::lora::lora_roots(&cfg.model_dirs).into_iter().next() else { return Ok(out) };
+        let Some(primary_root) = crate::lora::lora_roots_for_config(cfg).into_iter().next() else { return Ok(out) };
         for info in infos.into_iter().filter(|i| i.layout == "anima" && i.has_dit_blocks && !is_remap_cache_path(&i.display_path)) {
             match cache_file_for(cfg, &info.src, info.header_len, &info.obj) {
                 Ok(abs_cached) => {
