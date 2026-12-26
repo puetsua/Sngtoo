@@ -84,13 +84,13 @@ const cardTagsScript = `[...${dialogJs}.querySelectorAll('button[aria-pressed][a
 
 const selectModelByLabel = async (label) => {
   const cur = await app.exec(`(() => {
-    const s = document.querySelector('select[aria-label^="模型資料夾"]');
+    const s = document.querySelector('select[aria-label="選擇模型"]');
     return s ? s.value : null;
   })()`);
   if (cur !== label) {
-    await app.setControl({ selector: 'select[aria-label^="模型資料夾"]', value: label });
+    await app.setControl({ selector: 'select[aria-label="選擇模型"]', value: label });
   }
-  await app.poll(`model selected ${label}`, `return document.querySelector('select[aria-label^="模型資料夾"]')?.value === ${JSON.stringify(label)};`, 15000);
+  await app.poll(`model selected ${label}`, `return document.querySelector('select[aria-label="選擇模型"]')?.value === ${JSON.stringify(label)};`, 15000);
   await sleep(300);
 };
 
@@ -151,7 +151,7 @@ try {
   app.check("engine reaches ready state", status?.state === "ready", JSON.stringify(status));
 
   const modelSelectScript = `(() => {
-    const s = document.querySelector('select[aria-label^="模型資料夾"]');
+    const s = document.querySelector('select[aria-label="選擇模型"]');
     if (!s) return null;
     const options = [...s.options].filter(o => o.value).map(o => ({ value: o.value, label: o.textContent.trim() }));
     return options.length ? { value: s.value, options } : null;

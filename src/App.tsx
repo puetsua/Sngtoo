@@ -2548,7 +2548,7 @@ export default function App() {
               {/* Model & Component Slots Header */}
               <div className="relative flex items-stretch gap-1.5 border-b border-line-subtle px-3 py-2.5">
                 <div className="relative min-w-0 flex-1">
-                  <select aria-label={t.modelDirsLabel} value={selectedModelKey} disabled={catalog === null && !catalogLoadFailed && parsedCatalog.models.length === 0}
+                  <select aria-label={t.modelSelectLabel} value={selectedModelKey} disabled={catalog === null && !catalogLoadFailed && parsedCatalog.models.length === 0}
                     onMouseDown={() => refreshCatalogInBackground()} onFocus={() => refreshCatalogInBackground()}
                     title={parsedCatalog.models.length === 0 ? t.rescanModels : undefined}
                     onChange={(e) => { const m = parsedCatalog.models.find((x) => x.key === e.target.value); if (m) selectModel(m); }}

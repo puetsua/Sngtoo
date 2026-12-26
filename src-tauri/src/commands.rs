@@ -310,9 +310,12 @@ pub async fn get_catalog(state: State<'_, AppState>) -> Result<CatalogResponse, 
 
 #[tauri::command]
 pub async fn refresh_catalog(state: State<'_, AppState>) -> Result<CatalogResponse, String> {
-    let model_dirs = state.config.lock().await.model_dirs.clone();
+    let (model_dirs, taesd_dir) = {
+        let cfg = state.config.lock().await;
+        (cfg.model_dirs.clone(), cfg.taesd_dir.clone())
+    };
     let cache_root = AppConfig::resolve_base_dir().join("cache").join("taesd");
-    let _ = tokio::task::spawn_blocking(move || crate::taesd_convert::sync_comfy_taesd_cache(&model_dirs, &cache_root)).await;
+    let _ = tokio::task::spawn_blocking(move || crate::taesd_convert::sync_taesd_cache_with_override(&model_dirs, &taesd_dir, &cache_root)).await;
     let base = engine_base_url(&state).await?;
     let _ = state.client.post(format!("{base}/sdcpp/v1/models/refresh")).send().await;
     get_catalog(state).await
@@ -628,30 +631,32 @@ pub async fn get_taesd_models(state: State<'_, AppState>) -> Result<TaesdModelsR
     let cfg = state.config.lock().await.clone();
     let cache_root = AppConfig::resolve_base_dir().join("cache").join("taesd");
     let model_dirs = cfg.model_dirs.clone();
+    let taesd_dir = cfg.taesd_dir.clone();
     let cache_root_for_sync = cache_root.clone();
-    let _ = tokio::task::spawn_blocking(move || crate::taesd_convert::sync_comfy_taesd_cache(&model_dirs, &cache_root_for_sync)).await;
+    let _ = tokio::task::spawn_blocking(move || crate::taesd_convert::sync_taesd_cache_with_override(&model_dirs, &taesd_dir, &cache_root_for_sync)).await;
     Ok(TaesdModelsResponse {
-        dir: crate::taesd_convert::taesd_target_dir(&cfg.model_dirs)
+        dir: crate::taesd_convert::taesd_target_dir_with_override(&cfg.model_dirs, &cfg.taesd_dir)
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default(),
-        models: crate::taesd_convert::taesd_catalog(&cfg.model_dirs, &cache_root),
+        models: crate::taesd_convert::taesd_catalog_with_override(&cfg.model_dirs, &cfg.taesd_dir, &cache_root),
     })
 }
 
 #[tauri::command]
 pub async fn download_taesd_model(state: State<'_, AppState>, id: String) -> Result<String, String> {
-    let (client, model_dirs) = {
+    let (client, model_dirs, taesd_dir) = {
         let cfg = state.config.lock().await;
-        (state.client.clone(), cfg.model_dirs.clone())
+        (state.client.clone(), cfg.model_dirs.clone(), cfg.taesd_dir.clone())
     };
-    let path = crate::taesd_convert::download_taesd_model(&client, &model_dirs, &id).await?;
+    let path = crate::taesd_convert::download_taesd_model_with_override(&client, &model_dirs, &taesd_dir, &id).await?;
     let cache_root = AppConfig::resolve_base_dir().join("cache").join("taesd");
     let dirs_for_cache = model_dirs.clone();
+    let taesd_for_cache = taesd_dir.clone();
     let cache_root_for_sync = cache_root.clone();
-    let (_, logs) = tokio::task::spawn_blocking(move || crate::taesd_convert::sync_comfy_taesd_cache(&dirs_for_cache, &cache_root_for_sync))
+    let (_, logs) = tokio::task::spawn_blocking(move || crate::taesd_convert::sync_taesd_cache_with_override(&dirs_for_cache, &taesd_for_cache, &cache_root_for_sync))
         .await
         .unwrap_or((None, vec!["TAESD conversion task failed".to_string()]));
-    let installed = crate::taesd_convert::taesd_catalog(&model_dirs, &cache_root).iter().any(|e| e.id == id && e.installed);
+    let installed = crate::taesd_convert::taesd_catalog_with_override(&model_dirs, &taesd_dir, &cache_root).iter().any(|e| e.id == id && e.installed);
     if !installed {
         return Err(logs.last().cloned().unwrap_or_else(|| "TAESD conversion failed".to_string()));
     }
@@ -685,7 +690,7 @@ pub async fn open_preprocessors_folder(state: State<'_, AppState>) -> Result<(),
 #[tauri::command]
 pub async fn open_taesd_folder(state: State<'_, AppState>) -> Result<(), String> {
     let cfg = state.config.lock().await;
-    let dir = crate::taesd_convert::taesd_target_dir(&cfg.model_dirs)
+    let dir = crate::taesd_convert::taesd_target_dir_with_override(&cfg.model_dirs, &cfg.taesd_dir)
         .ok_or_else(|| "No model folder configured. Add one in Settings → Paths first.".to_string())?;
     open_folder(dir)
 }

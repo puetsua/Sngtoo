@@ -122,7 +122,7 @@ try {
   }
   app.check("engine reaches ready state", status?.state === "ready", JSON.stringify({ state: status?.state, port: status?.port, path: status?.enginePath }));
   const modelSelectScript = `(() => {
-    const s = [...document.querySelectorAll('select')].find(x => (x.getAttribute('aria-label') ?? '').startsWith('模型資料夾'));
+    const s = document.querySelector('select[aria-label="選擇模型"]');
     if (!s) return null;
     const options = [...s.options].filter(o => o.value).map(o => ({ value: o.value, label: o.textContent.trim() }));
     return options.length ? { value: s.value, options } : null;
@@ -135,12 +135,12 @@ try {
   if (!chosen) throw new Error("no generation models found in the engine catalog");
   if (modelInfo.value !== chosen.value) {
     await app.setControl({
-      selector: `select[aria-label=${JSON.stringify("模型資料夾 — 唯讀相容 ComfyUI 目錄結構")}]`,
+      selector: `select[aria-label=${JSON.stringify("選擇模型")}]`,
       value: chosen.value,
     });
   }
   await app.poll("chosen model selected", `(() => {
-    const s = [...document.querySelectorAll('select')].find(x => (x.getAttribute('aria-label') ?? '').startsWith('模型資料夾'));
+    const s = document.querySelector('select[aria-label="選擇模型"]');
     return s && s.value === ${JSON.stringify(chosen.value)};
   })()`, 15000);
   app.check("catalog offers models and a model is selected", true, JSON.stringify({ chosen: chosen.label, count: modelInfo.options.length }));

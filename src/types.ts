@@ -85,6 +85,10 @@ export interface AppConfig {
   modelDirs: string[];
   upscalerDir: string;
   embdDir?: string;
+  loraDir?: string;
+  taesdDir?: string;
+  detectorsDir?: string;
+  preprocessorsDir?: string;
   outputDir: string;
   filenameTemplate: string;
   saveIntermediateImages?: boolean;

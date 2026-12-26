@@ -85,8 +85,12 @@ pub fn lora_roots(model_dirs: &[String]) -> Vec<PathBuf> {
     let (mut roots, mut seen) = (Vec::new(), HashSet::new());
     for dir in model_dirs {
         let base = Path::new(dir);
-        let mut cands = vec![base.join("loras")];
-        if base.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("loras")) {
+        let mut cands = vec![base.join("loras"), base.join("lora")];
+        if base
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("loras") || n.eq_ignore_ascii_case("lora"))
+        {
             cands.push(base.to_path_buf());
         }
         for c in cands {
@@ -131,8 +135,25 @@ fn collect_safetensors(dir: &Path, root: &Path, depth: usize, out: &mut Vec<(Pat
     }
 }
 
+pub fn lora_roots_for_config(cfg: &AppConfig) -> Vec<PathBuf> {
+    let (mut roots, mut seen) = (Vec::new(), HashSet::new());
+    let custom = cfg.lora_dir.trim();
+    if !custom.is_empty() {
+        let p = PathBuf::from(custom);
+        if p.is_dir() && seen.insert(normalize_key(&p.to_string_lossy())) {
+            roots.push(p);
+        }
+    }
+    for r in lora_roots(&cfg.model_dirs) {
+        if seen.insert(normalize_key(&r.to_string_lossy())) {
+            roots.push(r);
+        }
+    }
+    roots
+}
+
 pub fn resolve_lora_path(cfg: &AppConfig, lora_path: &str) -> Option<PathBuf> {
-    resolve_engine_path(lora_path, &lora_roots(&cfg.model_dirs))
+    resolve_engine_path(lora_path, &lora_roots_for_config(cfg))
 }
 
 fn resolve_engine_path(raw: &str, roots: &[PathBuf]) -> Option<PathBuf> {
@@ -287,7 +308,7 @@ fn make_entry(name: String, path: String, display_path: String, rel: String) -> 
 }
 
 pub fn build_index(cfg: &AppConfig, engine_loras: &[Value], force: bool) -> LoraIndex {
-    let roots = lora_roots(&cfg.model_dirs);
+    let roots = lora_roots_for_config(cfg);
     let cached = load_cache();
     let favorites: HashSet<String> = cfg.lora_favorites.iter().map(|p| normalize_key(p)).collect();
     let recent_map: HashMap<String, u64> = cfg.lora_recent.iter().map(|r| (normalize_key(&r.path), r.used_at)).collect();
@@ -403,7 +424,7 @@ pub fn cover_keys(cfg: &AppConfig, path: &str, relative_path: &str) -> HashSet<S
     add(relative_path);
     if let Some(resolved) = resolve_lora_path(cfg, path) {
         add(&resolved.to_string_lossy());
-        for root in lora_roots(&cfg.model_dirs) {
+        for root in lora_roots_for_config(cfg) {
             if let Ok(rel) = resolved.strip_prefix(&root) {
                 add(&rel.to_string_lossy());
             }
@@ -447,6 +468,41 @@ mod tests {
         assert_eq!(detect_base_model(&meta, "Anima/some.safetensors", &[]), "anima");
         let anima_keys = vec!["lora_unet_blocks_0_cross_attn_q_proj.lora_down.weight".to_string()];
         assert_eq!(detect_base_model(&meta, "unlabeled_style.safetensors", &anima_keys), "anima");
+    }
+
+    #[test]
+    fn lora_roots_supports_plural_and_singular_lora_dirs() {
+        let tmp = std::env::temp_dir().join(format!("sngtoo_lora_roots_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let plural = tmp.join("m1").join("loras");
+        let singular = tmp.join("m2").join("lora");
+        let direct = tmp.join("lora");
+        std::fs::create_dir_all(&plural).unwrap();
+        std::fs::create_dir_all(&singular).unwrap();
+        std::fs::create_dir_all(&direct).unwrap();
+        let roots = lora_roots(&[
+            tmp.join("m1").to_string_lossy().into_owned(),
+            tmp.join("m2").to_string_lossy().into_owned(),
+            direct.to_string_lossy().into_owned(),
+        ]);
+        assert_eq!(roots, vec![plural, singular, direct]);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn lora_roots_for_config_includes_custom_dir_first() {
+        let tmp = std::env::temp_dir().join(format!("sngtoo_lora_custom_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let custom = tmp.join("my_styles");
+        let models = tmp.join("models");
+        let sub = models.join("loras");
+        std::fs::create_dir_all(&custom).unwrap();
+        std::fs::create_dir_all(&sub).unwrap();
+        let mut cfg = AppConfig::default_config();
+        cfg.model_dirs = vec![models.to_string_lossy().into_owned()];
+        cfg.lora_dir = custom.to_string_lossy().into_owned();
+        assert_eq!(lora_roots_for_config(&cfg), vec![custom, sub]);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
 

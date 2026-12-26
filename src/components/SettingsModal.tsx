@@ -154,7 +154,10 @@ export function SettingsModal({
   const parsedExtra = useMemo(() => extraText.split(/\s+/).map((s) => s.trim()).filter(Boolean), [extraText]);
   const needsEngineRestart = useMemo(() => (
     draft.engineDir !== config.engineDir || draft.upscalerDir !== config.upscalerDir ||
-    (draft.embdDir ?? "") !== (config.embdDir ?? "") || draft.port !== config.port ||
+    (draft.embdDir ?? "") !== (config.embdDir ?? "") ||
+    (draft.loraDir ?? "") !== (config.loraDir ?? "") ||
+    (draft.taesdDir ?? "") !== (config.taesdDir ?? "") ||
+    draft.port !== config.port ||
     draft.flashAttn !== config.flashAttn || draft.offloadToCpu !== config.offloadToCpu ||
     draft.vaeOnCpu !== config.vaeOnCpu || draft.clipOnCpu !== config.clipOnCpu ||
     Boolean(draft.vaeTiling) !== Boolean(config.vaeTiling) ||
@@ -343,13 +346,17 @@ export function SettingsModal({
 
               <Section>
                 {([
-                  ["upscalerDir", t.upscalerDirLabel, draft.upscalerDir],
-                  ["embdDir", t.embdDirLabel, draft.embdDir ?? ""],
-                  ["engineDir", t.engineDirLabel, draft.engineDir],
-                ] as const).map(([key, label, val]) => (
+                  ["upscalerDir", t.upscalerDirLabel, draft.upscalerDir, t.autoDetectPlaceholder],
+                  ["embdDir", t.embdDirLabel, draft.embdDir ?? "", t.autoDetectPlaceholder],
+                  ["loraDir", t.loraDirLabel, draft.loraDir ?? "", t.autoDetectPlaceholder],
+                  ["taesdDir", t.taesdDirLabel, draft.taesdDir ?? "", taesdModels?.dir || t.autoDetectPlaceholder],
+                  ["detectorsDir", t.detectorsDirLabel, draft.detectorsDir ?? "", detailerModels?.dir || `${draft.engineDir}\\detectors`],
+                  ["preprocessorsDir", t.preprocessorsDirLabel, draft.preprocessorsDir ?? "", preprocessorsReady?.dir || `${draft.engineDir}\\preprocessors`],
+                  ["engineDir", t.engineDirLabel, draft.engineDir, ""],
+                ] as const).map(([key, label, val, placeholder]) => (
                   <div key={key}>
                     <label htmlFor={`settings-${key}`} className="mb-1.5 block text-xs font-medium text-fg-muted">{label}</label>
-                    <input id={`settings-${key}`} value={val} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} className={INPUT_CLS} />
+                    <input id={`settings-${key}`} value={val} placeholder={placeholder} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} className={INPUT_CLS} />
                   </div>
                 ))}
               </Section>

@@ -255,9 +255,9 @@ pub async fn start_engine_with_circular(
 
     let taesd_root = AppConfig::resolve_base_dir().join("cache").join("taesd");
     let _ = std::fs::create_dir_all(taesd_root.join("vae_approx"));
-    let (dirs_c, root_c) = (cfg.model_dirs.clone(), taesd_root.clone());
+    let (dirs_c, taesd_override, root_c) = (cfg.model_dirs.clone(), cfg.taesd_dir.clone(), taesd_root.clone());
     let (_, taesd_logs) = tokio::task::spawn_blocking(move || {
-        crate::taesd_convert::sync_comfy_taesd_cache(&dirs_c, &root_c)
+        crate::taesd_convert::sync_taesd_cache_with_override(&dirs_c, &taesd_override, &root_c)
     })
     .await
     .unwrap_or_else(|_| (None, Vec::new()));
@@ -266,7 +266,11 @@ pub async fn start_engine_with_circular(
         args.extend(["--model-dir".into(), taesd_str]);
     }
 
-    for (flag, val) in [("--hires-upscalers-dir", &cfg.upscaler_dir), ("--embd-dir", &cfg.embd_dir)] {
+    for (flag, val) in [
+        ("--lora-model-dir", &cfg.lora_dir),
+        ("--hires-upscalers-dir", &cfg.upscaler_dir),
+        ("--embd-dir", &cfg.embd_dir),
+    ] {
         let t = val.trim();
         if !t.is_empty() && PathBuf::from(t).exists() {
             args.extend([flag.into(), t.to_string()]);

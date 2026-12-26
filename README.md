@@ -12,7 +12,7 @@
 
 ## Features
 
-- **Local image generation** — supports Anima, IllustriousXL / SDXL, and Qwen-Image models, and reads your existing ComfyUI model folders without duplicating weights.
+- **Local image generation** — supports Anima, IllustriousXL / SDXL, and Qwen-Image models, and reads your existing model folders without duplicating weights.
 - **Img2Img & drafting** — sketch pad, OpenPose editor, ControlNet, reference images, and inpainting with an interactive mask canvas.
 - **LoRAs, Hires Fix & upscaling** — pick local LoRAs by model family, run an optional second-pass upscale, or upscale images on their own.
 - **Face & Hand Fix** — automatic or on-demand detection and img2img refinement.
@@ -30,7 +30,7 @@ Get the latest Windows build from [Releases](https://github.com/puetsua/Sngtoo/r
 ## Getting started
 
 1. Install Sngtoo and launch it.
-2. In **Settings → Engine**, set **Engine Folder** to a Windows build from [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp/releases), and add your ComfyUI model folders under **Model Directories**.
+2. In **Settings → Engine**, set **Engine Folder** to a Windows build from [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp/releases), and add your model folders under **Model Directories**.
 3. Pick a model and start generating.
 
 For optional extras like Face & Hand Fix or ONNX preprocessors, see [docs/setup.md](docs/setup.md).
