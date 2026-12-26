@@ -348,6 +348,7 @@ struct EnabledLoraInfo {
     header_len: u64,
     obj: Map<String, Value>,
     layout: &'static str,
+    has_dit_blocks: bool,
     display_path: String,
 }
 
@@ -381,6 +382,7 @@ fn inspect_enabled_anima_loras(cfg: &AppConfig, loras: &[LoraSelection]) -> Vec<
             header_len,
             obj: obj.clone(),
             layout: detect_lora_layout(&keys, &meta, &hint),
+            has_dit_blocks: keys.iter().any(|k| dit_block_span(k).is_some()),
             display_path: l.path.clone(),
         });
     }
@@ -408,9 +410,11 @@ pub fn prepare_loras_for_target(
     }
     let target_layout = target_model_layout(cfg, recipe, model_slots);
     if target_layout == Some("anima") {
+        // Only guard on real DiT block index evidence, never on folder/name hints
+        // (text-encoder-only LoRAs have no DiT block mismatch to guard against).
         let incompatible: Vec<&str> = infos
             .iter()
-            .filter(|i| i.layout == "anima29")
+            .filter(|i| i.layout == "anima29" && i.has_dit_blocks)
             .map(|i| i.display_path.as_str())
             .collect();
         if !incompatible.is_empty() {
@@ -423,7 +427,7 @@ pub fn prepare_loras_for_target(
     }
     if target_layout == Some("anima29") {
         let Some(primary_root) = crate::lora::lora_roots(&cfg.model_dirs).into_iter().next() else { return Ok(out) };
-        for info in infos.into_iter().filter(|i| i.layout == "anima" && !is_remap_cache_path(&i.display_path)) {
+        for info in infos.into_iter().filter(|i| i.layout == "anima" && i.has_dit_blocks && !is_remap_cache_path(&i.display_path)) {
             match cache_file_for(cfg, &info.src, info.header_len, &info.obj) {
                 Ok(abs_cached) => {
                     if let Ok(rel) = abs_cached.strip_prefix(&primary_root) {
@@ -650,6 +654,17 @@ mod tests {
         assert_eq!(prepare_loras_for_target(&cfg, "anima", &slots40, &loras40).unwrap()[0].path, "native40.safetensors");
         // 28-layout LoRA on a 28-block model is NOT blocked and NOT remapped.
         assert_eq!(prepare_loras_for_target(&cfg, "anima", &slots28, &loras).unwrap()[0].path, "anima_style.safetensors");
+
+        // Text-encoder-only LoRA inside an Anima29/ folder is neither rejected on 28
+        // nor cached/remapped on 40 despite the folder-name hint.
+        let te_map: Map<String, Value> = serde_json::from_value(json!({
+            "lora_te_layers_0_mlp.lora_down.weight": { "dtype": "F32", "shape": [1], "data_offsets": [0, 4] },
+            "__metadata__": { "ss_base_model_version": "anima" }
+        })).unwrap();
+        write_st_header(&tmp.join("models/loras/Anima29/te_only.safetensors"), &te_map, &[1, 2, 3, 4]);
+        let loras_te = vec![LoraSelection { path: "Anima29/te_only.safetensors".into(), multiplier: 1.0, enabled: true }];
+        assert_eq!(prepare_loras_for_target(&cfg, "anima", &slots28, &loras_te).unwrap()[0].path, "Anima29/te_only.safetensors");
+        assert_eq!(prepare_loras_for_target(&cfg, "anima", &slots40, &loras_te).unwrap()[0].path, "Anima29/te_only.safetensors");
 
         let _ = fs::remove_dir_all(&tmp);
     }
