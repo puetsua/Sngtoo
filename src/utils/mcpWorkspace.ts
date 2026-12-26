@@ -384,7 +384,7 @@ export function applyLorasAction(snapshot: EditorSnapshot, args: Record<string, 
       seen.add(key);
       const existing = snapshot.selectedLoras.find((l) => norm(l.path) === norm(path));
       const multInput = optionalNumber(raw.multiplier, `loras[${index}].multiplier`);
-      const multiplier = Math.round(clampNumber(multInput ?? existing?.multiplier ?? 0.8, -3, 3) * 100) / 100;
+      const multiplier = Math.round(clampNumber(multInput ?? existing?.multiplier ?? 1, -3, 3) * 100) / 100;
       const enabled = optionalBoolean(raw.enabled, `loras[${index}].enabled`) ?? (existing ? existing.enabled !== false : true);
       return { path, multiplier, enabled };
     });

@@ -121,13 +121,14 @@ const toggleMatchOnly = async () => {
   await sleep(200);
 };
 
-const closeBrowserCancel = async () => {
+const closeBrowserX = async () => {
   await app.exec(`(() => {
-    const b = [...${dialogJs}.querySelectorAll('button')].find(x => x.textContent.trim() === '取消');
+    const b = ${dialogJs}?.querySelector('button[aria-label="關閉"]');
+    if (!b) return false;
     b.click();
     return true;
   })()`);
-  await app.poll("LoRA browser closed", `return !${dialogJs};`, 5000);
+  await app.poll("LoRA browser closed via X", `return !${dialogJs};`, 5000);
 };
 
 function readSafetensorsHeader(filePath) {
@@ -251,13 +252,12 @@ try {
   const shotBrowser29 = `${shotPrefix}-browser-29.png`;
   app.check("screenshot of LoRA Browser on Anima 2.9B captured", await app.captureScreenshot(shotBrowser29), shotBrowser29);
 
-  // Select it via Done.
-  await app.exec(`(() => {
-    const b = [...${dialogJs}.querySelectorAll('button')].find(x => x.textContent.trim() === '完成');
-    b.click();
-    return true;
+  // Already applied immediately on card click; close via X and confirm it stays selected.
+  const footerButtonsRemoved = await app.exec(`(() => {
+    return ![...${dialogJs}.querySelectorAll('button')].some(b => ['取消', '完成'].includes(b.textContent.trim()));
   })()`);
-  await app.poll("LoRA browser closed after Done", `return !${dialogJs};`, 5000);
+  app.check("LoRA Browser has no Cancel/Done buttons", footerButtonsRemoved);
+  await closeBrowserX();
   const targetSwitchLabel = targetLora28.outputName?.trim() || targetLora28.name;
   await app.poll(
     "28-layout LoRA selected in workspace without incompatibility warning",
@@ -312,7 +312,20 @@ try {
   app.check("backend submit_generation rejects native 40-on-28 with descriptive error", typeof guardResult === "string" && guardResult.includes("40-block"), JSON.stringify(guardResult));
   const shotBrowser28 = `${shotPrefix}-browser-28-incompat.png`;
   app.check("screenshot of incompatible 2.9B LoRA on Anima 1.0 captured", await app.captureScreenshot(shotBrowser28), shotBrowser28);
-  await closeBrowserCancel();
+  // Card click toggled this 40-layout LoRA on immediately; toggle it back off via the dialog card before closing.
+  await app.exec(`(() => {
+    const b = [...${dialogJs}.querySelectorAll('button[aria-pressed][aria-label]')].find(x => x.getAttribute('aria-label') === ${JSON.stringify(lora29NativeName)});
+    if (!b) return false;
+    b.click();
+    return true;
+  })()`);
+  const lora29SwitchLabel = lora29Native.outputName?.trim() || lora29Native.name;
+  await app.poll(
+    "40-layout LoRA toggled back off immediately",
+    `return ![...document.querySelectorAll('button[role=switch]')].some(s => !s.closest('[role=dialog]') && (s.getAttribute('aria-label') || '') === ${JSON.stringify(lora29SwitchLabel)});`,
+    5000,
+  );
+  await closeBrowserX();
 
   // 5. Real generation on Anima 2.9B: auto-remapped 28-block LoRA works on /img_gen and DGL.
   await selectModelByLabel(model29);

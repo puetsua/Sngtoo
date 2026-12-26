@@ -123,7 +123,6 @@ export function LoraBrowser({
   const [matchOnly, setMatchOnly] = useState(true);
   const [sort, setSort] = useState<"recent" | "name" | "size" | "modified">("recent");
   const [view, setView] = useState<"grid" | "list">("grid");
-  const [stagedPaths, setStagedPaths] = useState<Set<string>>(() => new Set(selectedLoras.map((l) => l.path)));
   const [detailPath, setDetailPath] = useState<string | null>(null);
   const [leftOpen, setLeftOpen] = useState(leftOpenDefault);
   const [rightOpen, setRightOpen] = useState(rightOpenDefault);
@@ -158,21 +157,7 @@ export function LoraBrowser({
     }
   }, [notify, t.loraCopyFailed, t.loraTriggerCopied]);
 
-  const toggleStaged = useCallback((path: string) => {
-    setStagedPaths((prev) => { const n = new Set(prev); if (n.has(path)) n.delete(path); else n.add(path); return n; });
-  }, []);
-
-  const commitAndClose = useCallback(() => {
-    const orig = new Set(selectedLoras.map((l) => l.path));
-    for (const p of stagedPaths) if (!orig.has(p)) onToggle(p);
-    for (const p of orig) if (!stagedPaths.has(p)) onToggle(p);
-    onClose();
-  }, [selectedLoras, stagedPaths, onToggle, onClose]);
-
-  const selectedMap = useMemo(() => {
-    const orig = new Map(selectedLoras.map((l) => [l.path, l]));
-    return new Map([...stagedPaths].map((p) => [p, orig.get(p) ?? { path: p, multiplier: 1 }]));
-  }, [selectedLoras, stagedPaths]);
+  const selectedMap = useMemo(() => new Map(selectedLoras.map((l) => [l.path, l])), [selectedLoras]);
 
   const entryByPath = useMemo(() => new Map(entries.map((e) => [e.path, e])), [entries]);
   const canMatchFamily = currentFamily === "anima" || currentFamily === "sdxl";
@@ -211,7 +196,7 @@ export function LoraBrowser({
   const activeSel = activeEntry ? selectedMap.get(activeEntry.path) ?? null : null;
   const activeCivitai = useCivitaiInfo(activeEntry?.path ?? "", civitaiEnabled && !!activeEntry && !activeEntry.missing, activeEntry ? loraCacheKey(activeEntry) : "");
   const detailTriggers = activeEntry ? (activeEntry.triggers.length > 0 ? activeEntry.triggers : activeCivitai?.trainedWords ?? []) : [];
-  const handleCardClick = (entry: LoraIndexEntry) => { setDetailPath(entry.path); if (!entry.missing) toggleStaged(entry.path); };
+  const handleCardClick = (entry: LoraIndexEntry) => { setDetailPath(entry.path); if (!entry.missing) onToggle(entry.path); };
   const activeIncompatible = Boolean(activeEntry && !activeEntry.missing && loraCompatStatus(activeEntry.baseModel, currentFamily, activeEntry.animaLayout, currentAnimaLayout) === "bad");
 
   const chooseCover = async () => {
@@ -250,7 +235,7 @@ export function LoraBrowser({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4 backdrop-blur-xs" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={t.loraBrowser} className="flex h-[86vh] max-h-[840px] w-full max-w-[1220px] flex-col overflow-hidden rounded-overlay border border-line-subtle bg-raised shadow-2xl" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label={t.loraBrowser} className="relative flex h-[86vh] max-h-[840px] w-full max-w-[1220px] flex-col overflow-hidden rounded-overlay border border-line-subtle bg-raised shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex shrink-0 items-center gap-2 border-b border-line-subtle px-4 py-2.5">
           <button type="button" onClick={() => { const next = !leftOpen; setLeftOpen(next); onPanelPrefsChange?.(next, rightOpen); }} title={t.loraShowLeft} aria-label={t.loraShowLeft} className={ICON_BTN}>
             {leftOpen ? <PanelLeftClose aria-hidden="true" className="h-icon-md w-icon-md" /> : <PanelLeftOpen aria-hidden="true" className="h-icon-md w-icon-md" />}
@@ -454,17 +439,12 @@ export function LoraBrowser({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line-subtle bg-sunken px-3 py-2">
-          <div className="min-w-0 flex-1">
-            {feedback && (
-              <span role={feedback.kind === "error" ? "alert" : "status"} className={`block break-words text-2xs ${feedback.kind === "error" ? "text-fg-danger" : "text-fg-success"}`}>
-                {feedback.text}
-              </span>
-            )}
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <button type="button" onClick={onClose} className="ds-focus-ring rounded-control border border-line-control bg-state-hover px-3 py-1.5 text-xs font-medium text-fg hover:bg-state-active">{t.cancel}</button>
-            <button type="button" onClick={commitAndClose} className="ds-focus-ring rounded-control bg-accent-solid px-3 py-1.5 text-xs font-semibold text-fg-on-accent hover:bg-accent-solid-hover">{t.loraDone}</button>
+        <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-20 flex justify-start">
+          <div
+            role={feedback ? (feedback.kind === "error" ? "alert" : "status") : undefined}
+            className={`max-w-full break-words rounded-control border px-2.5 py-1 text-2xs shadow-lg transition-opacity ${feedback ? "opacity-100" : "opacity-0"} ${feedback?.kind === "error" ? "border-line-danger bg-sunken text-fg-danger" : "border-line-control bg-sunken text-fg-success"}`}
+          >
+            {feedback?.text ?? ""}
           </div>
         </div>
       </div>

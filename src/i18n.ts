@@ -157,7 +157,6 @@ const MESSAGES = {
   loraAdd: ["Add", "加入選取", "選択に追加"],
   loraRemove: ["Remove", "移除", "削除"],
   loraSelected: ["Selected", "已選取", "選択中"],
-  loraDone: ["Done", "完成", "完了"],
   loraEmpty: ["No LoRAs match the current filters", "沒有符合條件的 LoRA", "条件に合う LoRA がありません"],
   loraLoading: ["Scanning LoRA folder…", "正在掃描 LoRA 目錄…", "LoRA フォルダーをスキャン中…"],
   loraScanInfo: ["Index updated", "索引更新於", "インデックス更新"],
