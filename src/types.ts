@@ -162,6 +162,8 @@ export interface ModelFileEntry {
   path?: string;
   /** Architecture detected from the safetensors header by the backend. */
   arch?: string;
+  /** Anima DiT block layout ("anima" = 28 blocks, "anima29" = 40 blocks). */
+  anima_layout?: string;
 }
 
 export interface LoraInfo { name: string; path: string; display_path?: string }
@@ -175,6 +177,8 @@ export interface LoraIndexEntry {
   relativePath: string;
   folder: string;
   baseModel: "anima" | "illustrious" | "sdxl" | "sd1" | "unknown" | string;
+  /** Anima LoRA target layout: "anima" (28-block) or "anima29" (40-block layout). */
+  animaLayout?: string;
   sizeBytes: number;
   modified: string;
   modifiedTs: number;
@@ -190,9 +194,16 @@ export interface LoraIndexEntry {
 
 const KNOWN_LORA_BASES = new Set(["anima", "sdxl", "illustrious", "sd1"]);
 
-export function loraCompatStatus(baseModel: string, family?: string): "ok" | "bad" | "none" {
+export function loraCompatStatus(baseModel: string, family?: string, loraAnimaLayout?: string, modelAnimaLayout?: string): "ok" | "bad" | "none" {
   if (!KNOWN_LORA_BASES.has(baseModel) || !family) return "none";
-  if (family === "anima") return baseModel === "anima" ? "ok" : "bad";
+  if (family === "anima") {
+    if (baseModel !== "anima") return "bad";
+    const lLayout = loraAnimaLayout === "anima29" ? "anima29" : "anima";
+    const mLayout = modelAnimaLayout === "anima29" ? "anima29" : "anima";
+    // 28-block LoRAs are auto-remapped to 40 blocks at generation time; native
+    // 40-block LoRAs cannot be reliably downgraded onto 28-block models.
+    return mLayout === "anima29" || lLayout === "anima" ? "ok" : "bad";
+  }
   if (family === "sdxl") return baseModel === "illustrious" || baseModel === "sdxl" ? "ok" : "bad";
   return "none";
 }
@@ -375,6 +386,7 @@ export interface SmartModelOption {
   key: string;
   label: string;
   family: ModelFamilyGroup;
+  animaLayout?: "anima" | "anima29";
   recipeId: string;
   primarySlot: "model" | "diffusion_model";
   fileId: string;
@@ -397,6 +409,13 @@ export function formatControlNetOption(f: ModelFileEntry): ControlNetOption {
   const hay = `${f.id} ${f.name}`.toLowerCase();
   const defaultType = CN_TYPE_RULES.find(([re]) => re.test(hay))?.[1] ?? "";
   return { id: f.id, label, isUnion: hay.includes("union") || hay.includes("promax"), defaultType };
+}
+
+function animaLayoutOfModelFile(f: ModelFileEntry): "anima" | "anima29" {
+  if (f.anima_layout === "anima29") return "anima29";
+  if (f.anima_layout === "anima") return "anima";
+  const l = f.name.toLowerCase();
+  return /(am29|anima[-_ ]?29|2[._]9b|29b)/.test(l) ? "anima29" : "anima";
 }
 
 export function buildSmartModels(catalog: CatalogResponse, archOverrides?: Record<string, string>) {
@@ -446,11 +465,11 @@ export function buildSmartModels(catalog: CatalogResponse, archOverrides?: Recor
   const push = (
     f: ModelFileEntry, primarySlot: "model" | "diffusion_model", family: ModelFamilyGroup, recipeId: string,
     slotMap: Record<string, string>, componentSlotIds: ComponentSlotId[],
-    defaults: SmartModelOption["defaults"],
+    defaults: SmartModelOption["defaults"], animaLayout?: "anima" | "anima29",
   ) => {
     const defaultSlots: Record<string, string> = { [primarySlot]: f.id };
     for (const [k, v] of Object.entries(slotMap)) if (v) defaultSlots[k] = v;
-    models.push({ key: f.id, label: f.name.replace(/\.(safetensors|gguf|ckpt)$/i, ""), family, recipeId, primarySlot, fileId: f.id, defaultSlots, componentSlotIds, defaults });
+    models.push({ key: f.id, label: f.name.replace(/\.(safetensors|gguf|ckpt)$/i, ""), family, ...(animaLayout ? { animaLayout } : {}), recipeId, primarySlot, fileId: f.id, defaultSlots, componentSlotIds, defaults });
   };
   const D1024 = (steps: number, cfgScale: number, scheduler = "discrete") =>
     ({ width: 1024, height: 1024, steps, cfgScale, samplingMethod: "euler", scheduler, clipSkip: -1 });
@@ -466,7 +485,7 @@ export function buildSmartModels(catalog: CatalogResponse, archOverrides?: Recor
   };
   const pushAnima = (f: ModelFileEntry) => {
     const turbo = f.name.toLowerCase().includes("turbo");
-    push(f, "diffusion_model", "anima", "anima", { llm: animaLlm, vae: animaVae, tae: tae.wan }, ["llm", "vae", "tae"], { width: 832, height: 1216, steps: turbo ? 8 : 24, cfgScale: turbo ? 1.0 : 4.5, samplingMethod: "euler", scheduler: "discrete", clipSkip: -1 });
+    push(f, "diffusion_model", "anima", "anima", { llm: animaLlm, vae: animaVae, tae: tae.wan }, ["llm", "vae", "tae"], { width: 832, height: 1216, steps: turbo ? 8 : 24, cfgScale: turbo ? 1.0 : 4.5, samplingMethod: "euler", scheduler: "discrete", clipSkip: -1 }, animaLayoutOfModelFile(f));
   };
   const pushQwen = (f: ModelFileEntry) => {
     const l = f.name.toLowerCase();
@@ -551,8 +570,7 @@ export function buildSmartModels(catalog: CatalogResponse, archOverrides?: Recor
       const turbo = l.includes("turbo");
       push(f, "diffusion_model", "zimage", turbo ? "z-image-turbo" : "z-image", { llm: zimageLlm, vae: fluxVae, tae: tae.flux1 }, ["llm", "vae", "tae"], D1024(turbo ? 8 : 24, turbo ? 1.0 : 4.0));
     } else {
-      const turbo = l.includes("turbo");
-      push(f, "diffusion_model", "anima", "anima", { llm: animaLlm, vae: animaVae, tae: tae.wan }, ["llm", "vae", "tae"], { width: 832, height: 1216, steps: turbo ? 8 : 24, cfgScale: turbo ? 1.0 : 4.5, samplingMethod: "euler", scheduler: "discrete", clipSkip: -1 });
+      pushAnima(f);
     }
   }
 

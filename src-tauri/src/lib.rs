@@ -8,6 +8,7 @@ pub mod detailer;
 pub mod dgl_schedule;
 pub mod engine;
 pub mod lora;
+pub mod lora_remap;
 pub mod mcp;
 pub mod pipeline;
 pub mod png_meta;

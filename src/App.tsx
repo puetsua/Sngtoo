@@ -980,7 +980,7 @@ export default function App() {
       const e = loraEntryByPath.get(l.path);
       if (!e) return false;
       if (e.missing) return true;
-      return loraCompatStatus(e.baseModel, currentModel.family) === "bad";
+      return loraCompatStatus(e.baseModel, currentModel.family, e.animaLayout, currentModel.animaLayout) === "bad";
     });
     if (loraProblem) return pushError(`LoRA not available for this model: ${loraProblem.path.split(/[\\/]/).pop()?.replace(/\.safetensors$/i, "") ?? loraProblem.path}`);
 
@@ -2725,7 +2725,7 @@ export default function App() {
                                   )}
                                   <span className={`flex min-w-0 flex-1 items-center gap-1 truncate text-xs font-semibold ${missing ? "text-fg-danger line-through" : enabled ? "text-fg" : "text-fg-subtle line-through"}`} title={missing ? `${l.path} — ${t.loraMissingHint}` : l.path}>
                                     {missing && <span className="shrink-0 text-fg-danger no-underline">⚠</span>}
-                                    {entry && !entry.missing && loraCompatStatus(entry.baseModel, currentModel?.family) === "bad" && (
+                                    {entry && !entry.missing && loraCompatStatus(entry.baseModel, currentModel?.family, entry.animaLayout, currentModel?.animaLayout) === "bad" && (
                                       <span role="img" aria-label={t.loraIncompatibleHint} title={t.loraIncompatibleHint} className="shrink-0 text-fg-warning no-underline">
                                         <AlertTriangle aria-hidden="true" className="h-3 w-3" />
                                       </span>
@@ -3549,7 +3549,7 @@ export default function App() {
       {showLoraBrowser && (
         <LoraBrowser
           t={t} entries={loraEntries} loading={loraIndexLoading} error={loraIndexError} scannedAt={loraScannedAt}
-          currentFamily={currentModel?.family} currentModelLabel={currentModel?.label} civitaiEnabled={civitaiEnabled}
+          currentFamily={currentModel?.family} currentAnimaLayout={currentModel?.animaLayout} currentModelLabel={currentModel?.label} civitaiEnabled={civitaiEnabled}
           selectedLoras={selectedLoras} leftOpenDefault={config?.loraBrowserLeftOpen !== false} rightOpenDefault={config?.loraBrowserRightOpen !== false}
           onPanelPrefsChange={(leftOpen, rightOpen) => persistUiPrefs({ loraBrowserLeftOpen: leftOpen, loraBrowserRightOpen: rightOpen })}
           onToggle={toggleLora} onCoverChange={handleLoraCoverChange} onFavoriteChange={handleLoraFavorite}

@@ -7,11 +7,9 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::hash::{Hash, Hasher};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-const MAX_SAFETENSORS_HEADER: u64 = 64 * 1024 * 1024;
 const MAX_TRIGGERS: usize = 8;
 const THUMB_MAX: u32 = 384;
 
@@ -28,6 +26,8 @@ pub struct LoraEntry {
     pub folder: String,
     #[serde(default = "unknown_base_model")]
     pub base_model: String,
+    #[serde(default)]
+    pub anima_layout: String,
     #[serde(default)]
     pub size_bytes: u64,
     #[serde(default)]
@@ -65,9 +65,13 @@ pub struct LoraIndex {
     pub roots: Vec<String>,
 }
 
+const LORA_INDEX_CACHE_VERSION: u32 = 2;
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct LoraIndexCache {
+    #[serde(default)]
+    version: u32,
     #[serde(default)]
     entries: Vec<LoraEntry>,
 }
@@ -98,6 +102,7 @@ fn load_cache() -> HashMap<String, LoraEntry> {
     std::fs::read_to_string(index_cache_path())
         .ok()
         .and_then(|s| serde_json::from_str::<LoraIndexCache>(&s).ok())
+        .filter(|c| c.version == LORA_INDEX_CACHE_VERSION)
         .map(|c| c.entries.into_iter().map(|e| (normalize_key(&e.path), e)).collect())
         .unwrap_or_default()
 }
@@ -105,7 +110,7 @@ fn load_cache() -> HashMap<String, LoraEntry> {
 fn save_cache(entries: &[LoraEntry]) {
     let path = index_cache_path();
     if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
-    if let Ok(json) = serde_json::to_string_pretty(&LoraIndexCache { entries: entries.to_vec() }) {
+    if let Ok(json) = serde_json::to_string_pretty(&LoraIndexCache { version: LORA_INDEX_CACHE_VERSION, entries: entries.to_vec() }) {
         let _ = std::fs::write(path, json);
     }
 }
@@ -117,6 +122,7 @@ fn collect_safetensors(dir: &Path, root: &Path, depth: usize, out: &mut Vec<(Pat
         let path = entry.path();
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_dir() {
+            if path.file_name().and_then(|n| n.to_str()) == Some(crate::lora_remap::REMAP_CACHE_DIR) { continue; }
             collect_safetensors(&path, root, depth + 1, out);
         } else if ft.is_file() && path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("safetensors")) {
             let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
@@ -143,18 +149,15 @@ fn file_info(path: &Path) -> (u64, u64, String) {
     (size, ts, DateTime::<Local>::from(mtime).format("%Y-%m-%d").to_string())
 }
 
-fn read_safetensors_metadata(path: &Path) -> HashMap<String, String> {
+fn read_safetensors_header(path: &Path) -> Option<Value> {
+    crate::lora_remap::read_header_value(path).map(|(_, v)| v)
+}
+
+fn metadata_from_header(header: Option<&Value>) -> HashMap<String, String> {
     let mut out = HashMap::new();
-    let Ok(mut file) = File::open(path) else { return out };
-    let mut len_buf = [0u8; 8];
-    if file.read_exact(&mut len_buf).is_err() { return out; }
-    let len = u64::from_le_bytes(len_buf);
-    if len == 0 || len > MAX_SAFETENSORS_HEADER { return out; }
-    let mut buf = vec![0u8; len as usize];
-    if file.read_exact(&mut buf).is_err() { return out; }
-    if let Some(obj) = serde_json::from_slice::<Value>(&buf).ok().and_then(|v| v.get("__metadata__")?.as_object().cloned()) {
+    if let Some(obj) = header.and_then(|v| v.get("__metadata__")).and_then(Value::as_object) {
         for (k, v) in obj {
-            out.insert(k, match v { Value::String(s) => s, other => other.to_string() });
+            out.insert(k.clone(), match v { Value::String(s) => s.clone(), other => other.to_string() });
         }
     }
     out
@@ -192,13 +195,16 @@ fn derive_triggers(meta: &HashMap<String, String>) -> Vec<String> {
     out
 }
 
-fn detect_base_model(meta: &HashMap<String, String>, name_hint: &str) -> String {
+pub(crate) fn detect_base_model(meta: &HashMap<String, String>, name_hint: &str, keys: &[String]) -> String {
     let hint = name_hint.to_lowercase();
     let mut both = hint.clone();
     for key in ["ss_base_model_version", "modelspec.architecture", "ss_sd_model_name", "ss_network_args"] {
         if let Some(v) = meta.get(key) { both.push(' '); both.push_str(&v.to_lowercase()); }
     }
-    if both.contains("anima") || hint.contains("am29") || hint.contains("anima29") { "anima" }
+    // Avoid matching unrelated words like "animal" / "animation" in file names.
+    let both_clean = both.replace("animal", "").replace("animation", "");
+    let hint_clean = hint.replace("animal", "").replace("animation", "");
+    if both_clean.contains("anima") || hint_clean.contains("am29") || hint_clean.contains("anima29") || crate::lora_remap::has_anima_lora_keys(keys) { "anima" }
     else if both.contains("illustrious") || hint.contains("ilxl") { "illustrious" }
     else if both.contains("pony") || both.contains("sdxl") || both.contains("stable-diffusion-xl") { "sdxl" }
     else if both.contains("sd_v1") || both.contains("stable-diffusion-v1") || both.contains("sd1") { "sd1" }
@@ -231,6 +237,7 @@ fn metadata_preview_bytes(meta: &HashMap<String, String>) -> Option<Vec<u8>> {
 
 fn copy_cached_meta(entry: &mut LoraEntry, c: &LoraEntry, include_file_info: bool) {
     entry.base_model = c.base_model.clone();
+    entry.anima_layout = c.anima_layout.clone();
     entry.triggers = c.triggers.clone();
     entry.output_name = c.output_name.clone();
     entry.has_thumbnail = c.has_thumbnail;
@@ -254,8 +261,18 @@ fn populate_entry(entry: &mut LoraEntry, fs_path: &Path, cached: Option<&LoraEnt
         copy_cached_meta(entry, c, false);
         return;
     }
-    let meta = read_safetensors_metadata(fs_path);
-    entry.base_model = detect_base_model(&meta, &format!("{} {}", entry.name, entry.path));
+    let header = read_safetensors_header(fs_path);
+    let meta = metadata_from_header(header.as_ref());
+    let hint = format!("{} {}", entry.name, entry.path);
+    let keys: Vec<String> = header.as_ref().and_then(Value::as_object)
+        .map(|obj| obj.keys().filter(|k| k.as_str() != "__metadata__").cloned().collect())
+        .unwrap_or_default();
+    entry.base_model = detect_base_model(&meta, &hint, &keys);
+    entry.anima_layout = if entry.base_model == "anima" {
+        crate::lora_remap::detect_lora_layout(&keys, &meta, &hint).to_string()
+    } else {
+        String::new()
+    };
     entry.triggers = derive_triggers(&meta);
     entry.output_name = meta.get("ss_output_name").cloned();
     let has_sidecar = find_sidecar(fs_path).is_some();
@@ -292,6 +309,7 @@ pub fn build_index(cfg: &AppConfig, engine_loras: &[Value], force: bool) -> Lora
 
     for value in engine_loras {
         let Some(path_str) = value.get("path").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else { continue };
+        if crate::lora_remap::is_remap_cache_path(path_str) { continue; }
         let fs_path = resolve_engine_path(path_str, &roots).unwrap_or_else(|| PathBuf::from(path_str));
         let key = normalize_key(&fs_path.to_string_lossy());
         let name = value.get("name").and_then(Value::as_str).map(String::from).unwrap_or_else(|| {
@@ -414,8 +432,22 @@ pub fn get_thumbnail_data_url(cfg: &AppConfig, lora_path: &str) -> Option<String
             return Some(url);
         }
     }
-    let meta = read_safetensors_metadata(&lora);
+    let meta = metadata_from_header(read_safetensors_header(&lora).as_ref());
     metadata_preview_bytes(&meta).and_then(|b| cached_or_encode(&lora, "metadata", &b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detect_base_model_ignores_animal_words_and_uses_tensor_keys() {
+        let meta: HashMap<String, String> = HashMap::new();
+        assert_eq!(detect_base_model(&meta, "IllustriousXL/Ankha-Animal Crossing-IL.safetensors", &[]), "illustrious");
+        assert_eq!(detect_base_model(&meta, "Anima/some.safetensors", &[]), "anima");
+        let anima_keys = vec!["lora_unet_blocks_0_cross_attn_q_proj.lora_down.weight".to_string()];
+        assert_eq!(detect_base_model(&meta, "unlabeled_style.safetensors", &anima_keys), "anima");
+    }
 }
 
 pub fn record_recent(cfg: &mut AppConfig, paths: &[String]) {

@@ -15,6 +15,7 @@
     "e2e:settings": "node scripts/e2e-settings-dev-build.mjs",
     "e2e:settings-general": "node scripts/e2e-settings-general.mjs",
     "e2e:lora": "node scripts/e2e-lora-browser.mjs",
+    "e2e:anima-lora": "node scripts/e2e-anima-lora-remap.mjs",
     "e2e:taesd": "node scripts/e2e-taesd-settings.mjs",
     "e2e:mcp": "node scripts/e2e-mcp-workspace.mjs",
     "e2e:generation": "node scripts/e2e-generation.mjs",

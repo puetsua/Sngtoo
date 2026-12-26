@@ -75,6 +75,17 @@ file" restores prompt, size, steps and seed from PNG metadata.
 SNGTOO_E2E_GEN_MODEL=waiANIMA_pw3 npm run e2e:generation
 ```
 
+### Live Anima LoRA layout remap E2E (manual, GPU + Anima 1.0 & 2.9B required)
+
+`npm run e2e:anima-lora` (`scripts/e2e-anima-lora-remap.mjs`) uses the real
+engine and model folders from `sngtoo.json` (isolated fixture config/outputs and
+engine port `17962` via `SNGTOO_E2E_LORA_PORT`) to verify 28 vs 40 block layout
+classification, the split `Anima 1.0` / `Anima 2.9B` LoRA Browser filters and
+compatibility states, and live generation on Anima 2.9B with a 28-block LoRA
+through both `/img_gen` and DGL prompt scheduling. It checks the cached
+`.sngtoo-cache` remapped safetensors contents, original-file SHA256 immutability,
+and that cache files are excluded from the LoRA index.
+
 ### Live prompt scheduling E2E (manual, GPU + model required)
 
 `npm run e2e:scheduling` (`scripts/e2e-prompt-scheduling.mjs`) runs against the
