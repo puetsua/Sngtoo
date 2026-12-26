@@ -319,9 +319,10 @@ try {
     b.click();
     return true;
   })()`);
+  const lora29SwitchLabel = lora29Native.outputName?.trim() || lora29Native.name;
   await app.poll(
     "40-layout LoRA toggled back off immediately",
-    `return ![...document.querySelectorAll('button[role=switch]')].some(s => !s.closest('[role=dialog]') && (s.getAttribute('aria-label') || '').includes(${JSON.stringify(lora29Native.name)}));`,
+    `return ![...document.querySelectorAll('button[role=switch]')].some(s => !s.closest('[role=dialog]') && (s.getAttribute('aria-label') || '') === ${JSON.stringify(lora29SwitchLabel)});`,
     5000,
   );
   await closeBrowserX();

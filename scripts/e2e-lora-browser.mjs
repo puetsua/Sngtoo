@@ -193,6 +193,7 @@ try {
   // 6. Trigger copy buttons give feedback (copied or clipboard error).
   await app.exec(`(() => {
     const dlg = ${dialogJs};
+    window.__preCopyGridH = dlg?.querySelector('section')?.getBoundingClientRect().height;
     const b = dlg?.querySelector('button[aria-label="複製觸發詞：hero_style"]');
     if (!b) return false;
     b.click();
@@ -200,10 +201,10 @@ try {
   })()`);
   const feedback = await app.poll(
     "trigger copy feedback",
-    `(() => { const d = ${dialogJs}; const e = d?.querySelector('[role=status],[role=alert]'); return e ? e.textContent.trim() : null; })()`,
+    `(() => { const d = ${dialogJs}; const e = d?.querySelector('[role=status],[role=alert]'); return e && e.textContent.trim() && d.querySelector('section').getBoundingClientRect().height === window.__preCopyGridH ? e.textContent.trim() : null; })()`,
     4000,
   );
-  app.check("copy trigger gives copied/error feedback", /已複製|複製失敗|Failed/.test(feedback), feedback);
+  app.check("copy trigger gives feedback without resizing card grid", /已複製|複製失敗|Failed/.test(feedback), feedback);
 
   // 7. Favorite toggle writes config (soft_light_ilxl becomes favorite).
   await app.exec(`(() => {

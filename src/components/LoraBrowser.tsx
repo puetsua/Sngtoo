@@ -235,7 +235,7 @@ export function LoraBrowser({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4 backdrop-blur-xs" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={t.loraBrowser} className="flex h-[86vh] max-h-[840px] w-full max-w-[1220px] flex-col overflow-hidden rounded-overlay border border-line-subtle bg-raised shadow-2xl" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label={t.loraBrowser} className="relative flex h-[86vh] max-h-[840px] w-full max-w-[1220px] flex-col overflow-hidden rounded-overlay border border-line-subtle bg-raised shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex shrink-0 items-center gap-2 border-b border-line-subtle px-4 py-2.5">
           <button type="button" onClick={() => { const next = !leftOpen; setLeftOpen(next); onPanelPrefsChange?.(next, rightOpen); }} title={t.loraShowLeft} aria-label={t.loraShowLeft} className={ICON_BTN}>
             {leftOpen ? <PanelLeftClose aria-hidden="true" className="h-icon-md w-icon-md" /> : <PanelLeftOpen aria-hidden="true" className="h-icon-md w-icon-md" />}
@@ -439,13 +439,14 @@ export function LoraBrowser({
           )}
         </div>
 
-        {feedback && (
-          <div className="flex shrink-0 items-center border-t border-line-subtle bg-sunken px-3 py-2">
-            <span role={feedback.kind === "error" ? "alert" : "status"} className={`block break-words text-2xs ${feedback.kind === "error" ? "text-fg-danger" : "text-fg-success"}`}>
-              {feedback.text}
-            </span>
+        <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-20 flex justify-start">
+          <div
+            role={feedback ? (feedback.kind === "error" ? "alert" : "status") : undefined}
+            className={`max-w-full break-words rounded-control border px-2.5 py-1 text-2xs shadow-lg transition-opacity ${feedback ? "opacity-100" : "opacity-0"} ${feedback?.kind === "error" ? "border-line-danger bg-sunken text-fg-danger" : "border-line-control bg-sunken text-fg-success"}`}
+          >
+            {feedback?.text ?? ""}
           </div>
-        )}
+        </div>
       </div>
     </div>
   );
