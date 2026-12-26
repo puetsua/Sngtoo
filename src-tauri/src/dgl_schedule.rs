@@ -42,7 +42,7 @@ fn strip_data_url_b64(raw: &str) -> Result<String, String> {
     Ok(b64.to_string())
 }
 
-fn resolve_slot_file(
+pub(crate) fn resolve_slot_file(
     raw: &str,
     files: &[Value],
     model_dirs: &[String],
@@ -705,6 +705,9 @@ pub async fn submit_generation_job(
     req: &GenerateRequest,
     actual_seed: i64,
 ) -> Result<Value, String> {
+    let mut remapped_req = req.clone();
+    remapped_req.loras = crate::lora_remap::prepare_loras_for_target_async(cfg, &req.recipe, &req.model_slots, &req.loras).await?;
+    let req = &remapped_req;
     let pos_expanded = crate::prompt_schedule::expand_wildcards(&req.prompt, actual_seed);
     let neg_expanded = crate::prompt_schedule::expand_wildcards(&req.negative_prompt, actual_seed);
     let pos_stages = expand_prompt_stages(&pos_expanded, req.steps);

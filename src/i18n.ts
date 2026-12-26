@@ -135,6 +135,7 @@ const MESSAGES = {
   loraRescan: ["Rescan LoRA folder", "重新掃描 LoRA 目錄", "LoRA フォルダーを再スキャン"],
   loraDetails: ["Details", "詳情", "詳細"],
   loraCompatible: ["Compatible", "相容", "互換"],
+  loraCompatibleRemap: ["Auto-remapped", "自動轉換", "自動変換"],
   loraIncompatible: ["Incompatible", "不相容", "非互換"],
   loraIncompatibleHint: ["This LoRA is not compatible with the current model", "此 LoRA 與目前模型不相容", "この LoRA は現在のモデルと互換性がありません"],
   loraTriggerCopied: ["Copied: {text}", "已複製：{text}", "コピーしました：{text}"],

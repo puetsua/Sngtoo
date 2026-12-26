@@ -10,8 +10,8 @@ import { civitaiImageUrl, clearCivitaiCache, fetchCivitaiInfo, getCachedCivitai 
 
 const ICON_BTN = "ds-focus-ring grid h-control-md w-control-md shrink-0 place-items-center rounded-control text-fg-muted transition hover:bg-state-hover hover:text-fg-strong disabled:opacity-50";
 const HUE_PAIRS: [number, number][] = [[265, 330], [330, 45], [215, 215], [200, 290], [220, 220], [32, 48], [240, 320], [198, 45], [5, 42], [340, 48], [28, 35], [160, 155]];
-const BASE_TAG: Record<string, string> = { anima: "text-fg-success", illustrious: "text-fg-accent", sdxl: "text-fg-info", sd1: "text-fg-warning" };
-const BASE_NAME: Record<string, string> = { anima: "Anima", illustrious: "IllustriousXL", sdxl: "SDXL", sd1: "SD 1.5" };
+const BASE_TAG: Record<string, string> = { anima: "text-fg-success", anima29: "text-fg-accent", illustrious: "text-fg-accent", sdxl: "text-fg-info", sd1: "text-fg-warning" };
+const BASE_NAME: Record<string, string> = { anima: "Anima 1.0", anima29: "Anima 2.9B", illustrious: "IllustriousXL", sdxl: "SDXL", sd1: "SD 1.5" };
 
 function gradientFor(name: string): string {
   let h = 0;
@@ -22,6 +22,7 @@ function gradientFor(name: string): string {
 
 const formatBytes = (b: number) => (!b || b <= 0 ? "—" : b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(2)} GB` : `${(b / 1024 ** 2).toFixed(b >= 100 * 1024 ** 2 ? 0 : 1)} MB`);
 const baseLabel = (base: string, t: TranslationDict) => BASE_NAME[base] ?? t.loraBaseUnknown;
+const loraLayoutKey = (e: LoraIndexEntry) => (e.baseModel === "anima" ? (e.animaLayout === "anima29" ? "anima29" : "anima") : e.baseModel);
 const loraCacheKey = (e: LoraIndexEntry) => `${e.path}|${e.modifiedTs}:${e.sizeBytes}`;
 
 const thumbCache = new Map<string, string | null>();
@@ -104,12 +105,12 @@ function LoraThumb({
 }
 
 export function LoraBrowser({
-  t, entries, loading, error, scannedAt, currentFamily, currentModelLabel, civitaiEnabled = false,
+  t, entries, loading, error, scannedAt, currentFamily, currentAnimaLayout, currentModelLabel, civitaiEnabled = false,
   selectedLoras, leftOpenDefault = true, rightOpenDefault = true, onPanelPrefsChange,
   onToggle, onCoverChange, onFavoriteChange, onRefresh, onClose,
 }: {
   t: TranslationDict; entries: LoraIndexEntry[]; loading: boolean; error: string | null; scannedAt?: string;
-  currentFamily?: string; currentModelLabel?: string; civitaiEnabled?: boolean; selectedLoras: LoraSelection[];
+  currentFamily?: string; currentAnimaLayout?: string; currentModelLabel?: string; civitaiEnabled?: boolean; selectedLoras: LoraSelection[];
   leftOpenDefault?: boolean; rightOpenDefault?: boolean; onPanelPrefsChange?: (leftOpen: boolean, rightOpen: boolean) => void;
   onToggle: (path: string) => void; onCoverChange: (path: string, coverPath: string | null) => Promise<void>;
   onFavoriteChange: (path: string, favorite: boolean) => void; onRefresh: () => void; onClose: () => void;
@@ -181,9 +182,9 @@ export function LoraBrowser({
     return entries.filter((e) => (
       (!favOnly || e.favorite) &&
       (!recentOnly || Boolean(e.lastUsed)) &&
-      (baseFilter === "all" || e.baseModel === baseFilter) &&
+      (baseFilter === "all" || loraLayoutKey(e) === baseFilter) &&
       (folderFilter === "all" || (e.folder.split("/")[0] || "") === folderFilter) &&
-      (!(matchOnly && canMatchFamily) || loraCompatStatus(e.baseModel, currentFamily) === "ok") &&
+      (!(matchOnly && canMatchFamily) || loraCompatStatus(e.baseModel, currentFamily, e.animaLayout, currentAnimaLayout) === "ok") &&
       (!q || `${e.name} ${e.folder} ${e.relativePath} ${e.triggers.join(" ")}`.toLowerCase().includes(q))
     )).sort((a, b) =>
       Number(a.missing) - Number(b.missing) ||
@@ -192,7 +193,7 @@ export function LoraBrowser({
         : sort === "modified" ? b.modifiedTs - a.modifiedTs
         : (b.lastUsed ?? 0) - (a.lastUsed ?? 0) || a.name.localeCompare(b.name))
     );
-  }, [entries, query, favOnly, recentOnly, baseFilter, folderFilter, matchOnly, canMatchFamily, currentFamily, sort]);
+  }, [entries, query, favOnly, recentOnly, baseFilter, folderFilter, matchOnly, canMatchFamily, currentFamily, currentAnimaLayout, sort]);
 
   const folders = useMemo(() => {
     const m = new Map<string, number>();
@@ -202,7 +203,7 @@ export function LoraBrowser({
 
   const baseCounts = useMemo(() => {
     const m = new Map<string, number>();
-    for (const e of entries) if (!e.missing) m.set(e.baseModel, (m.get(e.baseModel) ?? 0) + 1);
+    for (const e of entries) if (!e.missing) { const k = loraLayoutKey(e); m.set(k, (m.get(k) ?? 0) + 1); }
     return m;
   }, [entries]);
 
@@ -211,7 +212,7 @@ export function LoraBrowser({
   const activeCivitai = useCivitaiInfo(activeEntry?.path ?? "", civitaiEnabled && !!activeEntry && !activeEntry.missing, activeEntry ? loraCacheKey(activeEntry) : "");
   const detailTriggers = activeEntry ? (activeEntry.triggers.length > 0 ? activeEntry.triggers : activeCivitai?.trainedWords ?? []) : [];
   const handleCardClick = (entry: LoraIndexEntry) => { setDetailPath(entry.path); if (!entry.missing) toggleStaged(entry.path); };
-  const activeIncompatible = Boolean(activeEntry && !activeEntry.missing && loraCompatStatus(activeEntry.baseModel, currentFamily) === "bad");
+  const activeIncompatible = Boolean(activeEntry && !activeEntry.missing && loraCompatStatus(activeEntry.baseModel, currentFamily, activeEntry.animaLayout, currentAnimaLayout) === "bad");
 
   const chooseCover = async () => {
     if (!activeEntry || activeEntry.missing || coverBusy) return;
@@ -295,7 +296,7 @@ export function LoraBrowser({
               <div>
                 <div className="mb-1 text-2xs font-medium tracking-wider text-fg-subtle uppercase">{t.loraBaseModel}</div>
                 <FilterItem active={baseFilter === "all"} label={t.all} onClick={() => setBaseFilter("all")} />
-                {["anima", "illustrious", "sdxl", "sd1", "unknown"].map((b) => (
+                {["anima", "anima29", "illustrious", "sdxl", "sd1", "unknown"].map((b) => (
                   <FilterItem key={b} active={baseFilter === b} label={baseLabel(b, t)} count={baseCounts.get(b) ?? 0} onClick={() => setBaseFilter(b)} />
                 ))}
               </div>
@@ -347,7 +348,7 @@ export function LoraBrowser({
                 <div className={view === "grid" ? "grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-2" : "flex flex-col gap-1"}>
                   {filtered.map((entry) => (
                     <LoraItem
-                      key={entry.path} view={view} entry={entry} t={t} civitaiEnabled={civitaiEnabled} currentFamily={currentFamily}
+                      key={entry.path} view={view} entry={entry} t={t} civitaiEnabled={civitaiEnabled} currentFamily={currentFamily} currentAnimaLayout={currentAnimaLayout}
                       cacheRev={coverRev} selected={Boolean(selectedMap.get(entry.path))} active={activeEntry?.path === entry.path}
                       onCardClick={() => handleCardClick(entry)} onStar={() => onFavoriteChange(entry.path, !entry.favorite)}
                       onCopyTrigger={(tr) => void copyTrigger(tr)}
@@ -401,14 +402,15 @@ export function LoraBrowser({
                   )}
                   {activeEntry.missing && <div className="rounded-control border border-line-danger bg-danger-soft px-2 py-1.5 text-2xs text-fg-danger">⚠ {t.loraMissingHint}</div>}
                   <div className="space-y-1 text-2xs">
-                    <DetailRow label={t.loraBaseModel} value={<span className={BASE_TAG[activeEntry.baseModel] ?? "text-fg"}>{baseLabel(activeEntry.baseModel, t)}</span>} />
+                    <DetailRow label={t.loraBaseModel} value={<span className={BASE_TAG[loraLayoutKey(activeEntry)] ?? "text-fg"}>{baseLabel(loraLayoutKey(activeEntry), t)}</span>} />
                     {currentFamily && (() => {
-                      const c = loraCompatStatus(activeEntry.baseModel, currentFamily);
+                      const c = loraCompatStatus(activeEntry.baseModel, currentFamily, activeEntry.animaLayout, currentAnimaLayout);
+                      const autoRemap = c === "ok" && activeEntry.baseModel === "anima" && loraLayoutKey(activeEntry) === "anima" && currentAnimaLayout === "anima29";
                       return (
                         <DetailRow
                           label={currentModelLabel ?? t.loraMatchCurrent}
                           value={c === "none" || activeEntry.missing ? <span className="text-fg-subtle">—</span>
-                            : c === "ok" ? <span className="text-fg-success">✓ {t.loraCompatible}</span>
+                            : c === "ok" ? <span className="text-fg-success">✓ {autoRemap ? t.loraCompatibleRemap : t.loraCompatible}</span>
                             : <span className="text-fg-danger">✕ {t.loraIncompatible}</span>}
                         />
                       );
@@ -489,12 +491,12 @@ function FilterItem({ active, label, count, onClick }: { active: boolean; label:
 }
 
 function LoraItem({
-  view, entry, t, civitaiEnabled, currentFamily, cacheRev, selected, active, onCardClick, onStar, onCopyTrigger,
+  view, entry, t, civitaiEnabled, currentFamily, currentAnimaLayout, cacheRev, selected, active, onCardClick, onStar, onCopyTrigger,
 }: {
-  view: "grid" | "list"; entry: LoraIndexEntry; t: TranslationDict; civitaiEnabled: boolean; currentFamily?: string; cacheRev: number;
+  view: "grid" | "list"; entry: LoraIndexEntry; t: TranslationDict; civitaiEnabled: boolean; currentFamily?: string; currentAnimaLayout?: string; cacheRev: number;
   selected: boolean; active: boolean; onCardClick: () => void; onStar: () => void; onCopyTrigger: (trigger: string) => void;
 }) {
-  const incompatible = !entry.missing && loraCompatStatus(entry.baseModel, currentFamily) === "bad";
+  const incompatible = !entry.missing && loraCompatStatus(entry.baseModel, currentFamily, entry.animaLayout, currentAnimaLayout) === "bad";
   const star = (
     <button type="button" onClick={(e) => { e.stopPropagation(); onStar(); }} aria-label={t.loraFavorites} title={entry.favorite ? "★" : "☆"}
       className={`ds-focus-ring pointer-events-auto absolute top-1.5 right-1.5 z-10 grid h-control-sm w-control-sm place-items-center rounded-control bg-scrim backdrop-blur-sm hover:bg-canvas ${entry.favorite ? "text-fg-warning" : "text-fg"}`}
@@ -502,8 +504,9 @@ function LoraItem({
       <Star aria-hidden="true" className="h-icon-sm w-icon-sm" fill={entry.favorite ? "currentColor" : "none"} />
     </button>
   );
-  const tagCls = entry.missing ? "text-fg-danger" : BASE_TAG[entry.baseModel] ?? "text-fg";
-  const tagText = entry.missing ? t.loraMissing : baseLabel(entry.baseModel, t);
+  const tagKey = loraLayoutKey(entry);
+  const tagCls = entry.missing ? "text-fg-danger" : BASE_TAG[tagKey] ?? "text-fg";
+  const tagText = entry.missing ? t.loraMissing : baseLabel(tagKey, t);
   const shellCls = `group relative rounded-card border transition ${view === "grid" ? "p-1" : "flex items-center gap-3 p-1.5"} ${
     selected ? "border-line-accent bg-accent-soft ring-2 ring-focus-ring" : "border-transparent bg-surface hover:bg-state-hover"
   } ${active && !selected ? "ring-1 ring-line-strong" : ""} ${entry.missing ? "opacity-80" : ""}`;
