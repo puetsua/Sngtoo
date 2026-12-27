@@ -413,7 +413,7 @@ const MESSAGES = {
   restartLater: ["Save only", "稍後重啟", "後で再起動"],
   restartNow: ["Restart now", "立即重啟", "今すぐ再起動"],
   aboutTagline: ["Local desktop studio for stable-diffusion.cpp", "stable-diffusion.cpp 本機繪圖工作站", "stable-diffusion.cpp ローカル描画スタジオ"],
-  languageLabel: ["Language / 語言 / 言語", "介面語言", "表示言語"],
+  languageLabel: ["Language", "介面語言", "表示言語"],
   uiScaleLabel: ["Text size", "文字大小", "文字サイズ"],
   modelDirsLabel: ["Model Directories", "模型資料夾", "モデルフォルダ"],
   modelSelectLabel: ["Select model", "選擇模型", "モデルを選択"],

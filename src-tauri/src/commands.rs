@@ -9,7 +9,7 @@ use crate::pipeline::{
     GalleryItem, GenerateRequest, GenerationMeta, LoraSelection, PromptLayer, RefineParams,
 };
 use crate::project::{
-    find_launch_sngtoo_file, pick_sngtoo_dialog, read_session_document, read_sngtoo_document,
+    find_launch_sngtoo_file, pick_open_sngtoo_dialog, pick_sngtoo_dialog, read_session_document, read_sngtoo_document,
     sngtoo_file_stamp, write_session_document, write_sngtoo_document, SngtooFilePayload,
     SngtooFileStamp,
 };
@@ -727,8 +727,17 @@ async fn pick_sngtoo_path(window: tauri::Window, state: State<'_, AppState>, sav
 }
 
 #[tauri::command]
-pub async fn pick_sngtoo_open_path(window: tauri::Window, state: State<'_, AppState>, default_dir: Option<String>) -> Result<Option<String>, String> {
-    pick_sngtoo_path(window, state, false, None, default_dir).await
+pub async fn pick_sngtoo_open_path(window: tauri::Window, state: State<'_, AppState>, default_dir: Option<String>) -> Result<Vec<String>, String> {
+    let dir = match default_dir.filter(|d| !d.trim().is_empty()) {
+        Some(d) => Some(d),
+        None => Some(state.config.lock().await.output_dir.clone()),
+    };
+    #[cfg(windows)]
+    let hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let hwnd = 0isize;
+    tauri::async_runtime::spawn_blocking(move || pick_open_sngtoo_dialog(hwnd, dir))
+        .await.map_err(|e| format!("Dialog task failed: {e}"))?
 }
 
 #[tauri::command]

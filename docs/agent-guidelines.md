@@ -27,6 +27,7 @@ Before changing UI, read that document and run `npm run design:lint`. Do not dup
 
 ## Workflow
 
+- When asked to "rebuild dev app", build the release binary with `SNGTOO_DEV_BUILD=1` (`$env:SNGTOO_DEV_BUILD='1'; npx tauri build --no-bundle` in PowerShell) so `src-tauri/target/release/sngtoo.exe` (used by the **Sngtoo (Dev)** shortcut) reports `is_dev = true` and disables auto-updates. See [docs/development.md](development.md).
 - Before opening a PR, verify with `npx tsc --noEmit`, `npm run build`, `cargo check --manifest-path src-tauri/Cargo.toml`, and `npm run design:lint`.
 - Offline E2E (`npm run e2e:ci`) is manual before PRs because hosted Windows CI runners are headless (see [docs/e2e.md](docs/e2e.md)); live GPU generation E2E (`npm run e2e:generation`) stays manual too.
 - Do not commit generated files (`src-tauri/gen/schemas/*`), mockups, e2e artifacts, or `preview.png` unless asked.

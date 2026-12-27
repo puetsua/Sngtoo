@@ -6,6 +6,10 @@ import { flushSync } from "react-dom";
 import { Copy, GripVertical, Plus, Trash2 } from "lucide-react";
 import type { PromptLayer } from "../types";
 import { toggleLineComments } from "../utils/promptComments";
+import {
+  cutCurrentLine, deleteSelectedLines, duplicateSelectedLines,
+  getCurrentLineText, insertLineAbove, moveSelectedLines, selectCurrentLine,
+} from "../utils/promptEditing";
 import { createPromptLayer, layerSummary } from "../utils/promptLayers";
 import { adjustPromptWeight, PROMPT_WEIGHT_STEP } from "../utils/promptWeight";
 import type { ContextMenuItem } from "./ContextMenu";
@@ -168,8 +172,28 @@ export function PromptLayersEditor({
     };
     const clip = (fn: () => Promise<void>) => () => void fn().catch((err) => onFeedback?.(err instanceof Error ? err.message : String(err), true));
     onOpenContextMenu(x, y, [
-      { label: labels.cut, shortcut: "Ctrl+X", disabled: !hasSel, onSelect: clip(async () => { await navigator.clipboard.writeText(el.value.slice(s, e)); apply(el.value.slice(0, s) + el.value.slice(e), s); }) },
-      { label: labels.copy, shortcut: "Ctrl+C", disabled: !hasSel, onSelect: clip(async () => { await navigator.clipboard.writeText(el.value.slice(s, e)); requestAnimationFrame(() => { el.focus(); el.setSelectionRange(s, e); }); }) },
+      { label: labels.cut, shortcut: "Ctrl+X", disabled: !hasSel && !el.value.length, onSelect: clip(async () => {
+        if (hasSel) {
+          await navigator.clipboard.writeText(el.value.slice(s, e));
+          apply(el.value.slice(0, s) + el.value.slice(e), s);
+        } else {
+          const cut = cutCurrentLine(el.value, s);
+          if (!cut) return;
+          await navigator.clipboard.writeText(cut.text);
+          apply(cut.value, cut.cursor);
+        }
+      }) },
+      { label: labels.copy, shortcut: "Ctrl+C", disabled: !hasSel && !el.value.length, onSelect: clip(async () => {
+        if (hasSel) {
+          await navigator.clipboard.writeText(el.value.slice(s, e));
+          requestAnimationFrame(() => { el.focus(); el.setSelectionRange(s, e); });
+        } else {
+          const line = getCurrentLineText(el.value, s);
+          if (line === null) return;
+          await navigator.clipboard.writeText(line);
+          requestAnimationFrame(() => { el.focus(); el.setSelectionRange(s, e); });
+        }
+      }) },
       { label: labels.paste, shortcut: "Ctrl+V", onSelect: clip(async () => { const text = await navigator.clipboard.readText(); if (text) apply(el.value.slice(0, s) + text + el.value.slice(e), s + text.length); }) },
       { separator: true },
       { label: labels.selectAll, shortcut: "Ctrl+A", disabled: !el.value.length, onSelect: () => { el.focus(); el.select(); } },
@@ -301,10 +325,68 @@ export function PromptLayersEditor({
                     onChange={(e) => updateLayer(layer.id, { content: e.target.value })}
                     onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openTextareaMenu(layer, e.currentTarget, e.clientX, e.clientY); }}
                     onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing) return;
                       handleWeightKey(e, e.currentTarget.value, (content) => updateLayer(layer.id, { content }));
-                      if ((e.ctrlKey || e.metaKey) && e.key === "/") {
+                      const el = e.currentTarget;
+                      const mod = e.ctrlKey || e.metaKey;
+                      const key = e.key.toLowerCase();
+                      const applyEdit = (next: { value: string; selStart: number; selEnd: number } | null) => {
+                        if (!next) return false;
                         e.preventDefault();
-                        const el = e.currentTarget, n = toggleLineComments(layer.content, el.selectionStart, el.selectionEnd);
+                        flushSync(() => updateLayer(layer.id, { content: next.value }));
+                        el.setSelectionRange(next.selStart, next.selEnd);
+                        return true;
+                      };
+
+                      // Ctrl+X (no selection): cut current line
+                      if (mod && !e.shiftKey && !e.altKey && key === "x" && el.selectionStart === el.selectionEnd) {
+                        const cut = cutCurrentLine(el.value, el.selectionStart);
+                        if (!cut) return;
+                        e.preventDefault();
+                        void navigator.clipboard.writeText(cut.text).then(() => {
+                          flushSync(() => updateLayer(layer.id, { content: cut.value }));
+                          el.setSelectionRange(cut.cursor, cut.cursor);
+                        }).catch((err) => onFeedback?.(err instanceof Error ? err.message : String(err), true));
+                        return;
+                      }
+                      // Ctrl+C (no selection): copy current line
+                      if (mod && !e.shiftKey && !e.altKey && key === "c" && el.selectionStart === el.selectionEnd) {
+                        const line = getCurrentLineText(el.value, el.selectionStart);
+                        if (line === null) return;
+                        e.preventDefault();
+                        void navigator.clipboard.writeText(line).catch((err) => onFeedback?.(err instanceof Error ? err.message : String(err), true));
+                        return;
+                      }
+                      // Ctrl+Shift+K: delete line(s)
+                      if (mod && e.shiftKey && !e.altKey && key === "k") {
+                        applyEdit(deleteSelectedLines(el.value, el.selectionStart, el.selectionEnd));
+                        return;
+                      }
+                      // Ctrl+L: select current line (repeat to extend)
+                      if (mod && !e.shiftKey && !e.altKey && key === "l") {
+                        const sel = selectCurrentLine(el.value, el.selectionStart, el.selectionEnd);
+                        if (!sel) return;
+                        e.preventDefault();
+                        el.setSelectionRange(sel.selStart, sel.selEnd);
+                        return;
+                      }
+                      // Ctrl+Shift+Enter: insert blank line above
+                      if (mod && e.shiftKey && !e.altKey && e.key === "Enter") {
+                        applyEdit(insertLineAbove(el.value, el.selectionStart));
+                        return;
+                      }
+                      // Alt+Up / Alt+Down: move line(s); Shift+Alt+Up / Shift+Alt+Down: duplicate line(s)
+                      if (!mod && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+                        const dir: -1 | 1 = e.key === "ArrowUp" ? -1 : 1;
+                        applyEdit(e.shiftKey
+                          ? duplicateSelectedLines(el.value, el.selectionStart, el.selectionEnd, dir)
+                          : moveSelectedLines(el.value, el.selectionStart, el.selectionEnd, dir));
+                        return;
+                      }
+                      // Ctrl+/: toggle line comment
+                      if (mod && e.key === "/") {
+                        e.preventDefault();
+                        const n = toggleLineComments(layer.content, el.selectionStart, el.selectionEnd);
                         updateLayer(layer.id, { content: n.value });
                         requestAnimationFrame(() => el.setSelectionRange(n.selStart, n.selEnd));
                       }
