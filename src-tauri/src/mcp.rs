@@ -576,6 +576,7 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
                 o.model = existing.as_ref().and_then(|m| m.hand_fix.as_ref()?.model.clone()).or_else(|| installed_detailer_model(&cfg, "hand"));
                 o
             });
+            ensure_engine_ready_for_model(&ctx.engine, &cfg, &ctx.client, "none", &slots).await?;
             let out = run_refine_pipeline(&cfg, &base, &ctx.client, RefineParams {
                 file_path: Some(a.image_path), image_data_url: None, recipe, model_label, model_slots: slots,
                 prompt: a.prompt.or_else(|| existing.as_ref().map(|m| m.prompt.clone())).unwrap_or_else(|| "masterpiece, best quality, detailed".into()),

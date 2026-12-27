@@ -197,7 +197,10 @@ export function Tooltip({
         onMouseEnter={scheduleOpen}
         onMouseLeave={scheduleClose}
         onFocus={() => { cancelClose(); setOpen(true); }}
-        onBlur={hideNow}
+        onBlur={(e) => {
+          if (e.relatedTarget instanceof Node && bubbleRef.current?.contains(e.relatedTarget)) return;
+          hideNow();
+        }}
         className={`ds-focus-ring cursor-help rounded-chip decoration-line-control decoration-dotted underline-offset-4 transition-colors hover:text-fg-strong hover:underline focus-visible:text-fg-strong focus-visible:underline ${open ? "text-fg-strong underline" : ""} ${className}`}
       >
         {children}
@@ -207,8 +210,13 @@ export function Tooltip({
           ref={bubbleRef}
           id={tooltipId}
           role="tooltip"
+          tabIndex={-1}
           onMouseEnter={cancelClose}
           onMouseLeave={scheduleClose}
+          onBlur={(e) => {
+            if (e.relatedTarget instanceof Node && (triggerRef.current?.contains(e.relatedTarget) || bubbleRef.current?.contains(e.relatedTarget))) return;
+            hideNow();
+          }}
           style={{
             top: coords?.top ?? -9999,
             left: coords?.left ?? -9999,

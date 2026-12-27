@@ -531,8 +531,9 @@ pub async fn detect_detailer_crops_cmd(state: State<'_, AppState>, req: DetectDe
 
 #[tauri::command]
 pub async fn refine_image(app: AppHandle, state: State<'_, AppState>, req: RefineRequest) -> Result<RefineResponse, String> {
-    let base = engine_base_url(&state).await?;
     let cfg = state.config.lock().await.clone();
+    ensure_engine_ready_for_model(&state.engine, &cfg, &state.client, "none", &req.model_slots).await?;
+    let base = engine_base_url(&state).await?;
     let progress_path = req.file_path.clone().unwrap_or_default();
     let on_progress = |mut p: DetailerCropProgress| {
         p.file_path = progress_path.clone();

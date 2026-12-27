@@ -2901,7 +2901,7 @@ export default function App() {
                       const isLandscape = width > height;
                       return (
                         <div className="space-y-2">
-                          <label className="block text-sm font-medium tracking-wide text-fg-muted uppercase"><Tooltip content={t.fieldHintAspectAndSize}>{t.aspectAndSize}</Tooltip></label>
+                          <FieldTitle tooltip={t.fieldHintAspectAndSize} className="block text-sm font-medium tracking-wide text-fg-muted uppercase">{t.aspectAndSize}</FieldTitle>
                           <div className="grid grid-cols-5 gap-1">
                             {SIZE_PRESETS.map((p) => {
                               const pw = isLandscape ? p.h : p.w;

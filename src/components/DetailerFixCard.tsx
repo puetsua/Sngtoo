@@ -40,13 +40,13 @@ export function DetailerFixCard({
 
   return (
     <div className={`rounded-card border p-3 transition ${active ? "border-line-accent bg-accent-subtle" : "border-line-subtle bg-sunken"}`}>
-      <label className="flex cursor-pointer items-center justify-between">
+      <div className="flex items-center justify-between">
         <span className="flex items-center gap-2 text-xs font-medium text-fg-strong">
           <Icon aria-hidden="true" className={`h-icon-sm w-icon-sm ${toneIcon}`} />
           <Tooltip content={isFace ? t.fieldHintFaceFix : t.fieldHintHandFix}>{title}</Tooltip>
         </span>
         <Switch checked={active} onChange={(enabled) => onPatch({ enabled })} label={title} disabled={!hasModels} />
-      </label>
+      </div>
 
       {hasModels ? (
         <select

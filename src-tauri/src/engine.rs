@@ -193,15 +193,27 @@ pub async fn start_engine(
 }
 
 fn normalize_model_ref(value: &str) -> String {
-    value.trim().replace('\\', "/")
+    let norm = value.trim().replace('\\', "/");
+    #[cfg(windows)]
+    {
+        return norm.to_ascii_lowercase();
+    }
+    #[cfg(not(windows))]
+    {
+        norm
+    }
+}
+
+fn non_empty_str(s: &str) -> Option<&str> {
+    let trimmed = s.trim();
+    if trimmed.is_empty() { None } else { Some(trimmed) }
 }
 
 fn primary_base_model_key<'a>(slots: &'a HashMap<String, String>) -> Option<&'a str> {
     slots
         .get("diffusion_model")
-        .or_else(|| slots.get("model"))
-        .map(String::as_str)
-        .filter(|s| !s.trim().is_empty())
+        .and_then(|s| non_empty_str(s))
+        .or_else(|| slots.get("model").and_then(|s| non_empty_str(s)))
 }
 
 fn should_unload_for_model_switch(status: &serde_json::Value, requested_slots: &HashMap<String, String>) -> bool {
@@ -209,16 +221,22 @@ fn should_unload_for_model_switch(status: &serde_json::Value, requested_slots: &
     if state == "empty" {
         return false;
     }
-    let loaded = status
-        .get("models")
-        .and_then(|m| m.get("diffusion_model").or_else(|| m.get("model")))
-        .and_then(serde_json::Value::as_str)
-        .filter(|s| !s.trim().is_empty());
+    let loaded = status.get("models").and_then(|m| {
+        m.get("diffusion_model")
+            .and_then(serde_json::Value::as_str)
+            .and_then(non_empty_str)
+            .or_else(|| m.get("model").and_then(serde_json::Value::as_str).and_then(non_empty_str))
+    });
     let requested = primary_base_model_key(requested_slots);
     match (loaded, requested) {
         (Some(l), Some(r)) => normalize_model_ref(l) != normalize_model_ref(r),
         _ => false,
     }
+}
+
+fn model_switch_lock() -> &'static Mutex<()> {
+    static LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
 }
 
 pub async fn ensure_engine_ready_for_model(
@@ -228,6 +246,7 @@ pub async fn ensure_engine_ready_for_model(
     requested_mode: &str,
     requested_slots: &HashMap<String, String>,
 ) -> Result<(), String> {
+    let _switch_guard = model_switch_lock().lock().await;
     let target = normalize_circular_mode(requested_mode);
     for _ in 0..120 {
         let (state_str, mode) = {
@@ -426,5 +445,16 @@ mod model_switch_tests {
         let req_other_diff = slots(&[("diffusion_model", "diffusion_models/qwen.safetensors")]);
         assert!(!should_unload_for_model_switch(&loaded_diff, &req_same_diff));
         assert!(should_unload_for_model_switch(&loaded_diff, &req_other_diff));
+
+        // Empty diffusion_model must fall back to model instead of returning None.
+        let loaded_empty_diff = json!({ "state": "loaded", "models": { "diffusion_model": "", "model": "checkpoints/model_a.safetensors" } });
+        let req_empty_diff_b = slots(&[("diffusion_model", "  "), ("model", "checkpoints/model_b.safetensors")]);
+        assert!(should_unload_for_model_switch(&loaded_empty_diff, &req_empty_diff_b));
+
+        #[cfg(windows)]
+        {
+            let loaded_upper = json!({ "state": "loaded", "models": { "model": "Checkpoints\\Model_A.safetensors" } });
+            assert!(!should_unload_for_model_switch(&loaded_upper, &req_a));
+        }
     }
 }
