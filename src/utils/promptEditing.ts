@@ -72,7 +72,11 @@ export function moveSelectedLines(value: string, selStart: number, selEnd: numbe
   const nextLine = value.slice(end + 1, nextEnd);
   const nextValue = value.slice(0, start) + nextLine + "\n" + block + value.slice(nextEnd);
   const delta = nextLine.length + 1;
-  return { value: nextValue, selStart: selStart + delta, selEnd: selEnd + delta };
+  return {
+    value: nextValue,
+    selStart: Math.min(selStart + delta, nextValue.length),
+    selEnd: Math.min(selEnd + delta, nextValue.length),
+  };
 }
 
 /** VS Code-style Shift+Alt+ArrowUp / Shift+Alt+ArrowDown: duplicate selected lines above or below. */

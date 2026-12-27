@@ -713,7 +713,11 @@ pub async fn reveal_file(file_path: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn get_launch_file() -> Result<Option<String>, String> { Ok(find_launch_sngtoo_file()) }
 
-async fn pick_sngtoo_path(window: tauri::Window, state: State<'_, AppState>, save: bool, default_name: Option<String>, default_dir: Option<String>) -> Result<Option<String>, String> {
+async fn resolve_sngtoo_dialog_ctx(
+    window: tauri::Window,
+    state: State<'_, AppState>,
+    default_dir: Option<String>,
+) -> (isize, Option<String>) {
     let dir = match default_dir.filter(|d| !d.trim().is_empty()) {
         Some(d) => Some(d),
         None => Some(state.config.lock().await.output_dir.clone()),
@@ -722,20 +726,18 @@ async fn pick_sngtoo_path(window: tauri::Window, state: State<'_, AppState>, sav
     let hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
     #[cfg(not(windows))]
     let hwnd = 0isize;
+    (hwnd, dir)
+}
+
+async fn pick_sngtoo_path(window: tauri::Window, state: State<'_, AppState>, save: bool, default_name: Option<String>, default_dir: Option<String>) -> Result<Option<String>, String> {
+    let (hwnd, dir) = resolve_sngtoo_dialog_ctx(window, state, default_dir).await;
     tauri::async_runtime::spawn_blocking(move || pick_sngtoo_dialog(hwnd, save, default_name, dir))
         .await.map_err(|e| format!("Dialog task failed: {e}"))?
 }
 
 #[tauri::command]
 pub async fn pick_sngtoo_open_path(window: tauri::Window, state: State<'_, AppState>, default_dir: Option<String>) -> Result<Vec<String>, String> {
-    let dir = match default_dir.filter(|d| !d.trim().is_empty()) {
-        Some(d) => Some(d),
-        None => Some(state.config.lock().await.output_dir.clone()),
-    };
-    #[cfg(windows)]
-    let hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
-    #[cfg(not(windows))]
-    let hwnd = 0isize;
+    let (hwnd, dir) = resolve_sngtoo_dialog_ctx(window, state, default_dir).await;
     tauri::async_runtime::spawn_blocking(move || pick_open_sngtoo_dialog(hwnd, dir))
         .await.map_err(|e| format!("Dialog task failed: {e}"))?
 }

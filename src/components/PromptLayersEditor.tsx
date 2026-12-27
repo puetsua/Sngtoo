@@ -172,17 +172,13 @@ export function PromptLayersEditor({
     };
     const clip = (fn: () => Promise<void>) => () => void fn().catch((err) => onFeedback?.(err instanceof Error ? err.message : String(err), true));
     onOpenContextMenu(x, y, [
-      { label: labels.cut, shortcut: "Ctrl+X", disabled: !hasSel && !el.value.length, onSelect: clip(async () => {
-        if (hasSel) {
-          await navigator.clipboard.writeText(el.value.slice(s, e));
-          apply(el.value.slice(0, s) + el.value.slice(e), s);
-        } else {
-          const cut = cutCurrentLine(el.value, s);
-          if (!cut) return;
-          await navigator.clipboard.writeText(cut.text);
-          apply(cut.value, cut.cursor);
-        }
-      }) },
+      { label: labels.cut, shortcut: "Ctrl+X", disabled: !hasSel && !el.value.length, onSelect: () => {
+        const text = hasSel ? el.value.slice(s, e) : cutCurrentLine(el.value, s)?.text;
+        const cut = hasSel ? { value: el.value.slice(0, s) + el.value.slice(e), cursor: s } : cutCurrentLine(el.value, s);
+        if (text === undefined || !cut) return;
+        apply(cut.value, cut.cursor);
+        void navigator.clipboard.writeText(text).catch((err) => onFeedback?.(err instanceof Error ? err.message : String(err), true));
+      } },
       { label: labels.copy, shortcut: "Ctrl+C", disabled: !hasSel && !el.value.length, onSelect: clip(async () => {
         if (hasSel) {
           await navigator.clipboard.writeText(el.value.slice(s, e));
@@ -343,10 +339,9 @@ export function PromptLayersEditor({
                         const cut = cutCurrentLine(el.value, el.selectionStart);
                         if (!cut) return;
                         e.preventDefault();
-                        void navigator.clipboard.writeText(cut.text).then(() => {
-                          flushSync(() => updateLayer(layer.id, { content: cut.value }));
-                          el.setSelectionRange(cut.cursor, cut.cursor);
-                        }).catch((err) => onFeedback?.(err instanceof Error ? err.message : String(err), true));
+                        flushSync(() => updateLayer(layer.id, { content: cut.value }));
+                        el.setSelectionRange(cut.cursor, cut.cursor);
+                        void navigator.clipboard.writeText(cut.text).catch((err) => onFeedback?.(err instanceof Error ? err.message : String(err), true));
                         return;
                       }
                       // Ctrl+C (no selection): copy current line
