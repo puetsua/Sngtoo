@@ -103,6 +103,7 @@ export interface AppConfig {
   clipOnCpu: boolean;
   flashAttn: boolean;
   vaeTiling?: boolean;
+  unloadOnModelSwitch?: boolean;
   loraFavorites?: string[];
   loraRecent?: LoraRecentEntry[];
   loraCovers?: Record<string, string>;

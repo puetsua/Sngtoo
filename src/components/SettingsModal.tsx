@@ -379,6 +379,13 @@ export function SettingsModal({
                     </div>
                   );
                 })}
+                <div onClick={() => setDraft({ ...draft, unloadOnModelSwitch: !(draft.unloadOnModelSwitch ?? true) })} className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition hover:bg-state-hover">
+                  <div className="min-w-0">
+                    <div className="text-sm text-fg">{t.unloadOnModelSwitch}</div>
+                    <div className="mt-0.5 text-xs text-fg-subtle">{t.unloadOnModelSwitchHint}</div>
+                  </div>
+                  <div onClick={(e) => e.stopPropagation()}><Switch checked={draft.unloadOnModelSwitch ?? true} onChange={(v) => setDraft({ ...draft, unloadOnModelSwitch: v })} label={t.unloadOnModelSwitch} /></div>
+                </div>
               </Section>
               <Section title={t.settingsAdvancedEngine}>
                 <div className="grid grid-cols-3 gap-3">

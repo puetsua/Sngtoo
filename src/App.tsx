@@ -24,7 +24,7 @@ import { GalleryMasonry } from "./components/GalleryMasonry";
 import { ImageLightbox } from "./components/ImageLightbox";
 import { McpModal } from "./components/McpModal";
 import { Switch } from "./components/Switch";
-import { DraftNumberInput, EditableNumber, ModalShell, SliderField } from "./components/ui";
+import { DraftNumberInput, EditableNumber, FieldTitle, ModalShell, SliderField, Tooltip } from "./components/ui";
 import { bboxFalloffEdges, CROP_GLOW_FACE, CROP_GLOW_HAND } from "./utils/canvasUtils";
 import { LoraBrowser } from "./components/LoraBrowser";
 import { WelcomeScreen } from "./components/WelcomeScreen";
@@ -2761,11 +2761,11 @@ export default function App() {
                       <div className="space-y-2.5">
                         <div className={`rounded-card border p-2.5 transition ${useInitImage ? "border-line-info bg-info-soft" : "border-line-subtle bg-sunken"}`}>
                           <div className="flex items-center justify-between gap-2">
-                            <span className="flex items-center gap-1.5 text-xs font-medium text-fg-strong"><ImageIcon aria-hidden="true" className="h-icon-sm w-icon-sm text-fg-info" />{t.img2imgInitToggle}</span>
+                            <span className="flex items-center gap-1.5 text-xs font-medium text-fg-strong"><ImageIcon aria-hidden="true" className="h-icon-sm w-icon-sm text-fg-info" /><Tooltip content={t.img2imgInitHint}>{t.img2imgInitToggle}</Tooltip></span>
                             <Switch size="sm" checked={useInitImage} onChange={setUseInitImage} label={t.img2imgInitToggle} />
                           </div>
                           {useInitImage ? (
-                            <SliderField label={t.strength} valueText={strength.toFixed(2)} value={strength} min={0.05} max={1} editMin={0} editMax={1} step={0.05} onChange={setStrength} className="mt-2.5 border-t border-line-subtle pt-2" />
+                            <SliderField label={t.strength} tooltip={t.fieldHintStrength} valueText={strength.toFixed(2)} value={strength} min={0.05} max={1} editMin={0} editMax={1} step={0.05} onChange={setStrength} className="mt-2.5 border-t border-line-subtle pt-2" />
                           ) : <p className="mt-1.5 text-xs text-fg-subtle">{t.img2imgInitHint}</p>}
                         </div>
 
@@ -2790,7 +2790,7 @@ export default function App() {
                               ) : (
                                 <>
                                   <div>
-                                    <span className="mb-1 block text-sm text-fg-muted">{t.controlNetModel}</span>
+                                    <FieldTitle tooltip={t.fieldHintControlNetModel} className="mb-1 block text-sm text-fg-muted">{t.controlNetModel}</FieldTitle>
                                     <select aria-label={t.controlNetModel} value={controlNetId} className={SELECT_FIELD} onChange={(e) => {
                                       const id = e.target.value; setControlNetId(id);
                                       const opt = parsedCatalog.controlNets.find((c) => c.id === id);
@@ -2801,13 +2801,13 @@ export default function App() {
                                   </div>
                                   <div className="grid grid-cols-2 gap-2">
                                     <div>
-                                      <span className="mb-1 block text-sm text-fg-muted">{t.controlNetType}</span>
+                                      <FieldTitle tooltip={t.fieldHintControlNetType} className="mb-1 block text-sm text-fg-muted">{t.controlNetType}</FieldTitle>
                                       <select aria-label={t.controlNetType} value={controlType} onChange={(e) => setControlType(e.target.value)} className={SELECT_FIELD}>
                                         {CONTROL_TYPES.map((ct) => <option key={ct.id} value={ct.id}>{ct.label}</option>)}
                                       </select>
                                     </div>
                                     <div>
-                                      <span className="mb-1 block text-sm text-fg-muted">{t.controlNetPreprocessor}</span>
+                                      <FieldTitle tooltip={t.fieldHintControlNetPreprocessor} className="mb-1 block text-sm text-fg-muted">{t.controlNetPreprocessor}</FieldTitle>
                                       <select aria-label={t.controlNetPreprocessor} value={controlPreprocessor} onChange={(e) => setControlPreprocessor(e.target.value as ControlPreprocessor)} className={SELECT_FIELD}>
                                         <option value="none">{t.prepNone}</option><option value="canny">{t.prepCanny}</option>
                                         <option value="invert_lineart">{t.prepInvertLineart}</option><option value="scribble">{t.prepScribble}</option><option value="depth">{t.prepDepth}</option>
@@ -2827,11 +2827,11 @@ export default function App() {
                                   )}
                                   {controlPreprocessor === "canny" && (
                                     <div className="grid grid-cols-2 gap-2 rounded-control border border-line-subtle bg-canvas p-2">
-                                      <SliderField label={t.cannyLow} value={cannyLow} min={10} max={200} editMin={0} editMax={255} onChange={setCannyLow} />
-                                      <SliderField label={t.cannyHigh} value={cannyHigh} min={40} max={255} editMin={0} editMax={255} onChange={setCannyHigh} />
+                                      <SliderField label={t.cannyLow} tooltip={t.fieldHintCannyLow} value={cannyLow} min={10} max={200} editMin={0} editMax={255} onChange={setCannyLow} />
+                                      <SliderField label={t.cannyHigh} tooltip={t.fieldHintCannyHigh} value={cannyHigh} min={40} max={255} editMin={0} editMax={255} onChange={setCannyHigh} />
                                     </div>
                                   )}
-                                  <SliderField label={t.controlNetStrength} valueText={controlStrength.toFixed(2)} value={controlStrength} min={0.1} max={1.5} editMin={0} editMax={2} step={0.05} onChange={setControlStrength} />
+                                  <SliderField label={t.controlNetStrength} tooltip={t.fieldHintControlNetStrength} valueText={controlStrength.toFixed(2)} value={controlStrength} min={0.1} max={1.5} editMin={0} editMax={2} step={0.05} onChange={setControlStrength} />
                                   <div className="space-y-1.5">
                                     <div className="grid grid-cols-2 gap-1 rounded-control border border-line-subtle bg-sunken p-0.5 text-xs">
                                       {([[false, t.controlNetSourceCanvas], [true, t.controlNetSourceSeparate]] as const).map(([sep, label]) => (
@@ -2901,7 +2901,7 @@ export default function App() {
                       const isLandscape = width > height;
                       return (
                         <div className="space-y-2">
-                          <label className="block text-sm font-medium tracking-wide text-fg-muted uppercase">{t.aspectAndSize}</label>
+                          <FieldTitle tooltip={t.fieldHintAspectAndSize} className="block text-sm font-medium tracking-wide text-fg-muted uppercase">{t.aspectAndSize}</FieldTitle>
                           <div className="grid grid-cols-5 gap-1">
                             {SIZE_PRESETS.map((p) => {
                               const pw = isLandscape ? p.h : p.w;
@@ -2934,25 +2934,25 @@ export default function App() {
 
                     <div className={`space-y-3 ${mode !== "inpaint" ? "border-t border-line-subtle pt-3" : ""}`}>
                       {mode === "inpaint" ? (
-                        <SliderField label={t.cfg} valueText={cfgScale.toFixed(1)} value={cfgScale} min={1} max={12} editMin={0} editMax={30} step={0.5} onChange={setCfgScale} />
+                        <SliderField label={t.cfg} tooltip={t.fieldHintCfg} valueText={cfgScale.toFixed(1)} value={cfgScale} min={1} max={12} editMin={0} editMax={30} step={0.5} onChange={setCfgScale} />
                       ) : (
                         <div className="grid grid-cols-2 gap-3">
-                          <SliderField label={t.steps} value={steps} min={1} max={50} editMin={1} editMax={100} onChange={setSteps} />
-                          <SliderField label={t.cfg} valueText={cfgScale.toFixed(1)} value={cfgScale} min={1} max={12} editMin={0} editMax={30} step={0.5} onChange={setCfgScale} />
+                          <SliderField label={t.steps} tooltip={t.fieldHintSteps} value={steps} min={1} max={50} editMin={1} editMax={100} onChange={setSteps} />
+                          <SliderField label={t.cfg} tooltip={t.fieldHintCfg} valueText={cfgScale.toFixed(1)} value={cfgScale} min={1} max={12} editMin={0} editMax={30} step={0.5} onChange={setCfgScale} />
                         </div>
                       )}
                       <div className="grid grid-cols-2 gap-2">
                         <div>
-                          <span className="mb-1 block text-sm text-fg-subtle">{t.sampler}</span>
+                          <FieldTitle tooltip={t.fieldHintSampler}>{t.sampler}</FieldTitle>
                           <select aria-label={t.sampler} value={samplingMethod} onChange={(e) => setSamplingMethod(e.target.value)} className={SELECT_FIELD}>{samplers.map((s) => <option key={s} value={s}>{s}</option>)}</select>
                         </div>
                         <div>
-                          <span className="mb-1 block text-sm text-fg-subtle">{t.scheduler}</span>
+                          <FieldTitle tooltip={t.fieldHintScheduler}>{t.scheduler}</FieldTitle>
                           <select aria-label={t.scheduler} value={scheduler} onChange={(e) => setScheduler(e.target.value)} className={SELECT_FIELD}>{schedulers.map((s) => <option key={s} value={s}>{s}</option>)}</select>
                         </div>
                       </div>
                       <div>
-                        <span className="mb-1 block text-sm text-fg-subtle">{t.seedLabel}</span>
+                        <FieldTitle tooltip={t.fieldHintSeed}>{t.seedLabel}</FieldTitle>
                         <div className="flex gap-1">
                           <input type="number" aria-label={t.seedLabel} value={seed} onChange={(e) => setSeed(Number(e.target.value))} className={NUM_FIELD} />
                           <button type="button" onClick={() => setSeed(-1)} aria-label={t.randomSeed} title={t.randomSeed} className="ds-focus-ring rounded-control border border-line-control bg-sunken px-2 text-fg-muted hover:text-fg-strong"><Dices aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
@@ -2960,14 +2960,14 @@ export default function App() {
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         <div>
-                          <span className="mb-1 block text-sm text-fg-subtle">{t.livePreview}</span>
+                          <FieldTitle tooltip={t.fieldHintLivePreview}>{t.livePreview}</FieldTitle>
                           <select aria-label={t.livePreview} value={previewMode} className={SELECT_FIELD} onChange={(e) => { const next = normalizePreviewMode(e.target.value, "proj"); setPreviewMode(next); persistUiPrefs({ previewMode: next }); }}>
                             <option value="proj">{t.previewProj}</option><option value="tae">{t.previewTae}</option><option value="none">{t.previewOff}</option><option value="vae">{t.previewVae}</option>
                           </select>
                         </div>
                         {(currentModel?.family === "sdxl" || currentModel?.family === "sd1") && (
                           <div>
-                            <span className="mb-1 block text-sm text-fg-subtle">{t.clipSkip}</span>
+                            <FieldTitle tooltip={t.fieldHintClipSkip}>{t.clipSkip}</FieldTitle>
                             <input type="number" aria-label={t.clipSkip} min={-1} max={4} value={clipSkip} onChange={(e) => setClipSkip(Number(e.target.value))} className={NUM_FIELD} />
                           </div>
                         )}
@@ -2981,7 +2981,7 @@ export default function App() {
                       {mode !== "inpaint" && (
                         <div className="space-y-2.5 border-t border-line-subtle pt-3">
                           <div>
-                            <span className="mb-1.5 block text-sm text-fg-muted">{t.seamlessTiling}</span>
+                            <FieldTitle tooltip={t.seamlessHint} className="mb-1.5 block text-sm text-fg-muted">{t.seamlessTiling}</FieldTitle>
                             <div className="grid grid-cols-4 gap-1 rounded-control border border-line-subtle bg-sunken p-0.5 text-xs">
                               {([["none", t.seamlessOff], ["both", t.seamlessBoth], ["x", t.seamlessX], ["y", t.seamlessY]] as [CircularMode, string][]).map(([id, label]) => (
                                 <button key={id} type="button" onClick={() => setCircularMode(id)} className={`ds-focus-ring rounded-chip py-1 font-medium transition ${circularMode === id ? (id === "none" ? "bg-state-active text-fg-strong" : "border border-line-info bg-info-soft text-fg-info") : "text-fg-subtle hover:text-fg"}`}>{label}</button>
@@ -2991,7 +2991,7 @@ export default function App() {
                           </div>
                           <div className="rounded-control border border-line-subtle bg-sunken px-2.5 py-2">
                             <div className="flex items-center justify-between text-xs text-fg">
-                              <span>{t.vaeTilingLabel}</span>
+                              <Tooltip content={t.vaeTilingHint}>{t.vaeTilingLabel}</Tooltip>
                               <Switch size="sm" checked={vaeTiling} onChange={setVaeTiling} label={t.vaeTilingLabel} />
                             </div>
                             <p className="mt-1 text-xs text-fg-subtle">{t.vaeTilingHint}</p>
@@ -3007,22 +3007,22 @@ export default function App() {
                   <div className="space-y-2.5">
                     <div className={`rounded-card border p-3 transition ${hiresEnabled ? "border-line-accent bg-accent-subtle" : "border-line-subtle bg-sunken"}`}>
                       <div className="flex items-center justify-between">
-                        <span className="flex items-center gap-2 text-xs font-medium text-fg-strong"><Maximize2 aria-hidden="true" className="h-icon-sm w-icon-sm text-fg-accent" />{t.hiresFix}</span>
+                        <span className="flex items-center gap-2 text-xs font-medium text-fg-strong"><Maximize2 aria-hidden="true" className="h-icon-sm w-icon-sm text-fg-accent" /><Tooltip content={t.fieldHintHiresFix}>{t.hiresFix}</Tooltip></span>
                         <Switch size="sm" checked={hiresEnabled} onChange={setHiresEnabled} label={t.hiresFix} />
                       </div>
                       {hiresEnabled && (
                         <div className="mt-3 space-y-2.5 border-t border-line-subtle pt-2.5">
                           <div>
-                            <span className="mb-1 block text-sm text-fg-muted">{t.upscaler}</span>
+                            <FieldTitle tooltip={t.fieldHintUpscaler} className="mb-1 block text-sm text-fg-muted">{t.upscaler}</FieldTitle>
                             <select aria-label={t.upscaler} value={hires.upscaler} onChange={(e) => setHires({ ...hires, upscaler: e.target.value })} className={SELECT_FIELD}>
                               {hiresUpscalers.map((u) => <option key={u.name} value={u.name}>{u.name} {u.model ? "(Model)" : ""}</option>)}
                             </select>
                           </div>
                           <div className="grid grid-cols-2 gap-2.5">
-                            <SliderField label={t.scale} valueText={`${hires.scale.toFixed(2)}×`} value={hires.scale} min={1.25} max={2.0} editMin={1.1} editMax={4} step={0.05} onChange={(scale) => setHires({ ...hires, scale })} />
-                            <SliderField label={t.denoise} valueText={hires.denoisingStrength.toFixed(2)} value={hires.denoisingStrength} min={0.2} max={0.75} editMin={0.1} editMax={0.95} step={0.05} onChange={(denoisingStrength) => setHires({ ...hires, denoisingStrength })} />
+                            <SliderField label={t.scale} tooltip={t.fieldHintScale} valueText={`${hires.scale.toFixed(2)}×`} value={hires.scale} min={1.25} max={2.0} editMin={1.1} editMax={4} step={0.05} onChange={(scale) => setHires({ ...hires, scale })} />
+                            <SliderField label={t.denoise} tooltip={t.fieldHintDenoise} valueText={hires.denoisingStrength.toFixed(2)} value={hires.denoisingStrength} min={0.2} max={0.75} editMin={0.1} editMax={0.95} step={0.05} onChange={(denoisingStrength) => setHires({ ...hires, denoisingStrength })} />
                           </div>
-                          <SliderField label={t.secondPassSteps} value={hires.steps} min={1} max={30} editMin={1} editMax={100} onChange={(steps) => setHires({ ...hires, steps })} />
+                          <SliderField label={t.secondPassSteps} tooltip={t.fieldHintSecondPassSteps} value={hires.steps} min={1} max={30} editMin={1} editMax={100} onChange={(steps) => setHires({ ...hires, steps })} />
                           <div className="text-xs text-fg-subtle">{t.outputApprox} {Math.round((width * hires.scale) / 64) * 64}×{Math.round((height * hires.scale) / 64) * 64}</div>
                         </div>
                       )}
@@ -3044,16 +3044,16 @@ export default function App() {
                     </div>
                     {inpaintMethod === "manual" ? (
                       <div className="space-y-2.5 rounded-card border border-line-subtle bg-sunken p-3">
-                        <SliderField label={t.inpaintStrength} valueText={inpaintStrength.toFixed(2)} value={inpaintStrength} min={0.2} max={1} editMin={0} editMax={1} step={0.05} onChange={setInpaintStrength} hint={t.inpaintStrengthHint} />
-                        <SliderField label={t.steps} value={steps} min={1} max={50} editMin={1} editMax={100} onChange={setSteps} className="border-t border-line-subtle pt-2.5" />
-                        <SliderField label={t.maskFeather} valueText={`${inpaintMaskFeather}px`} value={inpaintMaskFeather} min={0} max={48} editMin={0} editMax={64} step={2} onChange={setInpaintMaskFeather} hint={t.maskFeatherHint} className="border-t border-line-subtle pt-2.5" />
+                        <SliderField label={t.inpaintStrength} tooltip={t.inpaintStrengthHint} valueText={inpaintStrength.toFixed(2)} value={inpaintStrength} min={0.2} max={1} editMin={0} editMax={1} step={0.05} onChange={setInpaintStrength} hint={t.inpaintStrengthHint} />
+                        <SliderField label={t.steps} tooltip={t.fieldHintSteps} value={steps} min={1} max={50} editMin={1} editMax={100} onChange={setSteps} className="border-t border-line-subtle pt-2.5" />
+                        <SliderField label={t.maskFeather} tooltip={t.maskFeatherHint} valueText={`${inpaintMaskFeather}px`} value={inpaintMaskFeather} min={0} max={48} editMin={0} editMax={64} step={2} onChange={setInpaintMaskFeather} hint={t.maskFeatherHint} className="border-t border-line-subtle pt-2.5" />
                         <div className="flex items-center justify-between border-t border-line-subtle pt-2.5 text-xs text-fg">
-                          <span>{t.invertMask}</span>
+                          <Tooltip content={t.invertMaskHint}>{t.invertMask}</Tooltip>
                           <Switch size="sm" checked={inpaintInvertMask} onChange={setInpaintInvertMask} label={t.invertMask} />
                         </div>
                         {inpaintInvertMask && <p className="text-xs text-fg-warning">{t.invertMaskHint}</p>}
                         <div className="flex items-center justify-between border-t border-line-subtle pt-2.5 text-xs text-fg">
-                          <span>{t.vaeTilingLabel}</span>
+                          <Tooltip content={t.vaeTilingHint}>{t.vaeTilingLabel}</Tooltip>
                           <Switch size="sm" checked={vaeTiling} onChange={setVaeTiling} label={t.vaeTilingLabel} />
                         </div>
                       </div>

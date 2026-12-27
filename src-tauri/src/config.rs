@@ -77,6 +77,8 @@ pub struct AppConfig {
     pub flash_attn: bool,
     #[serde(default)]
     pub vae_tiling: bool,
+    #[serde(default = "default_true")]
+    pub unload_on_model_switch: bool,
     #[serde(default)]
     pub lora_favorites: Vec<String>,
     #[serde(default)]
@@ -203,6 +205,7 @@ impl AppConfig {
             clip_on_cpu: false,
             flash_attn: true,
             vae_tiling: false,
+            unload_on_model_switch: true,
             lora_favorites: Vec::new(),
             lora_recent: Vec::new(),
             lora_covers: HashMap::new(),
