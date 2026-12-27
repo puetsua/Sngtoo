@@ -301,7 +301,7 @@ try {
 
   // 8. set_generation_params: update all fields, validate errors, verify UI params tab.
   const params = await callTool("set_generation_params", {
-    width: 640, height: 512, steps: 12, cfg_scale: 5.5, seed: 12345, batch_count: 2,
+    width: 640, height: 512, steps: 12, cfg_scale: 5.5, seed: 12345,
     preview_mode: "none", vae_tiling: true, circular_mode: "both", img2img_strength: 0.55,
   });
   const p = params.data?.parameters;
@@ -309,7 +309,7 @@ try {
     "set_generation_params updates dimensions, sampling, preview, tiling, circular and img2img values",
     !params.error &&
       p.width === 640 && p.height === 512 && p.steps === 12 &&
-      p.cfgScale === 5.5 && p.seed === 12345 && p.batchCount === 2 &&
+      p.cfgScale === 5.5 && p.seed === 12345 &&
       p.previewMode === "none" && p.vaeTiling === true && p.circularMode === "both" &&
       p.img2img.strength === 0.55,
     JSON.stringify(params.error ?? p),
@@ -319,16 +319,16 @@ try {
     "params tab reflects MCP parameter updates",
     `(() => {
       const inp = (label) => [...document.querySelectorAll('input')].find(i => i.getAttribute('aria-label') === label);
-      const w = inp('W')?.value, h = inp('H')?.value, seed = inp('種子碼（-1 為隨機）')?.value, batch = inp('張數')?.value;
+      const w = inp('W')?.value, h = inp('H')?.value, seed = inp('種子碼（-1 為隨機）')?.value;
       const prev = [...document.querySelectorAll('select')].find(s => s.getAttribute('aria-label') === '即時預覽')?.value;
       const vt = [...document.querySelectorAll('button[role=switch]')].find(b => b.getAttribute('aria-label') === 'VAE 分塊解碼（省顯存）')?.getAttribute('aria-checked');
-      return { w, h, seed, batch, prev, vt };
+      return { w, h, seed, prev, vt };
     })()`,
     5000,
   );
   app.check(
-    "Params tab controls show the MCP-updated width/height/seed/batch/preview/tiling",
-    paramUi.w === "640" && paramUi.h === "512" && paramUi.seed === "12345" && paramUi.batch === "2" && paramUi.prev === "none" && paramUi.vt === "true",
+    "Params tab controls show the MCP-updated width/height/seed/preview/tiling",
+    paramUi.w === "640" && paramUi.h === "512" && paramUi.seed === "12345" && paramUi.prev === "none" && paramUi.vt === "true",
     JSON.stringify(paramUi),
   );
   const badParam = await callTool("set_generation_params", { bogus: 1 });

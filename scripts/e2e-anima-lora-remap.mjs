@@ -302,7 +302,7 @@ try {
     window.__TAURI_INTERNALS__.invoke("submit_generation", { req: {
       prompt: "test", negativePrompt: "", recipe: "anima", modelLabel: "anima-base-v1.0",
       modelSlots: { diffusion_model: ${JSON.stringify(model28)} }, width: 512, height: 512, steps: 1,
-      cfgScale: 4.5, samplingMethod: "euler", scheduler: "discrete", clipSkip: -1, seed: 1, batchCount: 1,
+      cfgScale: 4.5, samplingMethod: "euler", scheduler: "discrete", clipSkip: -1, seed: 1,
       loras: [{ path: ${JSON.stringify(lora29Native.path)}, multiplier: 1.0, enabled: true }],
       refImages: [], strength: 0.7, preview: "none", circularMode: "none"
     } }).then(() => { window.__guardErr = { ok: true }; }).catch(e => { window.__guardErr = String(e); });

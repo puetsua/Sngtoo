@@ -177,7 +177,6 @@ export default function App() {
   const [scheduler, setScheduler] = useState("discrete");
   const [clipSkip, setClipSkip] = useState(-1);
   const [seed, setSeed] = useState(-1);
-  const [batchCount, setBatchCount] = useState(1);
   const [previewMode, setPreviewMode] = useState("proj");
   const [vaeTiling, setVaeTiling] = useState(false);
   const [circularMode, setCircularMode] = useState<CircularMode>("none");
@@ -1007,7 +1006,6 @@ export default function App() {
         scheduler: schedulers.includes(scheduler) ? scheduler : currentModel.defaults.scheduler,
         clipSkip: currentModel.family === "sdxl" || currentModel.family === "sd1" ? clampInt(clipSkip, currentModel.defaults.clipSkip, -1, 4) : -1,
         seed: Number.isFinite(seed) ? Math.max(-9007199254740991, Math.min(9007199254740991, Math.round(seed))) : -1,
-        batchCount: isInpaint ? 1 : clampInt(batchCount, 1, 1, 8),
         loras: selectedLoras.map((l) => ({ path: l.path, multiplier: Number.isFinite(l.multiplier) ? Math.round(Math.min(3, Math.max(-3, l.multiplier)) * 100) / 100 : 1, enabled: l.enabled !== false })),
         initImage, maskImage: isInpaint ? inpaintMaskDataUrl : null, refImages: refImgs,
         controlImage, controlStrength: controlStrengthOut, controlType: controlTypeOut,
@@ -1022,7 +1020,7 @@ export default function App() {
     currentModel, serverStatus.state, serverStatus.error, activeJobId, postProcessStage, refineBusy, mcpRunning, startQueuedGeneration,
     finalPrompt, finalNegativePrompt, positiveLayers, negativeLayers, layerJoiner, mode, inpaintBaseDataUrl, inpaintMaskDataUrl,
     inpaintStrength, inpaintExportDims, vaeTiling, circularMode, effectiveSlots, width, height, steps, cfgScale, samplingMethod, scheduler,
-    clipSkip, seed, batchCount, selectedLoras, useInitImage, draftCanvasDataUrl, controlEnabled, controlNetId, controlUseSeparate,
+    clipSkip, seed, selectedLoras, useInitImage, draftCanvasDataUrl, controlEnabled, controlNetId, controlUseSeparate,
     separateControlUrl, processedControlUrl, controlPreprocessor, controlPreprocessPending, controlPreprocessError, controlStrength,
     controlType, refImages, strength, previewMode, hires, hiresEnabled, faceFix, handFix, faceFixActive, handFixActive, t, samplers, schedulers, hiresUpscalers, catalog, pushError,
   ]);
@@ -1121,12 +1119,12 @@ export default function App() {
   // Editing history snapshot & tab synchronization
   const currentSnapshot = useMemo<EditorSnapshot>(() => ({
     selectedModelKey, slotOverrides, prompt, negativePrompt, positiveLayers, negativeLayers, layerJoiner,
-    width, height, steps, cfgScale, samplingMethod, scheduler, clipSkip, seed, batchCount, previewMode,
+    width, height, steps, cfgScale, samplingMethod, scheduler, clipSkip, seed, previewMode,
     hires, faceFix, handFix, selectedLoras, vaeTiling, circularMode, strength, useInitImage, controlEnabled,
     controlNetId, controlType, controlStrength, controlPreprocessor, cannyLow, cannyHigh, inpaintStrength, inpaintInvertMask, inpaintMaskFeather,
   }), [
     selectedModelKey, slotOverrides, prompt, negativePrompt, positiveLayers, negativeLayers, layerJoiner,
-    width, height, steps, cfgScale, samplingMethod, scheduler, clipSkip, seed, batchCount, previewMode,
+    width, height, steps, cfgScale, samplingMethod, scheduler, clipSkip, seed, previewMode,
     hires, faceFix, handFix, selectedLoras, vaeTiling, circularMode, strength, useInitImage, controlEnabled,
     controlNetId, controlType, controlStrength, controlPreprocessor, cannyLow, cannyHigh, inpaintStrength, inpaintInvertMask, inpaintMaskFeather,
   ]);
@@ -1138,7 +1136,7 @@ export default function App() {
     setSelectedModelKey(s.selectedModelKey); setSlotOverrides(s.slotOverrides);
     setPositiveLayers(clonePromptLayers(s.positiveLayers)); setNegativeLayers(clonePromptLayers(s.negativeLayers));
     setLayerJoiner(s.layerJoiner); setWidth(s.width); setHeight(s.height); setSteps(s.steps); setCfgScale(s.cfgScale);
-    setSamplingMethod(s.samplingMethod); setScheduler(s.scheduler); setClipSkip(s.clipSkip); setSeed(s.seed); setBatchCount(s.batchCount);
+    setSamplingMethod(s.samplingMethod); setScheduler(s.scheduler); setClipSkip(s.clipSkip); setSeed(s.seed);
     setPreviewMode((prev) => normalizePreviewMode(s.previewMode, prev));
     setHires(s.hires); setFaceFix(s.faceFix); setHandFix(s.handFix); setSelectedLoras(s.selectedLoras);
     setVaeTiling(s.vaeTiling); setCircularMode(s.circularMode); setStrength(s.strength); setUseInitImage(s.useInitImage);
@@ -1870,7 +1868,7 @@ export default function App() {
       mode: "create", modelKey: found?.key, modelName: m.modelLabel, slotOverrides: overrides,
       prompt: m.prompt ?? "", negativePrompt: m.negativePrompt ?? "", promptLayers: m.promptLayers, negativePromptLayers: m.negativePromptLayers,
       promptLayerJoiner: m.promptLayerJoiner, width: w, height: h, steps: m.steps, cfgScale: m.cfgScale, samplingMethod: m.samplingMethod,
-      scheduler: m.scheduler, clipSkip: m.clipSkip, seed: m.seed, batchCount: m.batchCount,
+      scheduler: m.scheduler, clipSkip: m.clipSkip, seed: m.seed,
       hires: m.hires ?? undefined, hiresEnabled: m.hiresEnabled, faceFix: m.faceFix ?? undefined, faceFixEnabled: (m.facesFixed ?? 0) > 0,
       handFix: m.handFix ?? undefined, handFixEnabled: (m.handsFixed ?? 0) > 0, loras: m.loras ?? [],
       vaeTiling: m.vaeTiling, circularMode: m.circularMode, img2imgStrength: m.strength,
@@ -2953,20 +2951,14 @@ export default function App() {
                           <select aria-label={t.scheduler} value={scheduler} onChange={(e) => setScheduler(e.target.value)} className={SELECT_FIELD}>{schedulers.map((s) => <option key={s} value={s}>{s}</option>)}</select>
                         </div>
                       </div>
-                      <div className={`grid gap-2 ${mode === "inpaint" ? "grid-cols-1" : "grid-cols-3"}`}>
-                        <div className={mode === "inpaint" ? "" : "col-span-2"}>
+                      <div className="grid grid-cols-1 gap-2">
+                        <div>
                           <span className="mb-1 block text-sm text-fg-subtle">{t.seedLabel}</span>
                           <div className="flex gap-1">
                             <input type="number" aria-label={t.seedLabel} value={seed} onChange={(e) => setSeed(Number(e.target.value))} className={NUM_FIELD} />
                             <button type="button" onClick={() => setSeed(-1)} aria-label={t.randomSeed} title={t.randomSeed} className="ds-focus-ring rounded-control border border-line-control bg-sunken px-2 text-fg-muted hover:text-fg-strong"><Dices aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
                           </div>
                         </div>
-                        {mode !== "inpaint" && (
-                          <div>
-                            <span className="mb-1 block text-sm text-fg-subtle">{t.batch}</span>
-                            <input type="number" aria-label={t.batch} min={1} max={8} value={batchCount} onChange={(e) => setBatchCount(Math.max(1, Math.min(8, Number(e.target.value) || 1)))} className={NUM_FIELD} />
-                          </div>
-                        )}
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         <div>
@@ -3113,7 +3105,7 @@ export default function App() {
                             <span className="shrink-0 font-mono text-fg-subtle">#{idx + 1}</span>
                             <div className="min-w-0 flex-1">
                               <div className="truncate text-fg">{q.req.prompt}</div>
-                              <div className="truncate text-2xs text-fg-subtle">{q.req.modelLabel} · {q.req.width}×{q.req.height}{q.req.batchCount > 1 ? ` ×${q.req.batchCount}` : ""}</div>
+                              <div className="truncate text-2xs text-fg-subtle">{q.req.modelLabel} · {q.req.width}×{q.req.height}</div>
                             </div>
                             <button type="button" aria-label={t.removeFromQueue} onClick={() => setGenQueue((prev) => prev.filter((item) => item.id !== q.id))} className="ds-focus-ring shrink-0 rounded-chip p-0.5 text-fg-subtle hover:bg-danger-soft hover:text-fg-danger"><X aria-hidden="true" className="h-3 w-3" /></button>
                           </div>

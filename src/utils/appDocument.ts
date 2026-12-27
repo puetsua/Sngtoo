@@ -29,7 +29,7 @@ export interface EditorSnapshot {
   selectedModelKey: string; slotOverrides: Record<string, string>;
   prompt: string; negativePrompt: string; positiveLayers: PromptLayer[]; negativeLayers: PromptLayer[];
   layerJoiner: PromptLayerJoiner; width: number; height: number; steps: number; cfgScale: number;
-  samplingMethod: string; scheduler: string; clipSkip: number; seed: number; batchCount: number;
+  samplingMethod: string; scheduler: string; clipSkip: number; seed: number;
   previewMode: string; hires: HiresOptions; faceFix: DetailerOptions; handFix: DetailerOptions;
   selectedLoras: LoraSelection[]; vaeTiling: boolean; circularMode: CircularMode;
   strength: number; useInitImage: boolean; controlEnabled: boolean; controlNetId: string;
@@ -240,7 +240,7 @@ export function snapshotToSngtooDocument(snap: EditorSnapshot, docMode: Workspac
     promptLayers: clonePromptLayers(snap.positiveLayers), negativePromptLayers: clonePromptLayers(snap.negativeLayers),
     promptLayerJoiner: snap.layerJoiner, width: snap.width, height: snap.height, steps: snap.steps,
     cfgScale: snap.cfgScale, samplingMethod: snap.samplingMethod, scheduler: snap.scheduler, clipSkip: snap.clipSkip,
-    seed: snap.seed, batchCount: snap.batchCount, previewMode: snap.previewMode, hires: { ...snap.hires },
+    seed: snap.seed, previewMode: snap.previewMode, hires: { ...snap.hires },
     faceFix: { ...snap.faceFix }, handFix: { ...snap.handFix }, loras: snap.selectedLoras.map((l) => ({ ...l })),
     vaeTiling: snap.vaeTiling, circularMode: snap.circularMode, img2imgStrength: snap.strength,
     useInitImage: snap.useInitImage, controlEnabled: snap.controlEnabled, controlNetId: snap.controlNetId,
@@ -258,7 +258,7 @@ export function makeBlankSnapshot(cur: EditorSnapshot, models: SmartModelOption[
     negativeLayers: [createPromptLayer(t.promptLayersNegativeDefault, DEFAULT_NEG_PROMPT)], layerJoiner: "comma",
     width: 832, height: 1216, steps: cur.steps, cfgScale: cur.cfgScale,
     samplingMethod: cur.samplingMethod, scheduler: cur.scheduler,
-    clipSkip: cur.clipSkip, seed: -1, batchCount: 1,
+    clipSkip: cur.clipSkip, seed: -1,
     hires: { ...cur.hires, enabled: false, scale: 1.5, steps: 14, denoisingStrength: 0.45 },
     faceFix: { ...cur.faceFix, enabled: false, promptOverride: "" },
     handFix: { ...cur.handFix, enabled: false, promptOverride: "" },
@@ -315,7 +315,7 @@ export function documentToSnapshot(
     steps: clampInt(d.steps, cur.steps, 1, 100), cfgScale: finiteOr(d.cfgScale, cur.cfgScale),
     samplingMethod: strOr(d.samplingMethod, cur.samplingMethod), scheduler: strOr(d.scheduler, cur.scheduler),
     clipSkip: clampInt(d.clipSkip, cur.clipSkip, -1, 4), seed: typeof d.seed === "number" && Number.isFinite(d.seed) ? Math.round(d.seed) : -1,
-    batchCount: clampInt(d.batchCount, 1, 1, 8), previewMode: normalizePreviewMode(d.previewMode, cur.previewMode),
+    previewMode: normalizePreviewMode(d.previewMode, cur.previewMode),
     hires: mergeOpt(d.hires, d.hiresEnabled, cur.hires),
     faceFix: mergeOpt(d.faceFix, d.faceFixEnabled, cur.faceFix),
     handFix: mergeOpt(d.handFix, d.handFixEnabled, cur.handFix),

@@ -75,7 +75,7 @@ const LORA_ACTION_KEYS = ["loras", "updates"] as const;
 const LORA_REPLACE_KEYS = ["path", "multiplier", "enabled"] as const;
 const LORA_UPDATE_KEYS = ["path", "name", "multiplier", "enabled"] as const;
 const PARAM_KEYS = [
-  "model", "width", "height", "steps", "cfg_scale", "sampler", "scheduler", "clip_skip", "seed", "batch_count", "preview_mode",
+  "model", "width", "height", "steps", "cfg_scale", "sampler", "scheduler", "clip_skip", "seed", "preview_mode",
   "hires_fix", "face_fix", "hand_fix", "vae_tiling", "circular_mode", "img2img_strength", "use_init_image",
   "control_net", "inpaint_strength", "inpaint_invert_mask", "inpaint_mask_feather",
 ] as const;
@@ -309,7 +309,7 @@ export function buildWorkspaceState(ctx: WorkspaceContext) {
     parameters: {
       width: s.width, height: s.height, steps: s.steps, cfgScale: s.cfgScale,
       samplingMethod: s.samplingMethod, scheduler: s.scheduler, clipSkip: s.clipSkip,
-      seed: s.seed, batchCount: s.batchCount, previewMode: s.previewMode,
+      seed: s.seed, previewMode: s.previewMode,
       hires: { ...s.hires }, faceFix: { ...s.faceFix }, handFix: { ...s.handFix },
       vaeTiling: s.vaeTiling, circularMode: s.circularMode,
       img2img: { strength: s.strength, useInitImage: s.useInitImage },
@@ -483,8 +483,6 @@ export function applyParamsAction(snapshot: EditorSnapshot, args: Record<string,
     if (!Number.isSafeInteger(rounded)) throw new Error("seed must be a safe integer.");
     next.seed = rounded; changed = true;
   }
-  const batchCount = optionalNumber(args.batch_count, "batch_count");
-  if (batchCount !== undefined) { next.batchCount = clampInt(batchCount, snapshot.batchCount, 1, 8); changed = true; }
   if (isSet(args.preview_mode)) {
     const mode = requireString(args.preview_mode, "preview_mode");
     if (!["none", "proj", "tae", "vae"].includes(mode)) throw new Error("preview_mode must be one of none, proj, tae, vae.");

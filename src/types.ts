@@ -47,7 +47,6 @@ export interface SngtooDocument extends PromptFields, SamplingCore {
   width: number;
   height: number;
   steps: number;
-  batchCount: number;
   previewMode?: string;
   hires: HiresOptions;
   faceFix: DetailerOptions;
@@ -286,7 +285,6 @@ export interface GenerationMeta extends PromptFields, ModelTarget, SamplingCore 
   baseWidth?: number | null;
   baseHeight?: number | null;
   steps: number;
-  batchCount: number;
   strength: number;
   createdAt: string;
   elapsedMs?: number | null;
@@ -308,7 +306,6 @@ export interface GenerateRequest extends PromptFields, ModelTarget, SamplingCore
   width: number;
   height: number;
   steps: number;
-  batchCount: number;
   initImage: string | null;
   maskImage: string | null;
   refImages: string[];

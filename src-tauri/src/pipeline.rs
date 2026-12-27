@@ -87,7 +87,6 @@ pub struct GenerationMeta {
     pub scheduler: String,
     pub clip_skip: i32,
     pub seed: i64,
-    pub batch_count: u32,
     pub strength: f32,
     pub loras: Vec<LoraSelection>,
     pub created_at: String,
@@ -148,7 +147,6 @@ impl GenerationMeta {
             scheduler: req.scheduler.clone(),
             clip_skip: req.clip_skip,
             seed,
-            batch_count: req.batch_count,
             strength: req.strength,
             loras: req.loras.clone(),
             created_at: Local::now().to_rfc3339(),
@@ -191,7 +189,6 @@ pub struct GenerateRequest {
     pub scheduler: String,
     pub clip_skip: i32,
     pub seed: i64,
-    pub batch_count: u32,
     pub loras: Vec<LoraSelection>,
     pub init_image: Option<String>,
     #[serde(default)]
@@ -230,7 +227,6 @@ impl GenerateRequest {
         self.height = self.height.clamp(64, 4096);
         self.steps = self.steps.clamp(1, 150);
         self.cfg_scale = if self.cfg_scale.is_finite() { self.cfg_scale.clamp(0.0, 30.0) } else { 7.0 };
-        self.batch_count = self.batch_count.clamp(1, 8);
         if self.prompt.is_empty() {
             return Err("Prompt is empty after removing comments.".into());
         }
@@ -326,7 +322,7 @@ pub fn build_img_gen_payload(req: &GenerateRequest, actual_seed: i64) -> Value {
     let mut body = json!({
         "prompt": req.prompt, "negative_prompt": req.negative_prompt,
         "width": req.width, "height": req.height, "seed": actual_seed,
-        "batch_count": req.batch_count.clamp(1, 8), "embed_image_metadata": true,
+        "batch_count": 1, "embed_image_metadata": true,
         "lora": build_lora_json(&req.loras), "preview": req.preview, "preview_interval": 2,
         "output_format": "png", "output_compression": 100,
         "model": { "recipe": req.recipe, "models": clean_slots },
@@ -953,7 +949,6 @@ where
     let started_wall = std::time::Instant::now();
     let timeout_secs = 600u64
         .saturating_add((req.steps as u64).saturating_mul(20))
-        .saturating_add((req.batch_count.saturating_sub(1) as u64).saturating_mul(180))
         .saturating_add(if req.hires.as_ref().is_some_and(|h| h.enabled) { 300 } else { 0 })
         .saturating_add(if req.face_fix.as_ref().is_some_and(|f| f.enabled) { 300 } else { 0 })
         .saturating_add(if req.hand_fix.as_ref().is_some_and(|f| f.enabled) { 300 } else { 0 });
@@ -1158,7 +1153,6 @@ pub async fn run_refine_pipeline(
         steps: existing.as_ref().map_or_else(|| p.face_fix.as_ref().map_or(16, |f| f.steps), |m| m.steps),
         cfg_scale: p.cfg_scale, sampling_method: p.sampling_method, scheduler: p.scheduler, clip_skip: p.clip_skip,
         seed: if p.track_elapsed { actual_seed } else { existing.as_ref().map_or(0, |m| m.seed) },
-        batch_count: existing.as_ref().map_or(1, |m| m.batch_count),
         strength: existing.as_ref().map_or_else(|| p.face_fix.as_ref().map_or(0.38, |f| f.denoising_strength), |m| m.strength),
         loras: p.loras, created_at: Local::now().to_rfc3339(), elapsed_ms,
         hires_enabled: existing.as_ref().is_some_and(|m| m.hires_enabled),
@@ -1283,7 +1277,7 @@ mod generation_job_tests {
             "prompt": "clouds", "negativePrompt": "", "recipe": "sdxl", "modelLabel": "demo",
             "modelSlots": {}, "width": 512, "height": 512, "steps": 4, "cfgScale": 7.0,
             "samplingMethod": "euler", "scheduler": "default", "clipSkip": 1, "seed": 1,
-            "batchCount": 1, "loras": [], "strength": 0.7, "preview": "none"
+            "loras": [], "strength": 0.7, "preview": "none"
         })).unwrap();
         let res = tokio::time::timeout(Duration::from_secs(3), super::run_full_generation_sync(&super::AppConfig::default_config(), &base_url, &reqwest::Client::new(), request, |_| {})).await.expect("still polling");
         server.abort();

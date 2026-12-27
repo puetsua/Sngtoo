@@ -176,7 +176,6 @@ const MESSAGES = {
   scheduler: ["Scheduler", "排程器", "スケジューラー"],
   seedLabel: ["Seed (-1 = random)", "種子碼（-1 為隨機）", "シード（-1 = ランダム）"],
   randomSeed: ["Random seed", "隨機生成", "ランダム"],
-  batch: ["Batch", "張數", "枚数"],
   livePreview: ["Live Preview", "即時預覽", "プレビュー"],
   viewLivePreview: ["Back to live preview", "回到即時預覽", "ライブプレビューに戻る"],
   previewProj: ["proj (fast)", "proj（快速）", "proj (高速)"],

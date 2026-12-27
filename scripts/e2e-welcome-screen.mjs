@@ -36,7 +36,6 @@ writeFileSync(recentPath, JSON.stringify({
   steps: 8,
   cfgScale: 7,
   seed: 424242,
-  batchCount: 1,
   previewMode: "proj",
 }, null, 2));
 writeFixtureConfig(fixture, {

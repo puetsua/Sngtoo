@@ -626,67 +626,59 @@ pub fn build_scheduled_dgl(
         "euler_a" | "dpm++2s_a" | "er_sde" | "euler_cfg_pp" | "euler_a_cfg_pp" | "dpm++2m_sde" | "dpm++2m_sde_bt" => 1.0,
         _ => 0.0,
     };
-    let batch = req.batch_count.clamp(1, 8);
     let to_vae = if spec.is_unet { "unet_to_vae_latents" } else { "dit_to_vae_latents" };
     let from_vae = if spec.is_unet { "vae_to_unet_latents" } else { "vae_to_dit_latents" };
-    for b in 0..batch {
-        let p = format!("b{b}_");
-        let seed = actual_seed.wrapping_add(b as i64);
-        line(&mut src, format!("{p}rng = make_rng(\"cuda\", seed = {seed})"));
-        line(&mut src, format!("{p}start = add_noise(guided, base, tensor::randn_like(base, rng = {p}rng), sigma = sigmas[0])"));
-        let mask_opts = if spec.is_inpaint && mask_stage {
-            ", base = base, denoise_mask = denoise_mask"
-        } else if mask_stage {
-            ", base = base, denoise_mask = mask_latent"
-        } else {
-            ""
-        };
-        line(&mut src, format!("{p}latent = sample({p}start, sigmas, predict = guided, method = {method_lit}, rng = {p}rng, eta = {}{mask_opts}{observer_opt})", fnumber(eta)));
-        if let Some(hp) = hires.as_ref() {
-            let hr = format!("{p}hires_rng");
-            let hb = format!("{p}hires_base");
-            line(&mut src, format!("{hr} = make_rng(\"cuda\", seed = {seed})"));
-            match &hp.upscaler {
-                HiresUpscaler::Latent { mode, antialias } => {
-                    let (lw, lh) = (hp.target_w / hp.vae_scale, hp.target_h / hp.vae_scale);
-                    line(&mut src, format!("{hb} = tensor::interpolate({p}latent, size = [{lw}, {lh}], mode = {}, antialias = {antialias})", dstr(mode)));
-                }
-                HiresUpscaler::Pixels { mode, model_path } => {
-                    line(&mut src, format!("{p}hires_pixels = vae_decode(vae, {to_vae}(vae, {p}latent), dtype = \"f32\")"));
-                    if model_path.is_some() {
-                        line(&mut src, format!("{p}hires_upscaled = upscale(hires_upscaler_model, image::to_u8({p}hires_pixels))"));
-                        line(&mut src, format!("{p}hires_resized = image::to_f32(tensor::interpolate({p}hires_upscaled, size = [{}, {}], axes = [1, 2], mode = {}), channels = 3)", hp.target_w, hp.target_h, dstr(mode)));
-                    } else {
-                        line(&mut src, format!("{p}hires_resized = tensor::interpolate({p}hires_pixels, size = [{}, {}], mode = {})", hp.target_w, hp.target_h, dstr(mode)));
-                    }
-                    line(&mut src, format!("{p}hires_encoded = vae_encode(vae, {p}hires_resized, rng = {hr})"));
-                    line(&mut src, format!("{hb} = {from_vae}(vae, {p}hires_encoded)"));
-                }
-            }
-            if mask_stage {
-                let mask_var = if spec.is_inpaint { "denoise_mask" } else { "mask_latent" };
-                line(&mut src, format!("{p}hires_mask = tensor::interpolate({mask_var}, size = tensor::shape({hb})[:2], mode = \"nearest_max\")"));
-            }
-            line(&mut src, format!("{p}hires_schedule = make_sigmas(hires_guided, latent = {hb}, steps = {}, scheduler = {sched_lit})", hp.scheduler_steps));
-            line(&mut src, format!("{p}hires_sigmas = {p}hires_schedule[-({} + 1):]", hp.steps));
-            line(&mut src, format!("{p}hires_start = add_noise(hires_guided, {hb}, tensor::randn_like({hb}, rng = {hr}), sigma = {p}hires_sigmas[0])"));
-            let hires_mask_opts = if mask_stage {
-                format!(", base = {hb}, denoise_mask = {p}hires_mask")
-            } else {
-                String::new()
-            };
-            line(&mut src, format!("{p}hires_latent = sample({p}hires_start, {p}hires_sigmas, predict = hires_guided, method = {method_lit}, rng = {hr}, eta = {}{hires_mask_opts}{observer_opt})", fnumber(eta)));
-        }
-        let final_latent = if hires.is_some() { format!("{p}hires_latent") } else { format!("{p}latent") };
-        line(&mut src, format!("{p}image = vae_decode(vae, {to_vae}(vae, {final_latent}))"));
-        line(&mut src, format!("{p}out = image::encode({p}image, format = \"png\")"));
-    }
-    if batch == 1 {
-        src.push_str("    return b0_out\n}\n");
+    let p = "b0_";
+    let seed = actual_seed;
+    line(&mut src, format!("{p}rng = make_rng(\"cuda\", seed = {seed})"));
+    line(&mut src, format!("{p}start = add_noise(guided, base, tensor::randn_like(base, rng = {p}rng), sigma = sigmas[0])"));
+    let mask_opts = if spec.is_inpaint && mask_stage {
+        ", base = base, denoise_mask = denoise_mask"
+    } else if mask_stage {
+        ", base = base, denoise_mask = mask_latent"
     } else {
-        let fields = (0..batch).map(|i| format!("image_{i} = b{i}_out")).collect::<Vec<_>>().join(", ");
-        src.push_str(&format!("    return {{{fields}}}\n}}\n"));
+        ""
+    };
+    line(&mut src, format!("{p}latent = sample({p}start, sigmas, predict = guided, method = {method_lit}, rng = {p}rng, eta = {}{mask_opts}{observer_opt})", fnumber(eta)));
+    if let Some(hp) = hires.as_ref() {
+        let hr = format!("{p}hires_rng");
+        let hb = format!("{p}hires_base");
+        line(&mut src, format!("{hr} = make_rng(\"cuda\", seed = {seed})"));
+        match &hp.upscaler {
+            HiresUpscaler::Latent { mode, antialias } => {
+                let (lw, lh) = (hp.target_w / hp.vae_scale, hp.target_h / hp.vae_scale);
+                line(&mut src, format!("{hb} = tensor::interpolate({p}latent, size = [{lw}, {lh}], mode = {}, antialias = {antialias})", dstr(mode)));
+            }
+            HiresUpscaler::Pixels { mode, model_path } => {
+                line(&mut src, format!("{p}hires_pixels = vae_decode(vae, {to_vae}(vae, {p}latent), dtype = \"f32\")"));
+                if model_path.is_some() {
+                    line(&mut src, format!("{p}hires_upscaled = upscale(hires_upscaler_model, image::to_u8({p}hires_pixels))"));
+                    line(&mut src, format!("{p}hires_resized = image::to_f32(tensor::interpolate({p}hires_upscaled, size = [{}, {}], axes = [1, 2], mode = {}), channels = 3)", hp.target_w, hp.target_h, dstr(mode)));
+                } else {
+                    line(&mut src, format!("{p}hires_resized = tensor::interpolate({p}hires_pixels, size = [{}, {}], mode = {})", hp.target_w, hp.target_h, dstr(mode)));
+                }
+                line(&mut src, format!("{p}hires_encoded = vae_encode(vae, {p}hires_resized, rng = {hr})"));
+                line(&mut src, format!("{hb} = {from_vae}(vae, {p}hires_encoded)"));
+            }
+        }
+        if mask_stage {
+            let mask_var = if spec.is_inpaint { "denoise_mask" } else { "mask_latent" };
+            line(&mut src, format!("{p}hires_mask = tensor::interpolate({mask_var}, size = tensor::shape({hb})[:2], mode = \"nearest_max\")"));
+        }
+        line(&mut src, format!("{p}hires_schedule = make_sigmas(hires_guided, latent = {hb}, steps = {}, scheduler = {sched_lit})", hp.scheduler_steps));
+        line(&mut src, format!("{p}hires_sigmas = {p}hires_schedule[-({} + 1):]", hp.steps));
+        line(&mut src, format!("{p}hires_start = add_noise(hires_guided, {hb}, tensor::randn_like({hb}, rng = {hr}), sigma = {p}hires_sigmas[0])"));
+        let hires_mask_opts = if mask_stage {
+            format!(", base = {hb}, denoise_mask = {p}hires_mask")
+        } else {
+            String::new()
+        };
+        line(&mut src, format!("{p}hires_latent = sample({p}hires_start, {p}hires_sigmas, predict = hires_guided, method = {method_lit}, rng = {hr}, eta = {}{hires_mask_opts}{observer_opt})", fnumber(eta)));
     }
+    let final_latent = if hires.is_some() { format!("{p}hires_latent") } else { format!("{p}latent") };
+    line(&mut src, format!("{p}image = vae_decode(vae, {to_vae}(vae, {final_latent}))"));
+    line(&mut src, format!("{p}out = image::encode({p}image, format = \"png\")"));
+    src.push_str("    return b0_out\n}\n");
 
     Ok(ScheduledBuild::Dgl(ScheduledDgl {
         source: src,
@@ -814,7 +806,7 @@ mod tests {
             },
             "width": 512, "height": 512, "steps": 20, "cfgScale": 4.5,
             "samplingMethod": "euler", "scheduler": "discrete", "clipSkip": -1,
-            "seed": 42, "batchCount": 2, "loras": [], "strength": 1.0, "preview": "none"
+            "seed": 42, "loras": [], "strength": 1.0, "preview": "none"
         })).unwrap();
         let cfg = AppConfig::default_config();
         let ScheduledBuild::Dgl(built) = build_scheduled_dgl(&cfg, &req, 1234, &files).unwrap() else {
@@ -823,7 +815,7 @@ mod tests {
         assert!(built.source.contains("switch_predictor("), "{}", built.source);
         assert!(built.source.contains("after_steps = 10"));
         assert!(built.source.contains("pos_sel") || built.source.contains("cfg(switch_predictor("));
-        assert!(built.source.contains("image_0 = b0_out, image_1 = b1_out"));
+        assert!(built.source.contains("return b0_out"));
         assert_eq!(built.inputs.len(), 0);
         // Balanced braces/parens outside strings is a quick sanity check on emitted source.
         let (mut braces, mut parens) = (0i32, 0i32);
@@ -862,7 +854,7 @@ mod tests {
             "modelSlots": {"diffusion_model": "diffusion_models/diff.safetensors", "llm": "llm.safetensors"},
             "width": 512, "height": 512, "steps": 10, "cfgScale": 4.5,
             "samplingMethod": "euler", "scheduler": "discrete", "clipSkip": -1,
-            "seed": 1, "batchCount": 1, "loras": [], "initImage": "eA==",
+            "seed": 1, "loras": [], "initImage": "eA==",
             "strength": 0.65, "preview": "none"
         })).unwrap();
 
@@ -902,7 +894,7 @@ mod tests {
             "modelSlots": {"diffusion_model": "diffusion_models/diff.safetensors", "llm": "llm.safetensors"},
             "width": 512, "height": 512, "steps": 10, "cfgScale": 4.5,
             "samplingMethod": "euler", "scheduler": "discrete", "clipSkip": -1,
-            "seed": 1, "batchCount": 1, "loras": [], "initImage": "eA==",
+            "seed": 1, "loras": [], "initImage": "eA==",
             "strength": 0.7, "preview": "none"
         })).unwrap();
         let ScheduledBuild::Dgl(b) = build_scheduled_dgl(&AppConfig::default_config(), &req, 1, &files).unwrap() else {
@@ -930,7 +922,7 @@ mod tests {
             "modelSlots": {"model": "checkpoints/ckpt.safetensors"},
             "width": 512, "height": 512, "steps": 10, "cfgScale": 5.5,
             "samplingMethod": "euler_a", "scheduler": "karras", "clipSkip": 2,
-            "seed": 1, "batchCount": 1, "loras": [], "strength": 1.0, "preview": "none"
+            "seed": 1, "loras": [], "strength": 1.0, "preview": "none"
         })).unwrap();
         let ScheduledBuild::Dgl(embedded) = build_scheduled_dgl(&AppConfig::default_config(), &req, 1, &files).unwrap() else { panic!() };
         assert!(embedded.source.contains("conv_scale = 0.03125"));
@@ -959,7 +951,7 @@ mod tests {
             "modelSlots": {"diffusion_model": "diffusion_models/diff.safetensors", "llm": "text_encoders/llm.safetensors"},
             "width": 512, "height": 512, "steps": 12, "cfgScale": 4.5,
             "samplingMethod": "euler", "scheduler": "discrete", "clipSkip": -1,
-            "seed": 1, "batchCount": 1, "loras": [], "initImage": "eA==", "maskImage": "eA==",
+            "seed": 1, "loras": [], "initImage": "eA==", "maskImage": "eA==",
             "strength": 0.8, "preview": "none"
         })).unwrap();
         let ScheduledBuild::Dgl(b) = build_scheduled_dgl(&AppConfig::default_config(), &req, 1, &files).unwrap() else { panic!() };
@@ -995,7 +987,7 @@ mod tests {
             },
             "width": 512, "height": 512, "steps": 10, "cfgScale": 4.5,
             "samplingMethod": "euler", "scheduler": "discrete", "clipSkip": -1,
-            "seed": 42, "batchCount": 1, "loras": [], "strength": 1.0, "preview": "none",
+            "seed": 42, "loras": [], "strength": 1.0, "preview": "none",
             "hires": {"enabled": true, "upscaler": "Latent", "scale": 1.5, "steps": 4, "denoisingStrength": 0.45, "upscaleTileSize": 128}
         })).unwrap();
         let ScheduledBuild::Dgl(built) = build_scheduled_dgl(&AppConfig::default_config(), &req, 1234, &files).unwrap() else {
@@ -1027,7 +1019,7 @@ mod tests {
             "modelSlots": {"model": "checkpoints/ckpt.safetensors"},
             "width": 512, "height": 512, "steps": 10, "cfgScale": 5.5,
             "samplingMethod": "euler_a", "scheduler": "karras", "clipSkip": 2,
-            "seed": 1, "batchCount": 1, "loras": [], "strength": 1.0, "preview": "none",
+            "seed": 1, "loras": [], "strength": 1.0, "preview": "none",
             "hires": {"enabled": true, "upscaler": "Latent", "scale": 1.45, "steps": 4, "denoisingStrength": 0.45, "upscaleTileSize": 128}
         })).unwrap();
         let cfg = AppConfig::default_config();
@@ -1065,7 +1057,7 @@ mod tests {
             "modelSlots": {"model": "checkpoints/ckpt.safetensors"},
             "width": 512, "height": 512, "steps": 12, "cfgScale": 5.5,
             "samplingMethod": "euler_a", "scheduler": "karras", "clipSkip": 2,
-            "seed": 1, "batchCount": 1, "loras": [], "initImage": "eA==", "maskImage": "eA==",
+            "seed": 1, "loras": [], "initImage": "eA==", "maskImage": "eA==",
             "strength": 0.8, "preview": "none",
             "hires": {"enabled": true, "upscaler": "Latent", "scale": 1.5, "steps": 4, "denoisingStrength": 0.45, "upscaleTileSize": 128}
         })).unwrap();
@@ -1101,7 +1093,7 @@ mod tests {
             },
             "width": 512, "height": 512, "steps": 10, "cfgScale": 4.5,
             "samplingMethod": "euler", "scheduler": "discrete", "clipSkip": -1,
-            "seed": 42, "batchCount": 1, "loras": [], "strength": 1.0, "preview": "none",
+            "seed": 42, "loras": [], "strength": 1.0, "preview": "none",
             "hires": {"enabled": true, "upscaler": "NoSuchUpscaler", "scale": 1.5, "steps": 4, "denoisingStrength": 0.45, "upscaleTileSize": 128}
         })).unwrap();
         let err = build_scheduled_dgl(&AppConfig::default_config(), &req, 1234, &files).unwrap_err();
@@ -1132,7 +1124,7 @@ mod tests {
                 "modelSlots": slots,
                 "width": 512, "height": 512, "steps": 10, "cfgScale": 5.0,
                 "samplingMethod": "euler", "scheduler": "discrete", "clipSkip": -1,
-                "seed": 42, "batchCount": 1, "loras": [], "strength": 1.0,
+                "seed": 42, "loras": [], "strength": 1.0,
                 "preview": preview, "circularMode": circular,
             });
             if with_hires {
