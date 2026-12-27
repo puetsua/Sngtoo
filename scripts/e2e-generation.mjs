@@ -145,7 +145,7 @@ try {
   })()`, 15000);
   app.check("catalog offers models and a model is selected", true, JSON.stringify({ chosen: chosen.label, count: modelInfo.options.length }));
 
-  // 2. txt2img setup: Prompt tab text, Params size/steps/seed/batch.
+  // 2. txt2img setup: Prompt tab text, Params size/steps/seed.
   await clickTabButton("提示詞");
   await app.poll("prompt textarea ready", `return !!document.querySelector('textarea[aria-label="提示詞"]');`, 10000);
   await app.setControl({ ariaLabel: "提示詞", value: prompt1 });
@@ -156,16 +156,15 @@ try {
   await app.setControl({ ariaLabel: "H", value: String(size) });
   await app.setControl({ ariaLabel: "步數", value: String(steps) });
   await app.setControl({ ariaLabel: "種子碼（-1 為隨機）", value: String(seed) });
-  await app.setControl({ ariaLabel: "張數", value: "1" });
   await app.poll(
     "params values applied",
     `(() => {
       const v = (a) => document.querySelector('[aria-label="' + a + '"]')?.value;
-      return v('W') === '${size}' && v('H') === '${size}' && v('步數') === '${steps}' && v('種子碼（-1 為隨機）') === '${seed}' && v('張數') === '1';
+      return v('W') === '${size}' && v('H') === '${size}' && v('步數') === '${steps}' && v('種子碼（-1 為隨機）') === '${seed}';
     })()`,
     5000,
   );
-  app.check("txt2img prompt, size, steps, seed and batch are set in the UI", true, JSON.stringify({ size, steps, seed, model: chosen.label }));
+  app.check("txt2img prompt, size, steps and seed are set in the UI", true, JSON.stringify({ size, steps, seed, model: chosen.label }));
 
   const beforeGallery = await invoke("list_gallery");
   const beforePaths = new Set((beforeGallery ?? []).map((g) => g.filePath));
@@ -209,8 +208,8 @@ try {
   const promptsSeen = new Set(txtMetas.map((m) => m.prompt));
   app.check("queued prompts both produced results with their own metadata", promptsSeen.has(prompt1) && promptsSeen.has(prompt2), JSON.stringify([...promptsSeen]));
   app.check(
-    "txt2img PNG metadata records size, steps, seed, batch and model",
-    txtMetas.every((m) => m.width === size && m.height === size && m.steps === steps && m.seed === seed && m.batchCount === 1 && Math.abs((m.cfgScale ?? 0) - (m.cfgScale ?? -1)) < 1e-6 && typeof m.samplingMethod === "string" && m.modelLabel === chosen.label),
+    "txt2img PNG metadata records size, steps, seed and model",
+    txtMetas.every((m) => m.width === size && m.height === size && m.steps === steps && m.seed === seed && Math.abs((m.cfgScale ?? 0) - (m.cfgScale ?? -1)) < 1e-6 && typeof m.samplingMethod === "string" && m.modelLabel === chosen.label),
     JSON.stringify(txtMetas.map((m) => ({ prompt: m.prompt, w: m.width, h: m.height, steps: m.steps, seed: m.seed, model: m.modelLabel, sampler: m.samplingMethod }))),
   );
   app.check(

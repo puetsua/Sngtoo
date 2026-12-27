@@ -204,7 +204,7 @@ try {
     modelSlots: animaSlots,
     width: 512, height: 512, steps: 10, cfgScale: 4.5,
     samplingMethod: "euler", scheduler: "discrete", clipSkip: -1,
-    seed: 777777, batchCount: 1, loras: [],
+    seed: 777777, loras: [],
     initImage: null, maskImage: null, refImages: [],
     controlImage: null, controlStrength: null, controlType: null,
     strength: 1.0, preview: "none", hires: null, faceFix: null, handFix: null,
@@ -306,16 +306,16 @@ try {
     Boolean(complexItem?.meta?.prompt === expectedCleanPos && complexItem?.meta?.negativePrompt === complexNeg),
     JSON.stringify({ prompt: complexItem?.meta?.prompt, neg: complexItem?.meta?.negativePrompt, useLora }));
 
-  // 4. SDXL checkpoint: [from:to:step] + batchCount 2 + PNG metadata round-trip source.
+  // 4. SDXL checkpoint: [from:to:step] + PNG metadata round-trip source.
   const sdxlSched = "masterpiece, best quality, 1girl, solo, [red dress:blue dress:5], white background";
   const sdxlItems = await runJob(baseReq({
     prompt: sdxlSched, negativePrompt: "worst quality, [extra limbs:0.5]",
     recipe: "sdxl-checkpoint", modelLabel: "sdxl-e2e", modelSlots: { model: sdxlModel },
     cfgScale: 5.5, samplingMethod: "euler_a", scheduler: "karras", clipSkip: 2,
-    steps: 10, seed: 13579, batchCount: 2,
+    steps: 10, seed: 13579,
   }));
-  app.check("SDXL scheduled txt2img batch_count=2 saves two items with sequential seeds and original syntax",
-    sdxlItems.length === 2 && sdxlItems[0]?.meta?.seed === 13579 && sdxlItems[1]?.meta?.seed === 13580 &&
+  app.check("SDXL scheduled txt2img saves one item with the requested seed and original syntax",
+    sdxlItems.length === 1 && sdxlItems[0]?.meta?.seed === 13579 &&
       sdxlItems.every((it) => it.meta?.prompt === sdxlSched && existsSync(it.filePath) && statSync(it.filePath).size > 5000),
     JSON.stringify(sdxlItems.map((it) => ({ seed: it.meta?.seed, prompt: it.meta?.prompt }))));
   const pngRaw = readFileSync(sdxlItems[0].filePath);
@@ -376,12 +376,12 @@ try {
   const hiresPrompt = "1girl, solo, simple background, [red hair:blue hair:0.5]";
   const hiresOpts = { enabled: true, upscaler: "Latent", scale: 1.5, steps: 3, denoisingStrength: 0.45, upscaleTileSize: 128 };
   const hiresItems = await runJob(baseReq({
-    prompt: hiresPrompt, steps: 8, seed: 31337, batchCount: 2, hires: hiresOpts,
+    prompt: hiresPrompt, steps: 8, seed: 31337, hires: hiresOpts,
   }));
   const hiresItem = hiresItems[0];
-  app.check("scheduled txt2img + Hires Fix completes on DGL with batch 2 output at 768x768",
-    hiresItems.length === 2 &&
-      hiresItems.every((it, i) => it.meta?.width === 768 && it.meta?.height === 768 && it.meta?.baseWidth === 512 && it.meta?.baseHeight === 512 && it.meta?.seed === 31337 + i) &&
+  app.check("scheduled txt2img + Hires Fix completes on DGL with output at 768x768",
+    hiresItems.length === 1 &&
+      hiresItems.every((it) => it.meta?.width === 768 && it.meta?.height === 768 && it.meta?.baseWidth === 512 && it.meta?.baseHeight === 512 && it.meta?.seed === 31337) &&
       hiresItems.every((it) => existsSync(it.filePath) && statSync(it.filePath).size > 5000),
     JSON.stringify(hiresItems.map((it) => ({ seed: it.meta?.seed, w: it.meta?.width, h: it.meta?.height, baseW: it.meta?.baseWidth }))));
   app.check("Hires Fix + scheduled prompt preserves raw schedule and hires settings in metadata",
@@ -423,7 +423,7 @@ try {
   const mcpPrompt = "1girl, solo, simple background, [red jacket:blue jacket:0.5]";
   const mcpRes = await mcpCall("generate_image", {
     prompt: mcpPrompt, negative_prompt: "lowres", model: "anima",
-    width: 512, height: 512, steps: 10, cfg_scale: 4.5, seed: 424200, batch_count: 1,
+    width: 512, height: 512, steps: 10, cfg_scale: 4.5, seed: 424200,
     face_fix: false, hand_fix: false, hires_fix: false,
   });
   const mcpItem = mcpRes.images?.[0];
@@ -433,7 +433,7 @@ try {
 
   const mcpI2i = await mcpCall("generate_image", {
     prompt: i2iPrompt, model: "anima", width: 512, height: 512, steps: 10, cfg_scale: 4.5,
-    seed: 424201, batch_count: 1, init_image_path: itemA.filePath, strength: 0.6,
+    seed: 424201, init_image_path: itemA.filePath, strength: 0.6,
     face_fix: false, hand_fix: false, hires_fix: false,
   });
   const mcpI2iItem = mcpI2i.images?.[0];
@@ -443,7 +443,7 @@ try {
 
   const mcpHires = await mcpCall("generate_image", {
     prompt: hiresPrompt, model: "anima", width: 512, height: 512, steps: 8, cfg_scale: 4.5,
-    seed: 424202, batch_count: 1, face_fix: false, hand_fix: false,
+    seed: 424202, face_fix: false, hand_fix: false,
     hires_fix: true, hires_upscaler: "Latent", hires_scale: 1.5, hires_steps: 3, hires_denoise: 0.45,
   });
   const mcpHiresItem = mcpHires.images?.[0];

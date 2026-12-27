@@ -67,7 +67,7 @@ Prerequisites:
 
 Coverage: txt2img job submitted and a second job queued while busy → both
 complete; result PNG files + `sngtoo.json` metadata (prompts, size, steps,
-seed, model, batch, elapsed); metadata bar shows result values; result sent
+seed, model, elapsed); metadata bar shows result values; result sent
 to Img2Img as draft init and generates with its own metadata; "Open in new
 file" restores prompt, size, steps and seed from PNG metadata.
 
@@ -93,7 +93,7 @@ same real engine + GPU setup and verifies prompt scheduling (`[from:to:when]`,
 `[from::when]`, `[to:when]`) end-to-end through the Tauri MCP bridge: prompt
 syntax-only prompt help (plus `{a|b}` seeded wildcards), DGL `switch_predictor` trajectory determinism and switch
 timing sensitivity, `[from:to:0]` static expansion, negative-prompt schedules,
-LoRA loading in DGL mode, SDXL `batch_count=2` seeds and embedded PNG metadata,
+LoRA loading in DGL mode, SDXL seeds and embedded PNG metadata,
 img2img (including switches outside the strength window), ControlNet hints, masked inpaint on a
 standard checkpoint, Hires Fix (Latent and Lanczos upscalers, using the final-stage `to`
 prompt for the second pass), and MCP `generate_image` txt2img/img2img. Scheduled runs

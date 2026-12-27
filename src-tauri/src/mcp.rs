@@ -135,7 +135,6 @@ pub fn tool_definitions() -> Value {
                     "sampler": { "type": "string", "description": "Sampler name (e.g. 'euler', 'euler_a', 'dpm++2m')." },
                     "scheduler": { "type": "string", "description": "Scheduler name (e.g. 'discrete', 'karras')." },
                     "seed": { "type": "integer", "description": "Random seed (-1 for random)." },
-                    "batch_count": { "type": "integer", "description": "Number of images (1-4, default 1)." },
                     "loras": {
                         "type": "array", "description": "Optional LoRA entries.",
                         "items": { "type": "object", "properties": {
@@ -191,7 +190,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "get_workspace_state",
-            "description": "Read the workspace currently open in Sngtoo: active tab/document info, selected model and components, positive/negative prompt text and layers, selected LoRAs with multipliers/enabled flags, and generation parameters (dimensions, steps, CFG, sampler, scheduler, clip skip, seed, batch count, preview mode, Hires Fix, Face/Hand Fix, VAE tiling, circular mode, img2img, ControlNet, inpaint). Call this before editing the user's current setup.",
+            "description": "Read the workspace currently open in Sngtoo: active tab/document info, selected model and components, positive/negative prompt text and layers, selected LoRAs with multipliers/enabled flags, and generation parameters (dimensions, steps, CFG, sampler, scheduler, clip skip, seed, preview mode, Hires Fix, Face/Hand Fix, VAE tiling, circular mode, img2img, ControlNet, inpaint). Call this before editing the user's current setup.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -261,7 +260,6 @@ pub fn tool_definitions() -> Value {
                     "scheduler": { "type": "string", "description": "Scheduler name (e.g. 'discrete', 'karras', 'beta')." },
                     "clip_skip": { "type": "integer", "description": "CLIP skip (-1 to 4)." },
                     "seed": { "type": "integer", "description": "Seed (-1 for random)." },
-                    "batch_count": { "type": "integer", "description": "Images per generation (1-8)." },
                     "preview_mode": { "type": "string", "enum": ["none", "proj", "tae", "vae"], "description": "Live preview mode." },
                     "hires_fix": {
                         "type": "object", "description": "Hires Fix settings (partial update).",
@@ -334,7 +332,6 @@ struct McpGenerateArgs {
     sampler: Option<String>,
     scheduler: Option<String>,
     seed: Option<i64>,
-    batch_count: Option<u32>,
     loras: Option<Vec<McpLoraArg>>,
     init_image_path: Option<String>,
     strength: Option<f32>,
@@ -498,7 +495,7 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
                 recipe: chosen_recipe, model_label: chosen.name, model_slots: chosen_slots,
                 width, height, steps, cfg_scale: a.cfg_scale.or(cfg.cfg_scale).unwrap_or(chosen.default_cfg),
                 sampling_method: a.sampler.or(cfg.sampling_method.clone()).unwrap_or(chosen.default_sampler), scheduler: a.scheduler.or(cfg.scheduler.clone()).unwrap_or(chosen.default_scheduler),
-                clip_skip: cfg.clip_skip.unwrap_or(chosen.default_clip_skip), seed: a.seed.unwrap_or(-1), batch_count: a.batch_count.unwrap_or(1).clamp(1, 4),
+                clip_skip: cfg.clip_skip.unwrap_or(chosen.default_clip_skip), seed: a.seed.unwrap_or(-1),
                 loras, init_image, mask_image: None, ref_images: Vec::new(),
                 control_strength: a.control_strength.or_else(|| control_image.as_ref().map(|_| 0.9)),
                 control_image, control_type: a.control_type, strength: a.strength.unwrap_or(0.65),

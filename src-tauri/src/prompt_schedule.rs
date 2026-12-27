@@ -491,7 +491,7 @@ mod tests {
             "negativePrompt": "bad", "recipe": "anima", "modelLabel": "m",
             "modelSlots": {}, "width": 512, "height": 512, "steps": 16, "cfgScale": 4.5,
             "samplingMethod": "euler", "scheduler": "discrete", "clipSkip": -1, "seed": 1,
-            "batchCount": 1, "loras": [], "strength": 1.0, "preview": "none"
+            "loras": [], "strength": 1.0, "preview": "none"
         })).unwrap();
         req.prepare().unwrap();
         assert_eq!(req.prompt, "1girl, [red hair:blue hair:0.5]\n[glasses:8]");
