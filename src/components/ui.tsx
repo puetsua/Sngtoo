@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 export function ModalShell({
@@ -78,8 +79,175 @@ const decimalsForStep = (step: number) => {
 
 const formatNumber = (value: number, decimals: number) => (decimals > 0 ? value.toFixed(decimals) : String(value));
 
+export function Tooltip({
+  content,
+  children,
+  delayMs = 450,
+  className = "",
+}: {
+  content?: string;
+  children: ReactNode;
+  delayMs?: number;
+  className?: string;
+}) {
+  const tooltipId = useId();
+  const triggerRef = useRef<HTMLSpanElement | null>(null);
+  const bubbleRef = useRef<HTMLDivElement | null>(null);
+  const openTimerRef = useRef<number | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number; placement: "bottom" | "top"; arrowLeft: number } | null>(null);
+
+  const clearTimers = useCallback(() => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const hideNow = useCallback(() => {
+    clearTimers();
+    setOpen(false);
+    setCoords(null);
+  }, [clearTimers]);
+
+  const scheduleOpen = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (open || openTimerRef.current !== null) return;
+    openTimerRef.current = window.setTimeout(() => {
+      openTimerRef.current = null;
+      setOpen(true);
+    }, delayMs);
+  }, [delayMs, open]);
+
+  const scheduleClose = useCallback(() => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    if (!open) return;
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      setOpen(false);
+      setCoords(null);
+    }, 100);
+  }, [open]);
+
+  const cancelClose = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearTimers(), [clearTimers]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        hideNow();
+      }
+    };
+    const onScrollOrResize = () => hideNow();
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("scroll", onScrollOrResize, true);
+    window.addEventListener("resize", onScrollOrResize);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("scroll", onScrollOrResize, true);
+      window.removeEventListener("resize", onScrollOrResize);
+    };
+  }, [open, hideNow]);
+
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current || !bubbleRef.current) return;
+    const pad = 8;
+    const gap = 8;
+    const tr = triggerRef.current.getBoundingClientRect();
+    const br = bubbleRef.current.getBoundingClientRect();
+    const fitsBelow = tr.bottom + gap + br.height <= window.innerHeight - pad;
+    const placement: "bottom" | "top" = fitsBelow ? "bottom" : "top";
+    const top = placement === "bottom" ? tr.bottom + gap : Math.max(pad, tr.top - br.height - gap);
+    const maxLeft = Math.max(pad, window.innerWidth - br.width - pad);
+    const left = Math.min(maxLeft, Math.max(pad, tr.left));
+    const triggerCenter = tr.left + tr.width / 2;
+    const arrowLeft = Math.min(Math.max(10, br.width - 18), Math.max(10, triggerCenter - left - 4));
+    setCoords({ top, left, placement, arrowLeft });
+  }, [open, content]);
+
+  if (!content) {
+    return <span className={className}>{children}</span>;
+  }
+
+  return (
+    <>
+      <span
+        ref={triggerRef}
+        tabIndex={0}
+        aria-describedby={open ? tooltipId : undefined}
+        onMouseEnter={scheduleOpen}
+        onMouseLeave={scheduleClose}
+        onFocus={() => { cancelClose(); setOpen(true); }}
+        onBlur={hideNow}
+        className={`ds-focus-ring cursor-help rounded-chip decoration-line-control decoration-dotted underline-offset-4 transition-colors hover:text-fg-strong hover:underline focus-visible:text-fg-strong focus-visible:underline ${open ? "text-fg-strong underline" : ""} ${className}`}
+      >
+        {children}
+      </span>
+      {open && createPortal(
+        <div
+          ref={bubbleRef}
+          id={tooltipId}
+          role="tooltip"
+          onMouseEnter={cancelClose}
+          onMouseLeave={scheduleClose}
+          style={{
+            top: coords?.top ?? -9999,
+            left: coords?.left ?? -9999,
+            visibility: coords ? "visible" : "hidden",
+          }}
+          className="fixed z-50 max-w-60 rounded-control border border-line-strong bg-raised px-2.5 py-1.5 text-xs leading-relaxed text-fg shadow-2xl"
+        >
+          <span
+            aria-hidden="true"
+            style={{ left: coords?.arrowLeft ?? 12 }}
+            className={`absolute h-2 w-2 rotate-45 border-line-strong bg-raised ${coords?.placement === "top" ? "-bottom-1 border-r border-b" : "-top-1 border-t border-l"}`}
+          />
+          {content}
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
+export function FieldTitle({
+  children,
+  tooltip,
+  className = "mb-1 block text-sm text-fg-subtle",
+}: {
+  children: ReactNode;
+  tooltip?: string;
+  className?: string;
+}) {
+  return (
+    <span className={className}>
+      <Tooltip content={tooltip}>{children}</Tooltip>
+    </span>
+  );
+}
+
 export function SliderField({
   label,
+  tooltip,
   valueText,
   value,
   min,
@@ -92,6 +260,7 @@ export function SliderField({
   className = "",
 }: {
   label: string;
+  tooltip?: string;
   valueText?: ReactNode;
   value: number;
   min: number;
@@ -112,7 +281,7 @@ export function SliderField({
   return (
     <div className={className}>
       <div className="mb-1 flex items-center justify-between gap-2 text-xs">
-        <span className="text-fg-muted">{label}</span>
+        <Tooltip content={tooltip} className="text-fg-muted">{label}</Tooltip>
         <EditableNumber
           value={value}
           onChange={onChange}

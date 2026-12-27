@@ -3,7 +3,7 @@ import { Check, Hand, Layers, Plus, ScanFace, X } from "lucide-react";
 import type { TranslationDict } from "../i18n";
 import type { DetailerOptions, PromptLayer } from "../types";
 import { Switch } from "./Switch";
-import { SliderField } from "./ui";
+import { SliderField, Tooltip } from "./ui";
 
 export function DetailerFixCard({
   tone, t, opts, onPatch, models, promptLayers,
@@ -43,7 +43,7 @@ export function DetailerFixCard({
       <label className="flex cursor-pointer items-center justify-between">
         <span className="flex items-center gap-2 text-xs font-medium text-fg-strong">
           <Icon aria-hidden="true" className={`h-icon-sm w-icon-sm ${toneIcon}`} />
-          {title}
+          <Tooltip content={isFace ? t.fieldHintFaceFix : t.fieldHintHandFix}>{title}</Tooltip>
         </span>
         <Switch checked={active} onChange={(enabled) => onPatch({ enabled })} label={title} disabled={!hasModels} />
       </label>
@@ -64,8 +64,8 @@ export function DetailerFixCard({
       {active && (
         <div className="mt-3 space-y-2.5 border-t border-line-subtle pt-2.5">
           <div className="grid grid-cols-2 gap-2.5">
-            <SliderField label={t.denoise} valueText={opts.denoisingStrength.toFixed(2)} value={opts.denoisingStrength} min={0.2} max={0.65} editMin={0.15} editMax={0.85} step={0.02} onChange={(denoisingStrength) => onPatch({ denoisingStrength })} />
-            <SliderField label={t.steps} value={opts.steps} min={1} max={30} editMin={1} editMax={40} onChange={(steps) => onPatch({ steps })} />
+            <SliderField label={t.denoise} tooltip={t.fieldHintDenoise} valueText={opts.denoisingStrength.toFixed(2)} value={opts.denoisingStrength} min={0.2} max={0.65} editMin={0.15} editMax={0.85} step={0.02} onChange={(denoisingStrength) => onPatch({ denoisingStrength })} />
+            <SliderField label={t.steps} tooltip={t.fieldHintSteps} value={opts.steps} min={1} max={30} editMin={1} editMax={40} onChange={(steps) => onPatch({ steps })} />
           </div>
 
           <div ref={rootRef} data-detailer-prompt={tone} className="relative mt-1">

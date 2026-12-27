@@ -3,7 +3,7 @@
 use crate::commands::list_gallery_dir;
 use crate::config::AppConfig;
 use crate::detailer::{detailer_model_catalog, DetailerOptions};
-use crate::engine::{ensure_engine_circular_mode, is_server_alive, EngineState};
+use crate::engine::{ensure_engine_ready_for_model, is_server_alive, EngineState};
 use crate::pipeline::{
     fetch_resolved_models, run_full_generation_sync, run_refine_pipeline, GenerateRequest,
     HiresOptions, LoraSelection, RefineParams, ResolvedModelInfo,
@@ -484,7 +484,7 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
                 }
             }
             let circular_mode = a.circular_mode.unwrap_or_else(|| "none".into());
-            ensure_engine_circular_mode(&ctx.engine, &cfg, &ctx.client, &circular_mode).await?;
+            ensure_engine_ready_for_model(&ctx.engine, &cfg, &ctx.client, &circular_mode, &chosen_slots).await?;
 
             let loras_ui: Vec<String> = loras.iter().map(|l| l.path.split(['/', '\\']).next_back().unwrap_or(&l.path).trim_end_matches(".safetensors").into()).collect();
             let (model_ui, prompt_ui, neg_ui) = (chosen.name.clone(), a.prompt.clone(), negative_prompt.clone());

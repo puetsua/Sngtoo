@@ -1,6 +1,6 @@
 use crate::config::AppConfig;
 use serde::Serialize;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -192,11 +192,41 @@ pub async fn start_engine(
     start_engine_with_circular(engine, cfg, client, &cur_mode).await
 }
 
-pub async fn ensure_engine_circular_mode(
+fn normalize_model_ref(value: &str) -> String {
+    value.trim().replace('\\', "/")
+}
+
+fn primary_base_model_key<'a>(slots: &'a HashMap<String, String>) -> Option<&'a str> {
+    slots
+        .get("diffusion_model")
+        .or_else(|| slots.get("model"))
+        .map(String::as_str)
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn should_unload_for_model_switch(status: &serde_json::Value, requested_slots: &HashMap<String, String>) -> bool {
+    let state = status.get("state").and_then(serde_json::Value::as_str).unwrap_or("empty");
+    if state == "empty" {
+        return false;
+    }
+    let loaded = status
+        .get("models")
+        .and_then(|m| m.get("diffusion_model").or_else(|| m.get("model")))
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.trim().is_empty());
+    let requested = primary_base_model_key(requested_slots);
+    match (loaded, requested) {
+        (Some(l), Some(r)) => normalize_model_ref(l) != normalize_model_ref(r),
+        _ => false,
+    }
+}
+
+pub async fn ensure_engine_ready_for_model(
     engine: &Arc<Mutex<EngineState>>,
     cfg: &AppConfig,
     client: &reqwest::Client,
     requested_mode: &str,
+    requested_slots: &HashMap<String, String>,
 ) -> Result<(), String> {
     let target = normalize_circular_mode(requested_mode);
     for _ in 0..120 {
@@ -205,6 +235,20 @@ pub async fn ensure_engine_circular_mode(
             (g.state.clone(), g.circular_mode.clone())
         };
         if state_str == "ready" && mode == target {
+            if cfg.unload_on_model_switch {
+                let url = format!("http://127.0.0.1:{}/sdcpp/v1/models/status", cfg.port);
+                if let Ok(resp) = client.get(url).timeout(std::time::Duration::from_secs(3)).send().await {
+                    if let Ok(status) = resp.json::<serde_json::Value>().await {
+                        if should_unload_for_model_switch(&status, requested_slots) {
+                            let next = primary_base_model_key(requested_slots).unwrap_or("unknown");
+                            engine.lock().await.push_log(format!(
+                                "[sngtoo] unloading current base model before loading '{next}'"
+                            ));
+                            start_engine_with_circular(engine, cfg, client, target).await?;
+                        }
+                    }
+                }
+            }
             return Ok(());
         }
         if state_str != "starting" {
@@ -353,4 +397,34 @@ pub async fn start_engine_with_circular(
         let _ = child.wait().await;
     }
     Err(g.set_error("Timed out waiting for sd-server to become ready.".into()))
+}
+
+#[cfg(test)]
+mod model_switch_tests {
+    use super::should_unload_for_model_switch;
+    use serde_json::json;
+    use std::collections::HashMap;
+
+    fn slots(entries: &[(&str, &str)]) -> HashMap<String, String> {
+        entries.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect()
+    }
+
+    #[test]
+    fn unloads_only_when_loaded_base_model_differs() {
+        let empty = json!({ "state": "empty", "models": {} });
+        let req_a = slots(&[("model", "checkpoints/model_a.safetensors")]);
+        assert!(!should_unload_for_model_switch(&empty, &req_a));
+
+        let loaded_a = json!({ "state": "loaded", "models": { "model": "checkpoints\\model_a.safetensors" } });
+        assert!(!should_unload_for_model_switch(&loaded_a, &req_a));
+
+        let req_b = slots(&[("model", "checkpoints/model_b.safetensors")]);
+        assert!(should_unload_for_model_switch(&loaded_a, &req_b));
+
+        let loaded_diff = json!({ "state": "loaded", "models": { "diffusion_model": "diffusion_models/anima.safetensors" } });
+        let req_same_diff = slots(&[("diffusion_model", "diffusion_models/anima.safetensors")]);
+        let req_other_diff = slots(&[("diffusion_model", "diffusion_models/qwen.safetensors")]);
+        assert!(!should_unload_for_model_switch(&loaded_diff, &req_same_diff));
+        assert!(should_unload_for_model_switch(&loaded_diff, &req_other_diff));
+    }
 }

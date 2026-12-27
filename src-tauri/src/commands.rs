@@ -3,7 +3,7 @@ use crate::detailer::{
     detailer_model_catalog, detect_detailer_crops, DetailerCrop, DetailerCropProgress,
     DetailerModelInfo, DetailerOptions,
 };
-use crate::engine::{ensure_engine_circular_mode, start_engine, stop_engine, EngineState, ServerStatus};
+use crate::engine::{ensure_engine_ready_for_model, start_engine, stop_engine, EngineState, ServerStatus};
 use crate::pipeline::{
     attach_detected_arch, decode_data_url_image, resolve_seed, run_refine_pipeline, save_png_and_meta,
     GalleryItem, GenerateRequest, GenerationMeta, LoraSelection, PromptLayer, RefineParams,
@@ -416,7 +416,7 @@ pub fn open_external_url(url: String) -> Result<(), String> {
 pub async fn submit_generation(state: State<'_, AppState>, mut req: GenerateRequest) -> Result<Value, String> {
     req.prepare()?;
     let cfg = state.config.lock().await.clone();
-    ensure_engine_circular_mode(&state.engine, &cfg, &state.client, &req.circular_mode).await?;
+    ensure_engine_ready_for_model(&state.engine, &cfg, &state.client, &req.circular_mode, &req.model_slots).await?;
     let base = engine_base_url(&state).await?;
     let actual_seed = resolve_seed(req.seed);
     let payload = crate::dgl_schedule::submit_generation_job(&cfg, &base, &state.client, &req, actual_seed).await?;
