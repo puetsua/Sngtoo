@@ -156,12 +156,11 @@ try {
   await app.setControl({ ariaLabel: "H", value: String(size) });
   await app.setControl({ ariaLabel: "步數", value: String(steps) });
   await app.setControl({ ariaLabel: "種子碼（-1 為隨機）", value: String(seed) });
-  await app.setControl({ ariaLabel: "張數", value: "1" });
   await app.poll(
     "params values applied",
     `(() => {
       const v = (a) => document.querySelector('[aria-label="' + a + '"]')?.value;
-      return v('W') === '${size}' && v('H') === '${size}' && v('步數') === '${steps}' && v('種子碼（-1 為隨機）') === '${seed}' && v('張數') === '1';
+      return v('W') === '${size}' && v('H') === '${size}' && v('步數') === '${steps}' && v('種子碼（-1 為隨機）') === '${seed}';
     })()`,
     5000,
   );

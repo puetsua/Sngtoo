@@ -381,7 +381,7 @@ try {
   const hiresItem = hiresItems[0];
   app.check("scheduled txt2img + Hires Fix completes on DGL with output at 768x768",
     hiresItems.length === 1 &&
-      hiresItems.every((it, i) => it.meta?.width === 768 && it.meta?.height === 768 && it.meta?.baseWidth === 512 && it.meta?.baseHeight === 512 && it.meta?.seed === 31337 + i) &&
+      hiresItems.every((it) => it.meta?.width === 768 && it.meta?.height === 768 && it.meta?.baseWidth === 512 && it.meta?.baseHeight === 512 && it.meta?.seed === 31337) &&
       hiresItems.every((it) => existsSync(it.filePath) && statSync(it.filePath).size > 5000),
     JSON.stringify(hiresItems.map((it) => ({ seed: it.meta?.seed, w: it.meta?.width, h: it.meta?.height, baseW: it.meta?.baseWidth }))));
   app.check("Hires Fix + scheduled prompt preserves raw schedule and hires settings in metadata",

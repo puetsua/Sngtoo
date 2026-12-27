@@ -360,7 +360,6 @@ try {
   await app.setControl({ ariaLabel: "H", value: String(size) });
   await app.setControl({ ariaLabel: "步數", value: String(steps) });
   await app.setControl({ ariaLabel: "種子碼（-1 為隨機）", value: String(seed) });
-  await app.setControl({ ariaLabel: "張數", value: "1" });
 
   const runGen = async (label, prompt, expectedCount, prevPaths) => {
     await switchCreateTab("提示詞");

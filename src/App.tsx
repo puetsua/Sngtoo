@@ -2951,13 +2951,11 @@ export default function App() {
                           <select aria-label={t.scheduler} value={scheduler} onChange={(e) => setScheduler(e.target.value)} className={SELECT_FIELD}>{schedulers.map((s) => <option key={s} value={s}>{s}</option>)}</select>
                         </div>
                       </div>
-                      <div className="grid grid-cols-1 gap-2">
-                        <div>
-                          <span className="mb-1 block text-sm text-fg-subtle">{t.seedLabel}</span>
-                          <div className="flex gap-1">
-                            <input type="number" aria-label={t.seedLabel} value={seed} onChange={(e) => setSeed(Number(e.target.value))} className={NUM_FIELD} />
-                            <button type="button" onClick={() => setSeed(-1)} aria-label={t.randomSeed} title={t.randomSeed} className="ds-focus-ring rounded-control border border-line-control bg-sunken px-2 text-fg-muted hover:text-fg-strong"><Dices aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
-                          </div>
+                      <div>
+                        <span className="mb-1 block text-sm text-fg-subtle">{t.seedLabel}</span>
+                        <div className="flex gap-1">
+                          <input type="number" aria-label={t.seedLabel} value={seed} onChange={(e) => setSeed(Number(e.target.value))} className={NUM_FIELD} />
+                          <button type="button" onClick={() => setSeed(-1)} aria-label={t.randomSeed} title={t.randomSeed} className="ds-focus-ring rounded-control border border-line-control bg-sunken px-2 text-fg-muted hover:text-fg-strong"><Dices aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
                         </div>
                       </div>
                       <div className="grid grid-cols-2 gap-2">
