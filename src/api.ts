@@ -53,7 +53,7 @@ export const api = {
   revealFile: (filePath: string) => invoke<void>("reveal_file", { filePath }),
   getLaunchFile: () => invoke<string | null>("get_launch_file"),
   takePendingOpenFiles: () => invoke<string[]>("take_pending_open_files"),
-  pickSngtooOpenPath: (defaultDir?: string | null) => invoke<string | null>("pick_sngtoo_open_path", { defaultDir: defaultDir ?? null }),
+  pickSngtooOpenPaths: (defaultDir?: string | null) => invoke<string[]>("pick_sngtoo_open_path", { defaultDir: defaultDir ?? null }),
   pickSngtooSavePath: (defaultName?: string | null, defaultDir?: string | null) =>
     invoke<string | null>("pick_sngtoo_save_path", { defaultName: defaultName ?? null, defaultDir: defaultDir ?? null }),
   readSngtooFile: (path: string) => invoke<SngtooFilePayload>("read_sngtoo_file", { path }),

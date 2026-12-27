@@ -20,6 +20,14 @@ npx tauri build --no-bundle
 
 The output is `src-tauri/target/release/sngtoo.exe`.
 
+To rebuild the **Sngtoo (Dev)** app (release binary marked as dev with `is_dev = true`, git-hash version, and auto-updates disabled — see `src-tauri/build.rs`):
+
+```powershell
+$env:SNGTOO_DEV_BUILD='1'; npx tauri build --no-bundle
+```
+
+(The **Sngtoo (Dev)** Start Menu shortcut points to `src-tauri/target/release/sngtoo.exe`, not `target/debug/sngtoo.exe`.)
+
 ## End-to-end tests
 
 See [e2e.md](e2e.md) for the offline E2E suite (`npm run e2e:ci`), fixture

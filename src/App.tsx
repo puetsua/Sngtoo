@@ -401,7 +401,7 @@ export default function App() {
       return next.length === prev.length ? prev : next;
     });
   }, []);
-  const [pendingDroppedDocument, setPendingDroppedDocument] = useState<{ fileName: string; data: Partial<SngtooDocument> & Record<string, unknown> } | null>(null);
+  const [pendingDroppedDocuments, setPendingDroppedDocuments] = useState<{ fileName: string; data: Partial<SngtooDocument> & Record<string, unknown> }[]>([]);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [genQueue, setGenQueue] = useState<QueuedGeneration[]>([]);
@@ -1424,11 +1424,13 @@ export default function App() {
     setOpenMenu(null); docDialogOpenRef.current = true;
     try {
       const active = getActiveTab();
-      const picked = await api.pickSngtooOpenPath(active?.path ? parentDirFromPath(active.path) : config?.outputDir ?? null);
-      if (picked) await openSngtooFromPath(picked);
+      const picked = await api.pickSngtooOpenPaths(active?.path ? parentDirFromPath(active.path) : config?.outputDir ?? null);
+      if (!picked.length) return;
+      if (!bootSettledRef.current) { enqueuePendingLaunchFiles(picked); return; }
+      for (const path of picked) await openSngtooFromPath(path);
     } catch (e) { pushError(String(e)); }
     finally { docDialogOpenRef.current = false; }
-  }, [abandonSessionRestore, config?.outputDir, getActiveTab, openSngtooFromPath, pushError]);
+  }, [abandonSessionRestore, config?.outputDir, enqueuePendingLaunchFiles, getActiveTab, openSngtooFromPath, pushError]);
 
   useEffect(() => {
     if (!bootSettled || !pendingWelcomeAction) return;
@@ -1675,10 +1677,10 @@ export default function App() {
   }, [catalog, bootSettled, pendingLaunchFiles, openSngtooFromPath]);
 
   useEffect(() => {
-    if (!catalog || !bootSettled || !pendingDroppedDocument) return;
-    const p = pendingDroppedDocument; setPendingDroppedDocument(null);
-    openSngtooDocument({ path: null, fileName: p.fileName, data: p.data });
-  }, [catalog, bootSettled, pendingDroppedDocument, openSngtooDocument]);
+    if (!catalog || !bootSettled || !pendingDroppedDocuments.length) return;
+    const [first, ...rest] = pendingDroppedDocuments; setPendingDroppedDocuments(rest);
+    openSngtooDocument({ path: null, fileName: first.fileName, data: first.data });
+  }, [catalog, bootSettled, pendingDroppedDocuments, openSngtooDocument]);
 
   useEffect(() => {
     let disposed = false, unlisten: (() => void) | null = null;
@@ -1700,14 +1702,24 @@ export default function App() {
     const onDrop = (e: DragEvent) => {
       const files = e.dataTransfer?.files; if (!files?.length) return;
       e.preventDefault();
-      const sngtoo = Array.from(files).find((f) => f.name.toLowerCase().endsWith(".sngtoo"));
-      if (!sngtoo) return;
-      void sngtoo.text().then((raw) => {
-        const data: unknown = JSON.parse(raw.replace(/^\uFEFF/, ""));
-        if (!isPlainObject(data)) throw new Error("Invalid .sngtoo file: root must be a JSON object");
+      const sngtooFiles = Array.from(files).filter((f) => f.name.toLowerCase().endsWith(".sngtoo"));
+      if (!sngtooFiles.length) return;
+      void Promise.all(sngtooFiles.map(async (f) => {
+        try {
+          const raw = await f.text();
+          const data: unknown = JSON.parse(raw.replace(/^\uFEFF/, ""));
+          if (!isPlainObject(data)) throw new Error("Invalid .sngtoo file: root must be a JSON object");
+          return { fileName: f.name || "Untitled.sngtoo", data: data as Partial<SngtooDocument> & Record<string, unknown> };
+        } catch (err) {
+          pushError(`Invalid .sngtoo file (${f.name}): ${err instanceof Error ? err.message : String(err)}`);
+          return null;
+        }
+      })).then((docs) => {
+        const valid = docs.filter((d): d is { fileName: string; data: Partial<SngtooDocument> & Record<string, unknown> } => d !== null);
+        if (!valid.length) return;
         if (!sessionRestoreDoneRef.current && restoreTimedOutRef.current) abandonSessionRestore();
-        setPendingDroppedDocument({ fileName: sngtoo.name || "Untitled.sngtoo", data: data as Partial<SngtooDocument> & Record<string, unknown> });
-      }).catch((err) => pushError(`Invalid .sngtoo file (${sngtoo.name}): ${err instanceof Error ? err.message : String(err)}`));
+        setPendingDroppedDocuments((prev) => [...prev, ...valid]);
+      });
     };
     window.addEventListener("dragover", onDragOver); window.addEventListener("drop", onDrop);
     return () => { window.removeEventListener("dragover", onDragOver); window.removeEventListener("drop", onDrop); };

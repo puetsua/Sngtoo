@@ -124,6 +124,7 @@ mod win_dialog {
 
     const OFN_OVERWRITEPROMPT: u32 = 0x0000_0002;
     const OFN_NOCHANGEDIR: u32 = 0x0000_0008;
+    const OFN_ALLOWMULTISELECT: u32 = 0x0000_0200;
     const OFN_PATHMUSTEXIST: u32 = 0x0000_0800;
     const OFN_FILEMUSTEXIST: u32 = 0x0000_1000;
     const OFN_EXPLORER: u32 = 0x0008_0000;
@@ -182,14 +183,39 @@ mod win_dialog {
         out
     }
 
-    pub fn pick_file(
+    pub(super) fn parse_multi_select_buf(buf: &[u16]) -> Vec<String> {
+        let mut parts: Vec<String> = Vec::new();
+        let mut start = 0;
+        while start < buf.len() {
+            let rel_nul = buf[start..].iter().position(|&c| c == 0).unwrap_or(buf.len() - start);
+            if rel_nul == 0 {
+                break;
+            }
+            let s = String::from_utf16_lossy(&buf[start..start + rel_nul]);
+            if !s.trim().is_empty() {
+                parts.push(s);
+            }
+            start += rel_nul + 1;
+        }
+        match parts.len() {
+            0 => Vec::new(),
+            1 => parts,
+            _ => {
+                let dir = Path::new(&parts[0]);
+                parts[1..].iter().map(|name| dir.join(name).to_string_lossy().to_string()).collect()
+            }
+        }
+    }
+
+    pub fn pick_files(
         hwnd_owner: isize,
         save: bool,
         default_name: Option<String>,
         default_dir: Option<String>,
         title: &str,
         images: bool,
-    ) -> Result<Option<String>, String> {
+        allow_multi: bool,
+    ) -> Result<Vec<String>, String> {
         let filter = build_filter(save, images);
         let def_ext = to_wide_null(if images { "" } else { "sngtoo" });
         let title_w = to_wide_null(title);
@@ -198,7 +224,8 @@ mod win_dialog {
             .filter(|d| !d.trim().is_empty() && Path::new(d).is_dir())
             .map(to_wide_null);
 
-        let mut file_buf = vec![0u16; 4096];
+        let multi = allow_multi && !save;
+        let mut file_buf = vec![0u16; if multi { 65536 } else { 4096 }];
         if save {
             if let Some(name) = default_name.as_deref() {
                 let base = Path::new(name.trim())
@@ -222,18 +249,34 @@ mod win_dialog {
         ofn.lpstr_initial_dir = init_dir_w.as_ref().map_or(std::ptr::null(), |v| v.as_ptr());
         ofn.lpstr_title = title_w.as_ptr();
         ofn.flags = OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR
-            | if save { OFN_OVERWRITEPROMPT } else { OFN_FILEMUSTEXIST };
+            | if save { OFN_OVERWRITEPROMPT } else { OFN_FILEMUSTEXIST }
+            | if multi { OFN_ALLOWMULTISELECT } else { 0 };
         ofn.lpstr_def_ext = def_ext.as_ptr();
 
         let ok = unsafe { if save { GetSaveFileNameW(&mut ofn) } else { GetOpenFileNameW(&mut ofn) } };
         if ok != 0 {
-            let nul = file_buf.iter().position(|&c| c == 0).unwrap_or(file_buf.len());
-            let selected = String::from_utf16_lossy(&file_buf[..nul]);
-            Ok((!selected.trim().is_empty()).then_some(selected))
+            if multi {
+                Ok(parse_multi_select_buf(&file_buf))
+            } else {
+                let nul = file_buf.iter().position(|&c| c == 0).unwrap_or(file_buf.len());
+                let selected = String::from_utf16_lossy(&file_buf[..nul]);
+                Ok(if !selected.trim().is_empty() { vec![selected] } else { Vec::new() })
+            }
         } else {
             let err = unsafe { CommDlgExtendedError() };
-            if err == 0 { Ok(None) } else { Err(format!("Windows file dialog error (code 0x{err:X})")) }
+            if err == 0 { Ok(Vec::new()) } else { Err(format!("Windows file dialog error (code 0x{err:X})")) }
         }
+    }
+
+    pub fn pick_file(
+        hwnd_owner: isize,
+        save: bool,
+        default_name: Option<String>,
+        default_dir: Option<String>,
+        title: &str,
+        images: bool,
+    ) -> Result<Option<String>, String> {
+        Ok(pick_files(hwnd_owner, save, default_name, default_dir, title, images, false)?.pop())
     }
 
     #[cfg(test)]
@@ -270,8 +313,16 @@ pub fn pick_image_dialog(hwnd_owner: isize, title: &str) -> Result<Option<String
     }
 }
 
-pub fn pick_open_sngtoo_dialog(hwnd_owner: isize, default_dir: Option<String>) -> Result<Option<String>, String> {
-    pick_sngtoo_dialog(hwnd_owner, false, None, default_dir)
+pub fn pick_open_sngtoo_dialog(hwnd_owner: isize, default_dir: Option<String>) -> Result<Vec<String>, String> {
+    #[cfg(windows)]
+    {
+        win_dialog::pick_files(hwnd_owner, false, None, default_dir, "Open Sngtoo Files", false, true)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (hwnd_owner, default_dir);
+        Err("Native file dialog is only implemented on Windows".into())
+    }
 }
 
 pub fn pick_save_sngtoo_dialog(
@@ -330,5 +381,33 @@ mod tests {
     #[test]
     fn openfilenamew_size_matches_win64() {
         assert_eq!(win_dialog::ofn_struct_size(), 152);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn parse_multi_select_buf_handles_empty_single_and_multiple() {
+        let encode = |parts: &[&str]| -> Vec<u16> {
+            let mut buf: Vec<u16> = parts
+                .iter()
+                .flat_map(|p| p.encode_utf16().chain(std::iter::once(0)))
+                .collect();
+            buf.push(0);
+            buf.extend_from_slice(&[0u16; 4]);
+            buf
+        };
+
+        assert_eq!(win_dialog::parse_multi_select_buf(&[0, 0, 0]), Vec::<String>::new());
+        assert_eq!(
+            win_dialog::parse_multi_select_buf(&encode(&[r"C:\work\one.sngtoo"])),
+            vec![r"C:\work\one.sngtoo".to_string()]
+        );
+        assert_eq!(
+            win_dialog::parse_multi_select_buf(&encode(&[r"C:\work", "a.sngtoo", "b.sngtoo"])),
+            vec![r"C:\work\a.sngtoo".to_string(), r"C:\work\b.sngtoo".to_string()]
+        );
+        assert_eq!(
+            win_dialog::parse_multi_select_buf(&encode(&[r"C:\", "root.sngtoo", "two.sngtoo"])),
+            vec![r"C:\root.sngtoo".to_string(), r"C:\two.sngtoo".to_string()]
+        );
     }
 }
