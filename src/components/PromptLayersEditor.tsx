@@ -1,5 +1,5 @@
 import {
-  useCallback, useEffect, useLayoutEffect, useRef, useState,
+  useCallback, useEffect, useId, useLayoutEffect, useRef, useState,
   type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
@@ -35,10 +35,11 @@ export interface PromptLayerLabels {
 }
 
 export function PromptLayersEditor({
-  label, layers, onChange, placeholder, labels, headerLeftExtra, headerRightExtra,
+  label, layers, onChange, placeholder, examplePrompt, exampleTabHint, labels, headerLeftExtra, headerRightExtra,
   textareaRef, dragLabel, active = true, onActivate, onOpenContextMenu, onFeedback,
 }: {
   label: string; layers: PromptLayer[]; onChange: (next: PromptLayer[]) => void; placeholder?: string;
+  examplePrompt?: string; exampleTabHint?: string;
   labels: PromptLayerLabels; headerLeftExtra?: ReactNode; headerRightExtra?: ReactNode;
   textareaRef?: RefObject<HTMLTextAreaElement | null>; dragLabel?: string; active?: boolean;
   onActivate?: () => void; onOpenContextMenu?: (x: number, y: number, items: ContextMenuItem[]) => void;
@@ -48,14 +49,19 @@ export function PromptLayersEditor({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [dragInsertAfter, setDragInsertAfter] = useState(false);
+  const [composing, setComposing] = useState(false);
   const innerTaRef = useRef<HTMLTextAreaElement | null>(null);
+  const ghostRef = useRef<HTMLDivElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const pendingNameFocusRef = useRef<string | null>(null);
   const lastAutoHRef = useRef(0);
   const lastWRef = useRef(-1);
+  const exampleHintId = useId();
 
   const selected = layers.find((l) => l.id === selectedId) ?? layers.find((l) => !l.collapsed) ?? layers[0] ?? null;
   const expandedLayer = active ? selected : null;
+  const allLayersEmpty = layers.every((l) => !l.content.trim());
+  const showExampleGhost = Boolean(examplePrompt && expandedLayer && expandedLayer.content === "" && allLayersEmpty && !composing);
 
   useEffect(() => {
     if (!active || pendingNameFocusRef.current === null) return;
@@ -82,14 +88,15 @@ export function PromptLayersEditor({
       return;
     }
     el.style.height = "auto";
-    const h = Math.min(MAX_AUTO_H, Math.max(MIN_H, el.scrollHeight + 2));
+    const ghostH = ghostRef.current ? ghostRef.current.scrollHeight + 2 : 0;
+    const h = Math.min(MAX_AUTO_H, Math.max(MIN_H, el.scrollHeight + 2, ghostH));
     el.style.height = `${h}px`;
     lastAutoHRef.current = h;
   }, []);
 
   useLayoutEffect(() => {
     if (innerTaRef.current && expandedLayer) fitTa(innerTaRef.current, expandedLayer);
-  }, [expandedLayer?.id, expandedLayer?.content, expandedLayer?.textareaHeight, expandedLayer, fitTa]);
+  }, [expandedLayer?.id, expandedLayer?.content, expandedLayer?.textareaHeight, expandedLayer, showExampleGhost, examplePrompt, fitTa]);
 
   useEffect(() => {
     const el = innerTaRef.current;
@@ -108,6 +115,17 @@ export function PromptLayersEditor({
     obs.observe(el);
     return () => obs.disconnect();
   }, [expandedLayer, fitTa, layers]);
+
+  useEffect(() => {
+    const ghost = ghostRef.current;
+    if (!ghost || !expandedLayer || expandedLayer.textareaHeight) return;
+    const layer = expandedLayer;
+    const obs = new ResizeObserver(() => {
+      if (innerTaRef.current) fitTa(innerTaRef.current, layer);
+    });
+    obs.observe(ghost);
+    return () => obs.disconnect();
+  }, [showExampleGhost, expandedLayer, fitTa]);
 
   const addLayer = () => {
     let name = labels.newName, n = 2;
@@ -316,12 +334,24 @@ export function PromptLayersEditor({
 
               {expanded && (
                 <div className="border-t border-line-subtle p-2">
+                  <div className="grid">
                   <textarea
-                    ref={setTaRef} rows={1} aria-label={layer.name || label} value={layer.content} placeholder={placeholder}
+                    ref={setTaRef} rows={1} aria-label={layer.name || label}
+                    aria-describedby={showExampleGhost && examplePrompt ? exampleHintId : undefined}
+                    value={layer.content} placeholder={showExampleGhost ? undefined : placeholder}
+                    onCompositionStart={() => setComposing(true)}
+                    onCompositionEnd={() => setComposing(false)}
                     onChange={(e) => updateLayer(layer.id, { content: e.target.value })}
                     onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openTextareaMenu(layer, e.currentTarget, e.clientX, e.clientY); }}
                     onKeyDown={(e) => {
                       if (e.nativeEvent.isComposing) return;
+                      if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && showExampleGhost && examplePrompt) {
+                        e.preventDefault();
+                        const el = e.currentTarget;
+                        flushSync(() => updateLayer(layer.id, { content: examplePrompt }));
+                        el.setSelectionRange(examplePrompt.length, examplePrompt.length);
+                        return;
+                      }
                       handleWeightKey(e, e.currentTarget.value, (content) => updateLayer(layer.id, { content }));
                       const el = e.currentTarget;
                       const mod = e.ctrlKey || e.metaKey;
@@ -386,8 +416,28 @@ export function PromptLayersEditor({
                         requestAnimationFrame(() => el.setSelectionRange(n.selStart, n.selEnd));
                       }
                     }}
-                    className="ds-focus-ring block min-h-[46px] w-full resize-y rounded-card border border-line-control bg-sunken p-2.5 text-xs leading-relaxed text-fg-strong placeholder:text-fg-subtle"
+                    className="ds-focus-ring col-start-1 row-start-1 block min-h-[46px] w-full resize-y rounded-card border border-line-control bg-sunken p-2.5 text-xs leading-relaxed text-fg-strong placeholder:text-fg-subtle"
                   />
+                  {showExampleGhost && examplePrompt && (
+                    <>
+                      <div
+                        ref={ghostRef}
+                        aria-hidden="true"
+                        className="pointer-events-none col-start-1 row-start-1 self-start rounded-card border border-transparent p-2.5 text-xs leading-relaxed break-words whitespace-pre-wrap text-fg-subtle select-none"
+                      >
+                        <span>{examplePrompt}</span>{" "}
+                        <kbd className="inline-flex items-center whitespace-nowrap rounded-chip border border-line-strong bg-raised px-1.5 font-mono text-2xs font-medium text-fg-muted">
+                          Tab →
+                        </kbd>
+                      </div>
+                      {exampleTabHint && (
+                        <span id={exampleHintId} className="sr-only">
+                          {exampleTabHint.replace("{example}", examplePrompt)}
+                        </span>
+                      )}
+                    </>
+                  )}
+                  </div>
                 </div>
               )}
             </div>

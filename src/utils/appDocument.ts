@@ -2,6 +2,7 @@ import type { TranslationDict } from "../i18n";
 import type { DraftSourceMode } from "../components/DraftStudioCanvas";
 import type { OutpaintPadding } from "../components/InpaintCanvas";
 import type { ControlPreprocessor } from "./imagePreprocess";
+import { getModelPromptExample } from "./modelPromptExamples";
 import { clonePromptLayers, createPromptLayer, mergePromptLayers, normalizeJoiner, normalizePromptLayers } from "./promptLayers";
 import type {
   CircularMode, DetailerOptions, FileStamp, GenerateRequest, HiresOptions, LoraInfo, LoraSelection,
@@ -69,7 +70,7 @@ export const MAX_RECENT_FILES = 6;
 export const RESTORED_DIRTY_KEY = "__restored_dirty__";
 export const MAX_CLOSED_TABS = 20;
 const MAX_ATT_CHARS = 16_000_000;
-const DEFAULT_NEG_PROMPT = "lowres, bad anatomy, bad hands, worst quality, low quality, blurry";
+export const DEFAULT_NEG_PROMPT = "lowres, bad anatomy, bad hands, worst quality, low quality, blurry";
 
 export const CONTROL_TYPES = [
   { id: "openpose", label: "OpenPose" }, { id: "scribble", label: "Scribble" },
@@ -253,10 +254,11 @@ export function snapshotToSngtooDocument(snap: EditorSnapshot, docMode: Workspac
 
 export function makeBlankSnapshot(cur: EditorSnapshot, models: SmartModelOption[], vaeTiling: boolean, t: TranslationDict): EditorSnapshot {
   const m = models.find((x) => x.key === cur.selectedModelKey) ?? models[0];
+  const defaultNeg = getModelPromptExample(m?.family).negativePrompt;
   return {
     ...cloneSnapshot(cur), selectedModelKey: m?.key ?? cur.selectedModelKey, slotOverrides: {}, prompt: "",
-    negativePrompt: DEFAULT_NEG_PROMPT, positiveLayers: [createPromptLayer(t.promptLayersPositiveDefault, "")],
-    negativeLayers: [createPromptLayer(t.promptLayersNegativeDefault, DEFAULT_NEG_PROMPT)], layerJoiner: "comma",
+    negativePrompt: defaultNeg, positiveLayers: [createPromptLayer(t.promptLayersPositiveDefault, "")],
+    negativeLayers: [createPromptLayer(t.promptLayersNegativeDefault, defaultNeg)], layerJoiner: "comma",
     width: 832, height: 1216, steps: cur.steps, cfgScale: cur.cfgScale,
     samplingMethod: cur.samplingMethod, scheduler: cur.scheduler,
     clipSkip: cur.clipSkip, seed: -1,
