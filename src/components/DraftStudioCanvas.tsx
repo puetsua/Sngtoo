@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import {
   ClipboardPaste, Columns2, Eraser, Eye, FlipHorizontal2, Image as ImageIcon,
   Maximize, Paintbrush, Pencil, PersonStanding, Plus, RotateCcw, Trash2, Undo2, Upload, ZoomIn, ZoomOut,
@@ -20,6 +20,7 @@ export function DraftStudioCanvas({
   uploadedDataUrl, onUploadImage, onClearUploaded, onLoadFromActiveGallery,
   onDraftExport, sketchDataUrl, onSketchChange, controlPreviewUrl, showControlPreview,
   onToggleControlPreview, resultImageSrc, livePreviewB64, isBusy, mcpRunning, browsingDuringBusy, onReturnToLivePreview,
+  resultStageRef, resultOverlay, resultHud,
 }: {
   t: TranslationDict; active?: boolean; sourceMode: DraftSourceMode; onSourceModeChange: (m: DraftSourceMode) => void;
   targetWidth: number; targetHeight: number; onMatchSize: (w: number, h: number) => void;
@@ -29,6 +30,7 @@ export function DraftStudioCanvas({
   controlPreviewUrl: string | null; showControlPreview: boolean; onToggleControlPreview: () => void;
   resultImageSrc: string | null; livePreviewB64: string | null; isBusy: boolean; mcpRunning: boolean;
   browsingDuringBusy: boolean; onReturnToLivePreview: () => void;
+  resultStageRef?: Ref<HTMLDivElement>; resultOverlay?: ReactNode; resultHud?: ReactNode;
 }) {
   const [viewMode, setViewMode] = useState<DraftViewMode>("split");
   const [dragOver, setDragOver] = useState(false);
@@ -408,8 +410,11 @@ export function DraftStudioCanvas({
 
         {viewMode !== "draft" && (
           <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden rounded-overlay border border-line-subtle bg-canvas p-3">
-            <div className="pointer-events-none absolute top-2 left-2.5 z-10 rounded-chip bg-scrim px-2 py-0.5 text-xs font-medium text-fg backdrop-blur-xs">
-              {!browsingDuringBusy && (isBusy || livePreviewB64) ? t.livePreview : t.viewResult}
+            <div className="pointer-events-none absolute top-2 left-2.5 z-20 flex flex-col items-start gap-2">
+              <div className="rounded-chip bg-scrim px-2 py-0.5 text-xs font-medium text-fg backdrop-blur-xs">
+                {!browsingDuringBusy && (isBusy || livePreviewB64) ? t.livePreview : t.viewResult}
+              </div>
+              {resultHud}
             </div>
             {browsingDuringBusy && (
               <button type="button" onClick={onReturnToLivePreview} className="ds-focus-ring absolute top-2 right-2 z-10 inline-flex items-center gap-1.5 rounded-control border border-line-accent bg-surface px-2 py-1 text-xs font-medium text-fg-accent shadow-lg transition hover:bg-accent-soft">
@@ -417,7 +422,10 @@ export function DraftStudioCanvas({
               </button>
             )}
             {activePreviewSrc ? (
-              <img src={activePreviewSrc} alt={t.viewResult} className={`h-full w-full object-contain drop-shadow-xl ${mcpRunning ? "ring-1 ring-line-accent" : ""}`} />
+              <div ref={resultStageRef} className="relative flex h-full w-full items-center justify-center">
+                <img src={activePreviewSrc} alt={t.viewResult} className={`h-full w-full object-contain drop-shadow-xl ${mcpRunning ? "ring-1 ring-line-accent" : ""}`} />
+                {resultOverlay}
+              </div>
             ) : <div className="text-center text-xs text-fg-subtle">{t.resultWillAppearHere}</div>}
           </div>
         )}

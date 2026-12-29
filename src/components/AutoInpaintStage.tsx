@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from "react";
 import { Upload, X } from "lucide-react";
 import type { TranslationDict } from "../i18n";
 import { readImageFile, useClipboardImagePaste } from "../utils/canvasUtils";
@@ -7,28 +7,44 @@ export function AutoInpaintStage({
   t,
   imageSrc,
   imageAlt,
+  imageTitle,
   stageRef,
   onUploadImage,
   onClearImage,
+  onImageClick,
   onPointerMove,
   onPointerLeave,
   onContextMenu,
+  hud,
   children,
 }: {
   t: TranslationDict;
   imageSrc: string | null;
   imageAlt?: string;
-  stageRef: RefObject<HTMLDivElement | null>;
+  imageTitle?: string;
+  stageRef: Ref<HTMLDivElement>;
   onUploadImage: (dataUrl: string, width: number, height: number) => void;
   onClearImage: () => void;
+  onImageClick?: () => void;
   onPointerMove?: (e: ReactPointerEvent<HTMLDivElement>) => void;
   onPointerLeave?: () => void;
   onContextMenu?: (e: React.MouseEvent<HTMLImageElement>) => void;
+  hud?: ReactNode;
   children?: ReactNode;
 }) {
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [nat, setNat] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (imageSrc && img && img.complete && img.naturalWidth > 0) {
+      setNat({ w: img.naturalWidth, h: img.naturalHeight });
+    } else {
+      setNat({ w: 0, h: 0 });
+    }
+  }, [imageSrc]);
 
   const handleFile = useCallback((file: File) => readImageFile(file, onUploadImage), [onUploadImage]);
   useClipboardImagePaste(true, handleFile);
@@ -83,14 +99,18 @@ export function AutoInpaintStage({
       <div className={`relative flex min-h-0 flex-1 items-center justify-center p-5 ${dragOver ? "ring-2 ring-inset ring-focus-ring" : ""}`}>
         <div ref={stageRef} onPointerMove={onPointerMove} onPointerLeave={onPointerLeave} className="group relative flex h-full w-full items-center justify-center">
           <img
+            ref={imgRef}
             src={imageSrc}
             alt={imageAlt ?? ""}
+            title={imageTitle}
+            onClick={onImageClick}
             onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
             onContextMenu={onContextMenu}
-            className="h-full w-full object-contain drop-shadow-2xl"
+            className={`h-full w-full object-contain drop-shadow-2xl ${onImageClick ? "cursor-zoom-in" : ""}`}
           />
           {children}
         </div>
+        {hud}
       </div>
     </div>
   );

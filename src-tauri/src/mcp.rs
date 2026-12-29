@@ -2,7 +2,7 @@
 
 use crate::commands::list_gallery_dir;
 use crate::config::AppConfig;
-use crate::detailer::{detailer_model_catalog, DetailerOptions};
+use crate::detailer::{detailer_model_catalog, DetailerCropProgress, DetailerOptions};
 use crate::engine::{ensure_engine_ready_for_model, is_server_alive, EngineState};
 use crate::pipeline::{
     fetch_resolved_models, run_full_generation_sync, run_refine_pipeline, GenerateRequest,
@@ -490,6 +490,12 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
             let (model_ui, prompt_ui, neg_ui) = (chosen.name.clone(), a.prompt.clone(), negative_prompt.clone());
             let (hires_ui, face_ui, hand_ui) = (hires.is_some(), face_fix.is_some(), hand_fix.is_some());
 
+            let req_preview = match cfg.preview_mode.trim() {
+                "none" => "none",
+                "vae" => "vae",
+                "tae" if chosen_slots.get("tae").is_some_and(|v| !v.trim().is_empty()) => "tae",
+                _ => "proj",
+            };
             let req = GenerateRequest {
                 prompt: a.prompt, negative_prompt, prompt_layers: None, negative_prompt_layers: None, prompt_layer_joiner: None,
                 recipe: chosen_recipe, model_label: chosen.name, model_slots: chosen_slots,
@@ -499,7 +505,7 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
                 loras, init_image, mask_image: None, ref_images: Vec::new(),
                 control_strength: a.control_strength.or_else(|| control_image.as_ref().map(|_| 0.9)),
                 control_image, control_type: a.control_type, strength: a.strength.unwrap_or(0.65),
-                preview: "proj".into(), hires, face_fix, hand_fix,
+                preview: req_preview.into(), hires, face_fix, hand_fix,
                 vae_tiling: a.vae_tiling.unwrap_or(cfg.vae_tiling), circular_mode,
             };
 
@@ -513,9 +519,31 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
                     }));
                 }
             };
+            let on_detailer_progress = |p: DetailerCropProgress| {
+                let stage = if !p.active {
+                    "refining"
+                } else if p.kind == "face" {
+                    "refining faces"
+                } else {
+                    "refining hands"
+                };
+                let _ = ctx.app.emit("detailer-progress", p);
+                emit_prog(stage.into(), 0, 0, None);
+            };
+            let on_detailer_step = |u: crate::pipeline::ProgressUpdate| {
+                let _ = ctx.app.emit("detailer-step-progress", u);
+            };
             emit_prog("starting".into(), 0, steps, None);
             let mut guard = McpActivityGuard::new(ctx, "generate_image");
-            let res = run_full_generation_sync(&cfg, &base, &ctx.client, req, move |u| emit_prog(u.stage, u.step, u.total_steps, u.preview_b64)).await;
+            let res = run_full_generation_sync(
+                &cfg,
+                &base,
+                &ctx.client,
+                req,
+                |u| emit_prog(u.stage, u.step, u.total_steps, u.preview_b64),
+                Some(&on_detailer_progress),
+                Some(&on_detailer_step),
+            ).await;
             guard.disarm();
             match res {
                 Ok((items, warnings)) => {
@@ -540,10 +568,14 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
                 return Err("Enable at least one of face_fix, hand_fix, or upscaler.".into());
             }
             let existing = crate::png_meta::read_meta_for_image(&src);
+            let refine_model_ui = existing.as_ref().map_or("Refine", |m| m.model_label.as_str()).to_string();
+            let refine_prompt_ui = a.prompt.as_deref().or_else(|| existing.as_ref().map(|m| m.prompt.as_str())).unwrap_or("Refining image via MCP...").to_string();
             ctx.emit_activity(json!({
                 "active": true, "tool": "refine_image",
-                "model": existing.as_ref().map_or("Refine", |m| m.model_label.as_str()),
-                "prompt": a.prompt.as_deref().or_else(|| existing.as_ref().map(|m| m.prompt.as_str())).unwrap_or("Refining image via MCP..."),
+                "model": refine_model_ui,
+                "prompt": refine_prompt_ui,
+                "faceFix": face_on, "handFix": hand_on,
+                "sourceFilePath": a.image_path,
                 "stage": "refining", "step": 0, "totalSteps": 0,
             }));
             let mut guard = McpActivityGuard::new(ctx, "refine_image");
@@ -577,6 +609,46 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
                 o
             });
             ensure_engine_ready_for_model(&ctx.engine, &cfg, &ctx.client, "none", &slots).await?;
+            let req_preview = match cfg.preview_mode.trim() {
+                "none" => "none",
+                "vae" => "vae",
+                "tae" if slots.get("tae").is_some_and(|v| !v.trim().is_empty()) => "tae",
+                _ => "proj",
+            };
+            let progress_path = a.image_path.clone();
+            let active_stage = std::sync::Mutex::new("refining".to_string());
+            let on_progress = |mut p: DetailerCropProgress| {
+                p.file_path = progress_path.clone();
+                let next_stage = if !p.active {
+                    "refining"
+                } else if p.kind == "face" {
+                    "refining faces"
+                } else {
+                    "refining hands"
+                };
+                if let Ok(mut s) = active_stage.lock() {
+                    *s = next_stage.to_string();
+                }
+                let _ = ctx.app.emit("detailer-progress", p);
+                ctx.emit_activity(json!({
+                    "active": true, "tool": "refine_image",
+                    "model": refine_model_ui, "prompt": refine_prompt_ui,
+                    "faceFix": face_on, "handFix": hand_on,
+                    "sourceFilePath": progress_path,
+                    "stage": next_stage, "step": 0, "totalSteps": 0,
+                }));
+            };
+            let on_step = |u: crate::pipeline::ProgressUpdate| {
+                let stage = active_stage.lock().map(|s| s.clone()).unwrap_or_else(|_| "refining".to_string());
+                let _ = ctx.app.emit("detailer-step-progress", &u);
+                ctx.emit_activity(json!({
+                    "active": true, "tool": "refine_image",
+                    "model": refine_model_ui, "prompt": refine_prompt_ui,
+                    "faceFix": face_on, "handFix": hand_on,
+                    "sourceFilePath": progress_path,
+                    "stage": stage, "step": u.step, "totalSteps": u.total_steps,
+                }));
+            };
             let out = run_refine_pipeline(&cfg, &base, &ctx.client, RefineParams {
                 file_path: Some(a.image_path), image_data_url: None, recipe, model_label, model_slots: slots,
                 prompt: a.prompt.or_else(|| existing.as_ref().map(|m| m.prompt.clone())).unwrap_or_else(|| "masterpiece, best quality, detailed".into()),
@@ -589,8 +661,8 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
                 seed: existing.as_ref().map_or(-1, |m| m.seed),
                 loras: existing.as_ref().map(|m| m.loras.clone()).unwrap_or_default(),
                 face_fix, hand_fix, upscaler: (!upscaler.is_empty()).then(|| upscaler.to_string()),
-                upscale_tile_size: 128, delete_source: false, skip_if_unchanged: false, track_elapsed: false, preview: None,
-            }, None, None).await?;
+                upscale_tile_size: 128, delete_source: false, skip_if_unchanged: false, track_elapsed: false, preview: Some(req_preview.into()),
+            }, Some(&on_progress), Some(&on_step)).await?;
             guard.disarm();
             ctx.emit_activity(json!({ "active": false, "tool": "refine_image", "savedItems": [out.item] }));
             Ok(json!({

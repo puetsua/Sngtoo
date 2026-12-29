@@ -936,6 +936,8 @@ pub async fn run_full_generation_sync<F>(
     client: &reqwest::Client,
     mut req: GenerateRequest,
     on_progress: F,
+    on_detailer_progress: Option<DetailerProgressFn<'_>>,
+    on_detailer_step: Option<&(dyn Fn(ProgressUpdate) + Send + Sync)>,
 ) -> Result<(Vec<GalleryItem>, Vec<String>), String>
 where
     F: Fn(ProgressUpdate) + Send + Sync,
@@ -974,10 +976,23 @@ where
             ("hand", "refining hands", &req.hand_fix, &mut hands_fixed),
         ] {
             if let Some(o) = opt.as_ref().filter(|o| o.enabled) {
-                on_progress(ProgressUpdate { stage: stage.into(), step: 0, total_steps: 0, preview_b64: None });
+                let stage_preview = if on_detailer_progress.is_some() {
+                    crate::detailer::encode_png_b64(&cur_img).ok()
+                } else {
+                    None
+                };
+                on_progress(ProgressUpdate { stage: stage.into(), step: 0, total_steps: 0, preview_b64: stage_preview });
                 let on_step = |mut u: ProgressUpdate| {
                     u.stage = stage.into();
-                    on_progress(u);
+                    if let Some(cb) = on_detailer_step {
+                        cb(u.clone());
+                    }
+                    on_progress(ProgressUpdate {
+                        stage: u.stage,
+                        step: u.step,
+                        total_steps: u.total_steps,
+                        preview_b64: if on_detailer_progress.is_some() { None } else { u.preview_b64 },
+                    });
                 };
                 let ctx = DetailerContext {
                     base_url, client, recipe: &req.recipe, model_slots: &req.model_slots,
@@ -985,7 +1000,7 @@ where
                     sampling_method: &req.sampling_method, scheduler: &req.scheduler, clip_skip: req.clip_skip,
                     seed: item_seed, loras: &lora_val, preview_mode: &req.preview, on_step: Some(&on_step),
                 };
-                match run_detailer_pass(cur_img.clone(), kind, cfg, o, &ctx, None).await {
+                match run_detailer_pass(cur_img.clone(), kind, cfg, o, &ctx, on_detailer_progress).await {
                     Ok((next, cnt)) => { cur_img = next; *out_cnt = cnt; }
                     Err(e) => item_errors.push(format!("Image {idx} {kind} fix: {e}")),
                 }
@@ -1279,7 +1294,7 @@ mod generation_job_tests {
             "samplingMethod": "euler", "scheduler": "default", "clipSkip": 1, "seed": 1,
             "loras": [], "strength": 0.7, "preview": "none"
         })).unwrap();
-        let res = tokio::time::timeout(Duration::from_secs(3), super::run_full_generation_sync(&super::AppConfig::default_config(), &base_url, &reqwest::Client::new(), request, |_| {})).await.expect("still polling");
+        let res = tokio::time::timeout(Duration::from_secs(3), super::run_full_generation_sync(&super::AppConfig::default_config(), &base_url, &reqwest::Client::new(), request, |_| {}, None, None)).await.expect("still polling");
         server.abort();
         let err = res.unwrap_err();
         assert!(err.contains("HTTP 404") && err.contains("job not found"));
