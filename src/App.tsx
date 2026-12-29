@@ -149,7 +149,7 @@ export default function App() {
   const [slotOverrides, setSlotOverrides] = useState<Record<string, string>>({});
   const [showComponents, setShowComponents] = useState(false);
   const [positiveLayers, setPositiveLayers] = useState<PromptLayer[]>(() => [createPromptLayer("提示詞", "")]);
-  const [negativeLayers, setNegativeLayers] = useState<PromptLayer[]>(() => [createPromptLayer("負向提示詞", "lowres, bad anatomy, bad hands, worst quality, low quality, blurry")]);
+  const [negativeLayers, setNegativeLayers] = useState<PromptLayer[]>(() => [createPromptLayer("負向提示詞", DEFAULT_NEG_PROMPT)]);
   const [layerJoiner, setLayerJoiner] = useState<PromptLayerJoiner>("comma");
   const [mergedPreviewOnly, setMergedPreviewOnly] = useState(false);
   const toggleMergedPreview = useCallback(() => { const n = !mergedPreviewOnly; setMergedPreviewOnly(n); persistUiPrefs({ mergedPreviewOnly: n }); }, [mergedPreviewOnly, persistUiPrefs]);
@@ -564,6 +564,17 @@ export default function App() {
     archOverridesRef.current = m;
     setArchOverrides(m);
   }, [config]);
+  const syncUntouchedNegativePrompt = useCallback((prevFamily: SmartModelOption["family"] | undefined, nextFamily: SmartModelOption["family"] | undefined) => {
+    const prevDefaultNeg = prevFamily ? getModelPromptExample(prevFamily).negativePrompt : DEFAULT_NEG_PROMPT;
+    const nextDefaultNeg = getModelPromptExample(nextFamily).negativePrompt;
+    if (prevDefaultNeg === nextDefaultNeg) return;
+    setNegativeLayers((prev) =>
+      prev.length === 1 && prev[0].content.trim() === prevDefaultNeg
+        ? [{ ...prev[0], content: nextDefaultNeg }]
+        : prev,
+    );
+  }, []);
+
   const updateArchOverride = useCallback((key: string, arch: string) => {
     const next = { ...archOverridesRef.current };
     if (!arch) delete next[key]; else next[key] = arch;
@@ -572,8 +583,13 @@ export default function App() {
     // Component slots are family-specific; drop manual slot picks from the
     // previous architecture instead of leaking them into the new one.
     setSlotOverrides({});
+    if (catalog && key === latestSnapshotRef.current.selectedModelKey) {
+      const prevModel = parsedModelsRef.current.find((x) => x.key === key);
+      const nextModel = buildSmartModels(catalog, next).models.find((x) => x.key === key);
+      if (nextModel) syncUntouchedNegativePrompt(prevModel?.family, nextModel.family);
+    }
     persistUiPrefs({ modelArchOverrides: next });
-  }, [persistUiPrefs]);
+  }, [catalog, persistUiPrefs, syncUntouchedNegativePrompt]);
   const parsedCatalog = useMemo(() => catalog ? buildSmartModels(catalog, archOverrides) : { models: [], vaes: [], taes: [], textEncoders: [], controlNets: [], loras: [], upscalers: [] }, [catalog, archOverrides]);
   const selectedControlNet = useMemo(() => parsedCatalog.controlNets.find((c) => c.id === controlNetId), [parsedCatalog.controlNets, controlNetId]);
 
@@ -615,17 +631,9 @@ export default function App() {
     // overrides are cleared because slots are family-specific.
     const prevKey = latestSnapshotRef.current.selectedModelKey;
     const prevModel = parsedModelsRef.current.find((x) => x.key === prevKey);
-    const prevDefaultNeg = prevModel ? getModelPromptExample(prevModel.family).negativePrompt : DEFAULT_NEG_PROMPT;
-    const nextDefaultNeg = getModelPromptExample(m.family).negativePrompt;
     setSelectedModelKey(m.key); setSlotOverrides({});
-    if (prevDefaultNeg !== nextDefaultNeg) {
-      setNegativeLayers((prev) =>
-        prev.length === 1 && prev[0].content.trim() === prevDefaultNeg
-          ? [{ ...prev[0], content: nextDefaultNeg }]
-          : prev,
-      );
-    }
-  }, []);
+    syncUntouchedNegativePrompt(prevModel?.family, m.family);
+  }, [syncUntouchedNegativePrompt]);
 
   // The one global sampling set, persisted like other UI settings.
   // Loaded once from config; afterwards only direct edits are saved

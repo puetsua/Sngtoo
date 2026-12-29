@@ -70,7 +70,7 @@ export const MAX_RECENT_FILES = 6;
 export const RESTORED_DIRTY_KEY = "__restored_dirty__";
 export const MAX_CLOSED_TABS = 20;
 const MAX_ATT_CHARS = 16_000_000;
-export const DEFAULT_NEG_PROMPT = "lowres, bad anatomy, bad hands, worst quality, low quality, blurry";
+export const DEFAULT_NEG_PROMPT = getModelPromptExample().negativePrompt;
 
 export const CONTROL_TYPES = [
   { id: "openpose", label: "OpenPose" }, { id: "scribble", label: "Scribble" },
