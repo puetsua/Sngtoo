@@ -34,7 +34,7 @@ import { getDict, normalizeLang, type LanguageCode } from "./i18n";
 import { preprocessControlImage, prepareImageDataUrl, type ControlPreprocessor } from "./utils/imagePreprocess";
 import { applyLorasAction, applyParamsAction, applyPromptAction, buildWorkspaceState, type WorkspaceContext } from "./utils/mcpWorkspace";
 import {
-  buildSmartModels, isModelSupported, loraCompatStatus, modelGroupKeyOf, type AppConfig, type CatalogResponse, type CircularMode, type ComponentSlotId,
+  buildSmartModels, isAnimaRemap, isModelSupported, loraCompatStatus, modelGroupKeyOf, type AppConfig, type CatalogResponse, type CircularMode, type ComponentSlotId,
   type ModelGroupKey,
   type DetailerCropProgress, type DetailerModelsResponse, type DetailerOptions, type DetectDetailerCropsResponse,
   type FileStamp, type GalleryItem, type HiresOptions, type LoraIndexEntry, type LoraSelection, type ModelStatus,
@@ -2749,7 +2749,7 @@ export default function App() {
                                       </span>
                                     )}
                                     <span className="truncate">{displayName}</span>
-                                    {entry && !entry.missing && entry.baseModel === "anima" && entry.animaLayout !== "anima29" && currentModel?.family === "anima" && currentModel?.animaLayout === "anima29" && (
+                                    {entry && !entry.missing && isAnimaRemap(entry.baseModel, entry.animaLayout, currentModel?.family, currentModel?.animaLayout) && (
                                       <span role="img" aria-label={t.loraAnimaRemapHint} title={t.loraAnimaRemapHint} className="shrink-0 text-fg-info no-underline">
                                         <Info aria-hidden="true" className="h-icon-sm w-icon-sm" />
                                       </span>

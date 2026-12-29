@@ -217,6 +217,10 @@ export function loraCompatStatus(baseModel: string, family?: string, loraAnimaLa
   return "none";
 }
 
+export function isAnimaRemap(baseModel: string, loraAnimaLayout?: string, family?: string, modelAnimaLayout?: string): boolean {
+  return family === "anima" && modelAnimaLayout === "anima29" && baseModel === "anima" && loraAnimaLayout !== "anima29";
+}
+
 export interface LoraIndex {
   entries: LoraIndexEntry[];
   scannedAt: string;

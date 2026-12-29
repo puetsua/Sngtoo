@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import type { TranslationDict } from "../i18n";
-import { loraCompatStatus, type CivitaiInfo, type LoraIndexEntry, type LoraSelection } from "../types";
+import { isAnimaRemap, loraCompatStatus, type CivitaiInfo, type LoraIndexEntry, type LoraSelection } from "../types";
 import { civitaiImageUrl, clearCivitaiCache, fetchCivitaiInfo, getCachedCivitai } from "../utils/civitai";
 
 const ICON_BTN = "ds-focus-ring grid h-control-md w-control-md shrink-0 place-items-center rounded-control text-fg-muted transition hover:bg-state-hover hover:text-fg-strong disabled:opacity-50";
@@ -390,7 +390,7 @@ export function LoraBrowser({
                     <DetailRow label={t.loraBaseModel} value={<span className={BASE_TAG[loraLayoutKey(activeEntry)] ?? "text-fg"}>{baseLabel(loraLayoutKey(activeEntry), t)}</span>} />
                     {currentFamily && (() => {
                       const c = loraCompatStatus(activeEntry.baseModel, currentFamily, activeEntry.animaLayout, currentAnimaLayout);
-                      const autoRemap = c === "ok" && activeEntry.baseModel === "anima" && loraLayoutKey(activeEntry) === "anima" && currentAnimaLayout === "anima29";
+                      const autoRemap = c === "ok" && isAnimaRemap(activeEntry.baseModel, activeEntry.animaLayout, currentFamily, currentAnimaLayout);
                       return (
                         <DetailRow
                           label={currentModelLabel ?? t.loraMatchCurrent}
@@ -477,7 +477,7 @@ function LoraItem({
   selected: boolean; active: boolean; onCardClick: () => void; onStar: () => void; onCopyTrigger: (trigger: string) => void;
 }) {
   const incompatible = !entry.missing && loraCompatStatus(entry.baseModel, currentFamily, entry.animaLayout, currentAnimaLayout) === "bad";
-  const animaRemap = !entry.missing && entry.baseModel === "anima" && entry.animaLayout !== "anima29" && currentFamily === "anima" && currentAnimaLayout === "anima29";
+  const animaRemap = !entry.missing && isAnimaRemap(entry.baseModel, entry.animaLayout, currentFamily, currentAnimaLayout);
   const star = (
     <button type="button" onClick={(e) => { e.stopPropagation(); onStar(); }} aria-label={t.loraFavorites} title={entry.favorite ? "★" : "☆"}
       className={`ds-focus-ring pointer-events-auto absolute top-1.5 right-1.5 z-10 grid h-control-sm w-control-sm place-items-center rounded-control bg-scrim backdrop-blur-sm hover:bg-canvas ${entry.favorite ? "text-fg-warning" : "text-fg"}`}
@@ -525,7 +525,7 @@ function LoraItem({
               <div className="flex items-center gap-1 text-xs font-semibold text-fg-strong" title={entry.name}>
                 <span className="min-w-0 truncate">{entry.name}</span>
                 {animaRemap && (
-                  <span role="img" aria-label={t.loraAnimaRemapHint} title={t.loraAnimaRemapHint} className="shrink-0 text-fg-info">
+                  <span role="img" aria-label={t.loraAnimaRemapHint} title={t.loraAnimaRemapHint} className="pointer-events-auto shrink-0 text-fg-info">
                     <Info aria-hidden="true" className="h-icon-sm w-icon-sm" />
                   </span>
                 )}
@@ -551,12 +551,12 @@ function LoraItem({
                 {selected && <Check aria-hidden="true" className="h-3 w-3 shrink-0 text-fg-accent" strokeWidth={3} />}
                 <span className="truncate">{entry.name}</span>
                 {animaRemap && (
-                  <span role="img" aria-label={t.loraAnimaRemapHint} title={t.loraAnimaRemapHint} className="shrink-0 text-fg-info">
+                  <span role="img" aria-label={t.loraAnimaRemapHint} title={t.loraAnimaRemapHint} className="pointer-events-auto shrink-0 text-fg-info">
                     <Info aria-hidden="true" className="h-icon-sm w-icon-sm" />
                   </span>
                 )}
                 {incompatible && (
-                  <span role="img" aria-label={t.loraIncompatibleHint} title={t.loraIncompatibleHint} className="shrink-0 text-fg-warning">
+                  <span role="img" aria-label={t.loraIncompatibleHint} title={t.loraIncompatibleHint} className="pointer-events-auto shrink-0 text-fg-warning">
                     <AlertTriangle aria-hidden="true" className="h-icon-sm w-icon-sm" />
                   </span>
                 )}
