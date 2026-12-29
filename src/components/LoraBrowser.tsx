@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AlertTriangle, Check, Copy, ExternalLink, Grid2x2, ImagePlus, List, Loader2,
+  AlertTriangle, Check, Copy, ExternalLink, Grid2x2, ImagePlus, Info, List, Loader2,
   PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, RefreshCw, RotateCcw, Search, Star, X,
 } from "lucide-react";
 import { api } from "../api";
@@ -477,6 +477,7 @@ function LoraItem({
   selected: boolean; active: boolean; onCardClick: () => void; onStar: () => void; onCopyTrigger: (trigger: string) => void;
 }) {
   const incompatible = !entry.missing && loraCompatStatus(entry.baseModel, currentFamily, entry.animaLayout, currentAnimaLayout) === "bad";
+  const animaRemap = !entry.missing && entry.baseModel === "anima" && entry.animaLayout !== "anima29" && currentFamily === "anima" && currentAnimaLayout === "anima29";
   const star = (
     <button type="button" onClick={(e) => { e.stopPropagation(); onStar(); }} aria-label={t.loraFavorites} title={entry.favorite ? "★" : "☆"}
       className={`ds-focus-ring pointer-events-auto absolute top-1.5 right-1.5 z-10 grid h-control-sm w-control-sm place-items-center rounded-control bg-scrim backdrop-blur-sm hover:bg-canvas ${entry.favorite ? "text-fg-warning" : "text-fg"}`}
@@ -521,7 +522,14 @@ function LoraItem({
               )}
             </LoraThumb>
             <div className="px-0.5 pt-1.5 pb-0.5">
-              <div className="truncate text-xs font-semibold text-fg-strong" title={entry.name}>{entry.name}</div>
+              <div className="flex items-center gap-1 text-xs font-semibold text-fg-strong" title={entry.name}>
+                <span className="min-w-0 truncate">{entry.name}</span>
+                {animaRemap && (
+                  <span role="img" aria-label={t.loraAnimaRemapHint} title={t.loraAnimaRemapHint} className="shrink-0 text-fg-info">
+                    <Info aria-hidden="true" className="h-3 w-3" />
+                  </span>
+                )}
+              </div>
               <div className="mt-0.5 flex justify-between gap-1 text-2xs text-fg-subtle">
                 <span className="truncate">{entry.folder || t.loraFolderRoot}/</span>
                 <span className="shrink-0">{formatBytes(entry.sizeBytes)}</span>
@@ -542,6 +550,11 @@ function LoraItem({
               <div className="flex items-center gap-1 truncate text-xs font-semibold text-fg-strong">
                 {selected && <Check aria-hidden="true" className="h-3 w-3 shrink-0 text-fg-accent" strokeWidth={3} />}
                 <span className="truncate">{entry.name}</span>
+                {animaRemap && (
+                  <span role="img" aria-label={t.loraAnimaRemapHint} title={t.loraAnimaRemapHint} className="shrink-0 text-fg-info">
+                    <Info aria-hidden="true" className="h-3 w-3" />
+                  </span>
+                )}
                 {incompatible && (
                   <span role="img" aria-label={t.loraIncompatibleHint} title={t.loraIncompatibleHint} className="shrink-0 text-fg-warning">
                     <AlertTriangle aria-hidden="true" className="h-3 w-3" />

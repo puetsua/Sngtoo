@@ -138,6 +138,7 @@ const MESSAGES = {
   loraDetails: ["Details", "詳情", "詳細"],
   loraCompatible: ["Compatible", "相容", "互換"],
   loraCompatibleRemap: ["Auto-remapped", "自動轉換", "自動変換"],
+  loraAnimaRemapHint: ["Converted from Anima 1.0 for Anima 2.9B — not guaranteed to work identically.", "已由 Anima 1.0 轉換為 Anima 2.9B，不保證完全相容。", "Anima 1.0 から Anima 2.9B 向けに変換済みです。完全な動作は保証されません。"],
   loraIncompatible: ["Incompatible", "不相容", "非互換"],
   loraIncompatibleHint: ["This LoRA is not compatible with the current model", "此 LoRA 與目前模型不相容", "この LoRA は現在のモデルと互換性がありません"],
   loraTriggerCopied: ["Copied: {text}", "已複製：{text}", "コピーしました：{text}"],

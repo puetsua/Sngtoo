@@ -2749,6 +2749,11 @@ export default function App() {
                                       </span>
                                     )}
                                     <span className="truncate">{displayName}</span>
+                                    {entry && !entry.missing && entry.baseModel === "anima" && entry.animaLayout !== "anima29" && currentModel?.family === "anima" && currentModel?.animaLayout === "anima29" && (
+                                      <span role="img" aria-label={t.loraAnimaRemapHint} title={t.loraAnimaRemapHint} className="shrink-0 text-fg-info no-underline">
+                                        <Info aria-hidden="true" className="h-3 w-3" />
+                                      </span>
+                                    )}
                                   </span>
                                   {mergedPreviewOnly ? (
                                     <span className={`shrink-0 font-mono text-2xs ${enabled ? "text-fg-accent" : "text-fg-subtle"}`}>{l.multiplier.toFixed(2)}</span>
