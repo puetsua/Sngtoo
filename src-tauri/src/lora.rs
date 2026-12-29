@@ -65,7 +65,7 @@ pub struct LoraIndex {
     pub roots: Vec<String>,
 }
 
-const LORA_INDEX_CACHE_VERSION: u32 = 2;
+const LORA_INDEX_CACHE_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -226,6 +226,9 @@ pub(crate) fn detect_base_model(meta: &HashMap<String, String>, name_hint: &str,
     let both_clean = both.replace("animal", "").replace("animation", "");
     let hint_clean = hint.replace("animal", "").replace("animation", "");
     if both_clean.contains("anima") || hint_clean.contains("am29") || hint_clean.contains("anima29") || crate::lora_remap::has_anima_lora_keys(keys) { "anima" }
+    else if both.contains("noobai") || hint.contains("noobai") {
+        if both.contains("vpred") || both.contains("v-pred") || both.contains("v_pred") { "noobai_vpred" } else { "noobai" }
+    }
     else if both.contains("illustrious") || hint.contains("ilxl") { "illustrious" }
     else if both.contains("pony") || both.contains("sdxl") || both.contains("stable-diffusion-xl") { "sdxl" }
     else if both.contains("sd_v1") || both.contains("stable-diffusion-v1") || both.contains("sd1") { "sd1" }
@@ -465,6 +468,8 @@ mod tests {
     fn detect_base_model_ignores_animal_words_and_uses_tensor_keys() {
         let meta: HashMap<String, String> = HashMap::new();
         assert_eq!(detect_base_model(&meta, "IllustriousXL/Ankha-Animal Crossing-IL.safetensors", &[]), "illustrious");
+        assert_eq!(detect_base_model(&meta, "NoobAI/style_noobai.safetensors", &[]), "noobai");
+        assert_eq!(detect_base_model(&meta, "noobai-xl-vpred-lora.safetensors", &[]), "noobai_vpred");
         assert_eq!(detect_base_model(&meta, "Anima/some.safetensors", &[]), "anima");
         let anima_keys = vec!["lora_unet_blocks_0_cross_attn_q_proj.lora_down.weight".to_string()];
         assert_eq!(detect_base_model(&meta, "unlabeled_style.safetensors", &anima_keys), "anima");
