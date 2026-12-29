@@ -303,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn backs_up_corrupt_config_file() {
+    fn config_file_persistence_and_backup() {
         let dir = test_dir("backup");
         let path = dir.join("sngtoo.json");
         std::fs::write(&path, "{broken").unwrap();
@@ -311,10 +311,7 @@ mod tests {
         assert!(!path.exists());
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), "{broken");
         let _ = std::fs::remove_dir_all(&dir);
-    }
 
-    #[test]
-    fn writes_config_atomically() {
         let dir = test_dir("atomic");
         let path = dir.join("sngtoo.json");
         write_atomic(&path, br#"{"ok":true}"#).expect("atomic save should succeed");
@@ -332,7 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn detects_generic_upscaler_and_embedding_subdirs() {
+    fn config_model_dir_defaults_and_overrides() {
         let dir = test_dir("subdirs");
         let models = dir.join("models");
         let upscalers = models.join("upscalers");
@@ -343,19 +340,11 @@ mod tests {
         assert_eq!(detect_upscaler_dir(&dirs), upscalers.to_string_lossy());
         assert_eq!(detect_embd_dir(&dirs), embd.to_string_lossy());
         let _ = std::fs::remove_dir_all(&dir);
-    }
 
-    #[test]
-    fn default_config_uses_app_local_models_dir() {
-        let cfg = AppConfig::default_config();
+        let mut cfg = AppConfig::default_config();
         let expected = AppConfig::resolve_base_dir().join("models").to_string_lossy().to_string();
         assert_eq!(cfg.model_dirs, vec![expected]);
         assert!(!cfg.upscaler_dir.to_ascii_lowercase().contains("comfyui"));
-    }
-
-    #[test]
-    fn custom_detectors_and_preprocessors_dirs_override_engine_defaults() {
-        let mut cfg = AppConfig::default_config();
         assert_eq!(cfg.detectors_dir(), PathBuf::from(&cfg.engine_dir).join("detectors"));
         assert_eq!(cfg.preprocessors_dir(), PathBuf::from(&cfg.engine_dir).join("preprocessors"));
         cfg.detectors_dir = r"D:\custom\det".into();

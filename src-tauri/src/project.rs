@@ -339,17 +339,17 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn appends_sngtoo_extension_when_missing() {
+    fn sngtoo_document_paths_and_round_trip() {
         assert_eq!(ensure_sngtoo_extension(Path::new("demo")), PathBuf::from("demo.sngtoo"));
         assert_eq!(ensure_sngtoo_extension(Path::new("demo.sngtoo")), PathBuf::from("demo.sngtoo"));
         assert_eq!(ensure_sngtoo_extension(Path::new("demo.SNGTOO")), PathBuf::from("demo.SNGTOO"));
         assert_eq!(ensure_sngtoo_extension(Path::new("v1.2")), PathBuf::from("v1.2.sngtoo"));
-    }
 
-    #[test]
-    fn round_trip_write_and_read_sngtoo_document() {
         let dir = std::env::temp_dir().join(format!("sngtoo_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
+        assert_eq!(sngtoo_file_stamp(&dir), None);
+        assert_eq!(sngtoo_file_stamp(&dir.join("missing.sngtoo")), None);
+
         let doc = json!({ "format": "sngtoo", "version": 1, "prompt": "1girl, anime", "steps": 28 });
         let saved = write_sngtoo_document(&dir.join("character_sheet"), &doc).expect("write failed");
         assert!(saved.path.ends_with(".sngtoo"));
@@ -368,24 +368,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn stamp_is_none_for_missing_or_directory_paths() {
-        let dir = std::env::temp_dir().join(format!("sngtoo_stamp_test_{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        assert_eq!(sngtoo_file_stamp(&dir), None);
-        assert_eq!(sngtoo_file_stamp(&dir.join("missing.sngtoo")), None);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(all(windows, target_pointer_width = "64"))]
-    #[test]
-    fn openfilenamew_size_matches_win64() {
-        assert_eq!(win_dialog::ofn_struct_size(), 152);
-    }
-
     #[cfg(windows)]
     #[test]
-    fn parse_multi_select_buf_handles_empty_single_and_multiple() {
+    fn win32_file_dialog_helpers() {
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(win_dialog::ofn_struct_size(), 152);
         let encode = |parts: &[&str]| -> Vec<u16> {
             let mut buf: Vec<u16> = parts
                 .iter()

@@ -1342,7 +1342,7 @@ mod tests {
     }
 
     #[test]
-    fn save_png_and_meta_appends_suffix_when_template_has_no_seq() {
+    fn save_png_and_meta_sequence_rules() {
         let dir = test_output_dir("no_seq");
         let od = dir.to_string_lossy().to_string();
         assert_eq!(save_png_and_meta(&od, "{seed}", b"one", None, "0").unwrap().file_name, "0.png");
@@ -1352,54 +1352,36 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("0_1.png")).unwrap(), b"two");
         assert_eq!(std::fs::read(dir.join("0_2.png")).unwrap(), b"three");
         let _ = std::fs::remove_dir_all(&dir);
-    }
 
-    #[test]
-    fn save_png_and_meta_still_expands_seq_tokens() {
         let dir = test_output_dir("with_seq");
         let od = dir.to_string_lossy().to_string();
         assert_eq!(save_png_and_meta(&od, "{seed}_{seq:5d}", b"one", None, "0").unwrap().file_name, "0_00001.png");
         assert_eq!(save_png_and_meta(&od, "{seed}_{seq:5d}", b"two", None, "0").unwrap().file_name, "0_00002.png");
         let _ = std::fs::remove_dir_all(&dir);
-    }
 
-    #[test]
-    fn save_png_and_meta_continues_non_leading_seq_from_existing_files() {
         let dir = test_output_dir("non_leading_seq");
         for f in ["0_00001.png", "0_00005.png", "猫猫.png"] { std::fs::write(dir.join(f), b"old").unwrap(); }
         assert_eq!(save_png_and_meta(&dir.to_string_lossy(), "{seed}_{seq:5d}", b"new", None, "0").unwrap().file_name, "0_00006.png");
         let _ = std::fs::remove_dir_all(&dir);
-    }
 
-    #[test]
-    fn save_png_and_meta_sequence_continues_across_seeds_and_suffixes() {
         let dir = test_output_dir("seq_across_seeds");
         let od = dir.to_string_lossy().to_string();
         for f in ["00001_11111111.png", "00007_22222222.png", "00003_33333333_1.png", "unrelated.png"] { std::fs::write(dir.join(f), b"old").unwrap(); }
         assert_eq!(save_png_and_meta(&od, "{seq:5d}_{seed}", b"new", None, "0").unwrap().file_name, "00008_0.png");
         assert_eq!(save_png_and_meta(&od, "{seq:5d}_{seed}", b"new2", None, "1").unwrap().file_name, "00009_0_1.png");
         let _ = std::fs::remove_dir_all(&dir);
-    }
 
-    #[test]
-    fn save_png_and_meta_sequence_counts_suffixed_files_for_seq_ending_template() {
         let dir = test_output_dir("seq_suffixed");
         for f in ["0_00005_1.png", "0_00002.png"] { std::fs::write(dir.join(f), b"old").unwrap(); }
         assert_eq!(save_png_and_meta(&dir.to_string_lossy(), "{seed}_{seq:5d}", b"new", None, "1").unwrap().file_name, "0_00006_1.png");
         let _ = std::fs::remove_dir_all(&dir);
-    }
 
-    #[test]
-    fn save_png_and_meta_seq_token_in_dir_part_does_not_break_save() {
         let dir = test_output_dir("seq_in_dir");
         let item = save_png_and_meta(&dir.to_string_lossy(), "{seq:5d}/{seed}", b"new", None, "0").unwrap();
         assert_eq!(item.file_name, "0.png");
         assert!(dir.join("{seq_5d}").join("0.png").exists());
         let _ = std::fs::remove_dir_all(&dir);
-    }
 
-    #[test]
-    fn save_png_and_meta_sequence_with_consecutive_wildcard_tokens() {
         let dir = test_output_dir("seq_consecutive_wildcards");
         std::fs::write(dir.join("20260101120000_00009.png"), b"old").unwrap();
         let next = save_png_and_meta(&dir.to_string_lossy(), "{date}{time}_{seq:5d}", b"new", None, "0").unwrap();
@@ -1408,7 +1390,7 @@ mod tests {
     }
 
     #[test]
-    fn strips_line_hash_and_block_comments() {
+    fn strips_comments_from_prompts_and_layers() {
         let input = "// character\n1girl, solo, // main subject\n# outfit note\nwhite shirt, /* red dress, */ purple hair,\n/* multi-line\n   experiment */\n(ears up:1.1)";
         assert_eq!(strip_prompt_comments(input), "1girl, solo,\nwhite shirt,  purple hair,\n(ears up:1.1)");
         assert_eq!(strip_prompt_comments("1girl, color #ff00aa, (detail:1.2)"), "1girl, color #ff00aa, (detail:1.2)");
@@ -1417,30 +1399,23 @@ mod tests {
         assert_eq!(strip_prompt_comments("// note: /* opens a block\n1girl, solo"), "1girl, solo");
         assert_eq!(strip_prompt_comments("# see /*\n1girl, solo"), "1girl, solo");
         assert_eq!(strip_prompt_comments("1girl // /* x\nsolo"), "1girl\nsolo");
-    }
 
-    #[test]
-    fn selects_flux2_klein_encoder_by_size() {
-        let (dev, k4, k9) = (Some("mistral".into()), Some("qwen_3_4b".into()), Some("qwen_3_8b".into()));
-        assert_eq!(select_flux2_llm("flux-2-klein-4b", &dev, &k4, &k9).map(String::as_str), Some("qwen_3_4b"));
-        assert_eq!(select_flux2_llm("flux-2-klein-9b", &dev, &k4, &k9).map(String::as_str), Some("qwen_3_8b"));
-        assert_eq!(select_flux2_llm("flux-2-dev", &dev, &k4, &k9).map(String::as_str), Some("mistral"));
-    }
-
-    #[test]
-    fn canonicalizes_official_comfy_encoder_names() {
-        assert_eq!(canonical_model_name("qwen_2.5_vl_7b_fp8_scaled.safetensors"), "qwen25vl7bfp8scaledsafetensors");
-        assert!(canonical_model_name("qwen_3_4b.safetensors").contains(&canonical_model_name("qwen_3_4b")));
-        assert!(canonical_model_name("qwen_3_8b_fp8mixed.safetensors").contains(&canonical_model_name("qwen_3_8b")));
-    }
-
-    #[test]
-    fn strip_layer_comments_removes_comments_from_layer_contents() {
         let mut layers = vec![
             PromptLayer { id: "a".into(), name: "L1".into(), content: "// secret note\n1girl".into(), enabled: true, collapsed: true, textarea_height: None },
             PromptLayer { id: "b".into(), name: "L2".into(), content: "solo /* note */".into(), enabled: true, collapsed: true, textarea_height: None },
         ];
         strip_layer_comments(&mut layers);
         assert_eq!((layers[0].content.as_str(), layers[1].content.as_str()), ("1girl", "solo"));
+    }
+
+    #[test]
+    fn encoder_selection_and_canonicalization() {
+        let (dev, k4, k9) = (Some("mistral".into()), Some("qwen_3_4b".into()), Some("qwen_3_8b".into()));
+        assert_eq!(select_flux2_llm("flux-2-klein-4b", &dev, &k4, &k9).map(String::as_str), Some("qwen_3_4b"));
+        assert_eq!(select_flux2_llm("flux-2-klein-9b", &dev, &k4, &k9).map(String::as_str), Some("qwen_3_8b"));
+        assert_eq!(select_flux2_llm("flux-2-dev", &dev, &k4, &k9).map(String::as_str), Some("mistral"));
+        assert_eq!(canonical_model_name("qwen_2.5_vl_7b_fp8_scaled.safetensors"), "qwen25vl7bfp8scaledsafetensors");
+        assert!(canonical_model_name("qwen_3_4b.safetensors").contains(&canonical_model_name("qwen_3_4b")));
+        assert!(canonical_model_name("qwen_3_8b_fp8mixed.safetensors").contains(&canonical_model_name("qwen_3_8b")));
     }
 }

@@ -426,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn a1111_reference_cases() {
+    fn prompt_schedule_parsing_and_localization() {
         // Matches AUTOMATIC1111 prompt_parser.py doctests.
         assert_eq!(stages("test", 10), vec![(10, "test".into())]);
         assert_eq!(stages("a [b:3]", 10), vec![(3, "a ".into()), (10, "a b".into())]);
@@ -435,57 +435,39 @@ mod tests {
         assert_eq!(stages("a [[[b]]:2]", 10), vec![(2, "a ".into()), (10, "a [[b]]".into())]);
         assert_eq!(stages("[(a:2):3]", 10), vec![(3, "".into()), (10, "(a:2)".into())]);
         assert_eq!(stages("a[b:[c:d:2]:1]e", 10), vec![(1, "abe".into()), (2, "ace".into()), (10, "ade".into())]);
-    }
 
-    #[test]
-    fn issue_syntax_variants() {
-        // [from:to:when] swap
+        // Syntax variants: swap, fraction, removal, addition, clamping.
         assert_eq!(stages("landscape [red:blue:5]", 20), vec![(5, "landscape red".into()), (20, "landscape blue".into())]);
-        // fraction
         assert_eq!(stages("[fantasy:cyberpunk:0.5]", 20), vec![(10, "fantasy".into()), (20, "cyberpunk".into())]);
-        // [from::when] removal
         assert_eq!(stages("1girl, [red hair::10], dress", 20), vec![(10, "1girl, red hair, dress".into()), (20, "1girl, , dress".into())]);
-        // [to:when] addition after step
         assert_eq!(stages("1girl [glasses:0.5]", 20), vec![(10, "1girl ".into()), (20, "1girl glasses".into())]);
-        // when = 0 -> after applies from step 1; when >= steps -> before applies for the whole run
         assert_eq!(stages("[a:b:0]", 10), vec![(10, "b".into())]);
         assert_eq!(stages("[a:b:99]", 10), vec![(10, "a".into())]);
-    }
 
-    #[test]
-    fn non_schedule_and_escapes_untouched() {
+        // Non-schedules and escapes stay untouched.
         assert!(!contains_schedule_syntax("[blue] and (red:1.2) and [a:b]"));
         assert_eq!(stages("[blue] and (red:1.2) and [a:b]", 10), vec![(10, "[blue] and (red:1.2) and [a:b]".into())]);
         assert!(!contains_schedule_syntax(r"\[a:b:5\]"));
         assert_eq!(stages(r"\[a:b:5\], [c:d:2]", 10), vec![(2, r"\[a:b:5\], c".into()), (10, r"\[a:b:5\], d".into())]);
         assert!(!contains_schedule_syntax("[unclosed:5"));
-    }
 
-    #[test]
-    fn multiple_independent_schedules_merge_intervals() {
+        // Multiple independent schedules merge intervals.
         assert_eq!(
             stages("[a:b:3] and [c:d:7]", 10),
             vec![(3, "a and c".into()), (7, "b and c".into()), (10, "b and d".into())]
         );
-    }
 
-    #[test]
-    fn localize_maps_img2img_strength_offset() {
+        // Localization maps img2img strength offset.
         let st = expand_prompt_stages("[a:b:4] tail", 10);
-        // strength = 0.5 on 10 steps -> DGL retained = floor(5)+1 = 6 local steps (7 sigmas),
-        // global offset = 10 - 6 = 4, so local step 1 maps to global step 5.
         let local = localize_stages(&st, 4, 6);
-        // Global steps 5..10 are all in stage 2 (b), so no local switch remains.
         assert_eq!(local, vec![LocalStage { after_steps: 6, prompt: "b tail".into() }]);
-        let local2 = localize_stages(&st, 2, 5); // global steps 3..7 -> a tail for 3..4, b tail for 5..7
+        let local2 = localize_stages(&st, 2, 5);
         assert_eq!(local2, vec![
             LocalStage { after_steps: 2, prompt: "a tail".into() },
             LocalStage { after_steps: 5, prompt: "b tail".into() },
         ]);
-    }
 
-    #[test]
-    fn comment_stripping_preserves_schedule() {
+        // Comment stripping preserves schedule syntax.
         let mut req: crate::pipeline::GenerateRequest = serde_json::from_value(serde_json::json!({
             "prompt": "1girl, [red hair:blue hair:0.5] // note\n[glasses:8]",
             "negativePrompt": "bad", "recipe": "anima", "modelLabel": "m",
@@ -495,10 +477,20 @@ mod tests {
         })).unwrap();
         req.prepare().unwrap();
         assert_eq!(req.prompt, "1girl, [red hair:blue hair:0.5]\n[glasses:8]");
+
+        // Empty branches in scheduling.
+        assert_eq!(
+            stages("1girl, [purple theme::0.5]", 10),
+            vec![(5, "1girl, purple theme".into()), (10, "1girl, ".into())]
+        );
+        assert_eq!(
+            stages("[:glasses:0.5]", 10),
+            vec![(5, "".into()), (10, "glasses".into())]
+        );
     }
 
     #[test]
-    fn wildcard_choices_are_seeded_and_reproducible() {
+    fn wildcard_expansion_and_scheduling() {
         let raw = "{blue hat|red hat}, 1girl";
         let a1 = expand_wildcards(raw, 42);
         let a2 = expand_wildcards(raw, 42);
@@ -509,21 +501,8 @@ mod tests {
             seen.insert(expand_wildcards(raw, seed));
         }
         assert_eq!(seen.len(), 2, "both alternatives should appear across seeds: {seen:?}");
-    }
 
-    #[test]
-    fn empty_branches_are_allowed() {
-        // [purple theme::0.5] removes "purple theme" after floor(0.5 * steps).
-        assert_eq!(
-            stages("1girl, [purple theme::0.5]", 10),
-            vec![(5, "1girl, purple theme".into()), (10, "1girl, ".into())]
-        );
-        // {:to:when} with empty from also works.
-        assert_eq!(
-            stages("[:glasses:0.5]", 10),
-            vec![(5, "".into()), (10, "glasses".into())]
-        );
-        // {red hat|} and {|red hat} pick between text and an empty option.
+        // Empty options in wildcards.
         let mut seen = std::collections::HashSet::new();
         for seed in 1..64 {
             seen.insert(expand_wildcards("{red hat|}", seed));
@@ -535,29 +514,22 @@ mod tests {
         }
         assert_eq!(seen2.len(), 2);
         assert_eq!(expand_wildcards("{|}", 1), "");
-        // Combined empty option + removal schedule stays deterministic per seed.
         let combined = "{red hat|}, [purple theme::0.5]";
         assert_eq!(expand_wildcards(combined, 12), expand_wildcards(combined, 12));
-    }
 
-    #[test]
-    fn wildcard_escapes_nesting_and_non_choices() {
+        // Escapes, nesting, and non-choices.
         assert_eq!(expand_wildcards(r"\{a|b\}, {plain}, {k: 1}", 7), r"\{a|b\}, {plain}, {k: 1}");
         assert_eq!(expand_wildcards("{plain {a|b} tail}", 7).chars().next().unwrap(), '{');
         let nested = expand_wildcards("{red|{sky|navy} blue}", 3);
         assert!(matches!(nested.as_str(), "red" | "sky blue" | "navy blue"), "{nested}");
-        // Pipes inside [...] or (...) are not choice separators for an outer brace.
         assert_eq!(expand_wildcards("{[a|b]:weight}", 1), "{[a|b]:weight}");
-    }
 
-    #[test]
-    fn wildcards_compose_with_prompt_scheduling() {
+        // Wildcards compose with prompt scheduling.
         let expanded = expand_wildcards("{[red|crimson] hat|blue hat} [short:long:5]", 5);
         let stages = expand_prompt_stages(&expanded, 10);
         assert_eq!(stages.len(), 2);
         assert!(stages[0].prompt.ends_with("short"));
         assert!(!stages[0].prompt.contains('{') && !stages[1].prompt.contains('{'));
-        // Wildcard expansion + scheduling is deterministic per seed.
         assert_eq!(expand_wildcards("{red|blue}", 99), expand_wildcards("{red|blue}", 99));
     }
 }

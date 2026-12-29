@@ -476,37 +476,27 @@ mod tests {
     }
 
     #[test]
-    fn lora_roots_supports_plural_and_singular_lora_dirs() {
+    fn lora_roots_resolution() {
         let tmp = std::env::temp_dir().join(format!("sngtoo_lora_roots_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let plural = tmp.join("m1").join("loras");
         let singular = tmp.join("m2").join("lora");
         let direct = tmp.join("lora");
+        let custom = tmp.join("my_styles");
         std::fs::create_dir_all(&plural).unwrap();
         std::fs::create_dir_all(&singular).unwrap();
         std::fs::create_dir_all(&direct).unwrap();
+        std::fs::create_dir_all(&custom).unwrap();
         let roots = lora_roots(&[
             tmp.join("m1").to_string_lossy().into_owned(),
             tmp.join("m2").to_string_lossy().into_owned(),
             direct.to_string_lossy().into_owned(),
         ]);
-        assert_eq!(roots, vec![plural, singular, direct]);
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
-    fn lora_roots_for_config_includes_custom_dir_first() {
-        let tmp = std::env::temp_dir().join(format!("sngtoo_lora_custom_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        let custom = tmp.join("my_styles");
-        let models = tmp.join("models");
-        let sub = models.join("loras");
-        std::fs::create_dir_all(&custom).unwrap();
-        std::fs::create_dir_all(&sub).unwrap();
+        assert_eq!(roots, vec![plural.clone(), singular, direct]);
         let mut cfg = AppConfig::default_config();
-        cfg.model_dirs = vec![models.to_string_lossy().into_owned()];
+        cfg.model_dirs = vec![tmp.join("m1").to_string_lossy().into_owned()];
         cfg.lora_dir = custom.to_string_lossy().into_owned();
-        assert_eq!(lora_roots_for_config(&cfg), vec![custom, sub]);
+        assert_eq!(lora_roots_for_config(&cfg), vec![custom, plural]);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
