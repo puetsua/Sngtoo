@@ -116,12 +116,12 @@ pub fn tool_definitions() -> Value {
     json!([
         {
             "name": "list_models",
-            "description": "List available local image generation models (Anima, IllustriousXL/SDXL, Qwen), LoRAs, and upscalers discovered by Sngtoo.",
+            "description": "List available local image generation models (Anima, SDXL, IllustriousXL, NoobAI-XL, Qwen-Image, FLUX, Chroma, Z-Image), LoRAs, and upscalers discovered by Sngtoo.",
             "inputSchema": { "type": "object", "properties": { "lora_filter": { "type": "string", "description": "Optional substring filter for LoRA names/paths." } } }
         },
         {
             "name": "generate_image",
-            "description": "Generate one or more local images using Sngtoo's running stable-diffusion.cpp engine (Anima, IllustriousXL, SDXL, Qwen). Supports LoRAs, img2img, optional Hires Fix, Face Fix, and Hand Fix. Returns absolute PNG file paths.",
+            "description": "Generate one or more local images using Sngtoo's running stable-diffusion.cpp engine (Anima, SDXL, IllustriousXL, NoobAI-XL, Qwen-Image, FLUX, Chroma, Z-Image). Supports LoRAs, img2img, optional Hires Fix, Face Fix, and Hand Fix. Returns absolute PNG file paths.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

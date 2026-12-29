@@ -34,7 +34,8 @@ import { getDict, normalizeLang, type LanguageCode } from "./i18n";
 import { preprocessControlImage, prepareImageDataUrl, type ControlPreprocessor } from "./utils/imagePreprocess";
 import { applyLorasAction, applyParamsAction, applyPromptAction, buildWorkspaceState, type WorkspaceContext } from "./utils/mcpWorkspace";
 import {
-  buildSmartModels, loraCompatStatus, type AppConfig, type CatalogResponse, type CircularMode, type ComponentSlotId,
+  buildSmartModels, isModelSupported, loraCompatStatus, modelGroupKeyOf, type AppConfig, type CatalogResponse, type CircularMode, type ComponentSlotId,
+  type ModelGroupKey,
   type DetailerCropProgress, type DetailerModelsResponse, type DetailerOptions, type DetectDetailerCropsResponse,
   type FileStamp, type GalleryItem, type HiresOptions, type LoraIndexEntry, type LoraSelection, type ModelStatus,
   type PromptLayer, type PromptLayerJoiner, type ServerStatus, type SmartModelOption, type SngtooDocument, type UiPrefsPatch,
@@ -61,9 +62,9 @@ type ExternalFileChange = { tabId: string; fileName: string; stamp: FileStamp; d
 const fileStampKey = (stamp: FileStamp) => `${stamp.modified}|${stamp.size}`;
 const SLOT_LABELS: Record<string, string> = { clip_l: "CLIP-L", clip_g: "CLIP-G", t5xxl: "T5XXL", llm: "LLM", vae: "VAE" };
 const MODEL_ARCH_OPTIONS: ReadonlyArray<{ id: string; label: string }> = [
-  { id: "anima", label: "Anima" }, { id: "sdxl", label: "SDXL" }, { id: "sd1", label: "SD 1.5" },
+  { id: "anima", label: "Anima" }, { id: "sdxl", label: "SDXL" },
   { id: "qwen", label: "Qwen" }, { id: "flux", label: "Flux" }, { id: "flux2", label: "Flux 2" },
-  { id: "sd3", label: "SD3 / 3.5" }, { id: "chroma", label: "Chroma" }, { id: "zimage", label: "Z-Image" },
+  { id: "chroma", label: "Chroma" }, { id: "zimage", label: "Z-Image" },
 ];
 const REQUIRED_SLOTS: Partial<Record<string, string[]>> = {
   flux: ["clip_l", "t5xxl", "vae"], sd3: ["clip_l", "clip_g", "t5xxl", "vae"],
@@ -658,17 +659,19 @@ export default function App() {
   const refreshModelStatus = useCallback(async () => { try { setLoadedModelStatus(await api.getModelStatus()); } catch { /* ignore */ } }, []);
 
   useEffect(() => {
-    if (!parsedCatalog.models.length || parsedCatalog.models.some((m) => m.key === selectedModelKey)) return;
-    selectModel(parsedCatalog.models.find((m) => m.family === "anima") ?? parsedCatalog.models.find((m) => m.family === "sdxl") ?? parsedCatalog.models[0]);
+    const supported = parsedCatalog.models.filter(isModelSupported);
+    if (!supported.length || supported.some((m) => m.key === selectedModelKey)) return;
+    selectModel(supported.find((m) => m.family === "anima") ?? supported.find((m) => m.family === "sdxl") ?? supported[0]);
   }, [parsedCatalog.models, selectedModelKey, selectModel]);
 
   const loadCatalogAndGallery = useCallback(async () => {
     try {
       const cat = await api.getCatalog();
       const { models, upscalers, controlNets } = buildSmartModels(cat, archOverridesRef.current);
+      const supportedModels = models.filter(isModelSupported);
       const curSnap = latestSnapshotRef.current;
-      const preferredModel = models.length && !models.some((m) => m.key === curSnap.selectedModelKey)
-        ? models.find((m) => m.family === "anima") ?? models.find((m) => m.family === "sdxl") ?? models[0] : null;
+      const preferredModel = supportedModels.length && !supportedModels.some((m) => m.key === curSnap.selectedModelKey)
+        ? supportedModels.find((m) => m.family === "anima") ?? supportedModels.find((m) => m.family === "sdxl") ?? supportedModels[0] : null;
       const nextControlNetId = controlNets.length && (!curSnap.controlNetId || !controlNets.some((c) => c.id === curSnap.controlNetId))
         ? (controlNets.find((c) => c.isUnion) ?? controlNets[0]).id : null;
       const firstUp = upscalers.find((u) => u.model && u.name.toLowerCase().includes("animesharp")) ?? upscalers.find((u) => u.model);
@@ -946,6 +949,7 @@ export default function App() {
 
   const handleGenerate = useCallback(async () => {
     if (!currentModel) return pushError(t.noModelsFound);
+    if (!isModelSupported(currentModel)) return pushError(t.modelUnsupportedError);
     if (serverStatus.state !== "ready") return pushError(serverStatus.error ?? "Engine is not ready.");
     if (!finalPrompt) return pushError("Enter a prompt first.");
     const isInpaint = mode === "inpaint", isImg2Img = mode === "img2img";
@@ -979,7 +983,7 @@ export default function App() {
       const e = loraEntryByPath.get(l.path);
       if (!e) return false;
       if (e.missing) return true;
-      return loraCompatStatus(e.baseModel, currentModel.family, e.animaLayout, currentModel.animaLayout) === "bad";
+      return loraCompatStatus(e.baseModel, currentModel.family, e.animaLayout, currentModel.animaLayout, currentModel.sdxlVariant) === "bad";
     });
     if (loraProblem) return pushError(`LoRA not available for this model: ${loraProblem.path.split(/[\\/]/).pop()?.replace(/\.safetensors$/i, "") ?? loraProblem.path}`);
 
@@ -1902,11 +1906,15 @@ export default function App() {
   }, [gallery, gallerySearch]);
 
   const groupedModels = useMemo(() => {
-    const known = new Set(["anima", "sdxl", "flux", "sd3", "qwen", "sd1"]);
-    const g = { anima: [] as SmartModelOption[], sdxl: [] as SmartModelOption[], flux: [] as SmartModelOption[], sd3: [] as SmartModelOption[], qwen: [] as SmartModelOption[], sd1: [] as SmartModelOption[], other: [] as SmartModelOption[] };
-    for (const m of parsedCatalog.models) (known.has(m.family) ? g[m.family as keyof typeof g] : g.other).push(m);
+    const g: Record<ModelGroupKey, SmartModelOption[]> = {
+      anima: [], anima29: [], sdxl: [], illustrious: [], noobai: [], noobai_vpred: [],
+      flux: [], qwen: [], chroma: [], zimage: [], unsupported: [],
+    };
+    for (const m of parsedCatalog.models) g[modelGroupKeyOf(m)].push(m);
     return g;
   }, [parsedCatalog.models]);
+
+  const firstSdxlModel = useMemo(() => parsedCatalog.models.find((m) => m.family === "sdxl" && isModelSupported(m)), [parsedCatalog.models]);
 
   const activeEnhanceCount = (hiresEnabled ? 1 : 0) + (faceFixActive ? 1 : 0) + (handFixActive ? 1 : 0);
 
@@ -2561,13 +2569,13 @@ export default function App() {
                   <select aria-label={t.modelSelectLabel} value={selectedModelKey} disabled={catalog === null && !catalogLoadFailed && parsedCatalog.models.length === 0}
                     onMouseDown={() => refreshCatalogInBackground()} onFocus={() => refreshCatalogInBackground()}
                     title={parsedCatalog.models.length === 0 ? t.rescanModels : undefined}
-                    onChange={(e) => { const m = parsedCatalog.models.find((x) => x.key === e.target.value); if (m) selectModel(m); }}
+                    onChange={(e) => { const m = parsedCatalog.models.find((x) => x.key === e.target.value); if (m && isModelSupported(m)) selectModel(m); }}
                     className="ds-focus-ring min-h-8 w-full rounded-control border border-line-control bg-sunken py-1 pr-10 pl-2.5 text-xs font-medium text-fg-strong"
                   >
                     {parsedCatalog.models.length === 0 && <option value="">{catalog === null && !catalogLoadFailed ? t.scanningModels : t.noModelsFound}</option>}
                     {MODEL_FAMILY_ORDER.map(({ key, label }) => groupedModels[key].length > 0 && (
-                      <optgroup key={key} label={label}>
-                        {groupedModels[key].map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
+                      <optgroup key={key} label={key === "unsupported" ? t.modelGroupUnsupported : label} disabled={key === "unsupported"}>
+                        {groupedModels[key].map((m) => <option key={m.key} value={m.key} disabled={key === "unsupported"}>{m.label}</option>)}
                       </optgroup>
                     ))}
                   </select>
@@ -2735,7 +2743,7 @@ export default function App() {
                                   )}
                                   <span className={`flex min-w-0 flex-1 items-center gap-1 truncate text-xs font-semibold ${missing ? "text-fg-danger line-through" : enabled ? "text-fg" : "text-fg-subtle line-through"}`} title={missing ? `${l.path} — ${t.loraMissingHint}` : l.path}>
                                     {missing && <span className="shrink-0 text-fg-danger no-underline">⚠</span>}
-                                    {entry && !entry.missing && loraCompatStatus(entry.baseModel, currentModel?.family, entry.animaLayout, currentModel?.animaLayout) === "bad" && (
+                                    {entry && !entry.missing && loraCompatStatus(entry.baseModel, currentModel?.family, entry.animaLayout, currentModel?.animaLayout, currentModel?.sdxlVariant) === "bad" && (
                                       <span role="img" aria-label={t.loraIncompatibleHint} title={t.loraIncompatibleHint} className="shrink-0 text-fg-warning no-underline">
                                         <AlertTriangle aria-hidden="true" className="h-3 w-3" />
                                       </span>
@@ -2794,7 +2802,7 @@ export default function App() {
                               {currentModel && currentModel.family !== "sdxl" && (
                                 <div className="flex items-center justify-between gap-2 rounded-control border border-line-warning bg-warning-soft px-2 py-1.5 text-sm text-fg-warning">
                                   <span>{t.controlNetSdxlOnly}</span>
-                                  {groupedModels.sdxl.length > 0 && <button type="button" onClick={() => selectModel(groupedModels.sdxl[0])} className="ds-focus-ring shrink-0 rounded-chip bg-warning-soft px-2 py-0.5 text-xs font-semibold text-fg-warning hover:bg-state-hover">{t.switchToSdxl}</button>}
+                                  {firstSdxlModel && <button type="button" onClick={() => selectModel(firstSdxlModel)} className="ds-focus-ring shrink-0 rounded-chip bg-warning-soft px-2 py-0.5 text-xs font-semibold text-fg-warning hover:bg-state-hover">{t.switchToSdxl}</button>}
                                 </div>
                               )}
                               {!parsedCatalog.controlNets.length ? (
@@ -3551,7 +3559,7 @@ export default function App() {
       {showLoraBrowser && (
         <LoraBrowser
           t={t} entries={loraEntries} loading={loraIndexLoading} error={loraIndexError} scannedAt={loraScannedAt}
-          currentFamily={currentModel?.family} currentAnimaLayout={currentModel?.animaLayout} currentModelLabel={currentModel?.label} civitaiEnabled={civitaiEnabled}
+          currentFamily={currentModel?.family} currentAnimaLayout={currentModel?.animaLayout} currentSdxlVariant={currentModel?.sdxlVariant} currentModelLabel={currentModel?.label} civitaiEnabled={civitaiEnabled}
           selectedLoras={selectedLoras} leftOpenDefault={config?.loraBrowserLeftOpen !== false} rightOpenDefault={config?.loraBrowserRightOpen !== false}
           onPanelPrefsChange={(leftOpen, rightOpen) => persistUiPrefs({ loraBrowserLeftOpen: leftOpen, loraBrowserRightOpen: rightOpen })}
           onToggle={toggleLora} onCoverChange={handleLoraCoverChange} onFavoriteChange={handleLoraFavorite}

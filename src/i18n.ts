@@ -22,6 +22,8 @@ const MESSAGES = {
   tabEnhance: ["Enhance", "增強", "拡張"],
   scanningModels: ["Scanning models…", "正在掃描模型…", "モデルをスキャン中…"],
   noModelsFound: ["No models found", "找不到模型", "モデルが見つかりません"],
+  modelGroupUnsupported: ["Unsupported", "不支援", "非対応"],
+  modelUnsupportedError: ["This model architecture is not supported by Sngtoo.", "Sngtoo 尚未支援此模型架構。", "このモデルアーキテクチャは Sngtoo で非対応です。"],
   untitledDoc: ["Untitled.sngtoo", "未命名.sngtoo", "無題.sngtoo"],
   docNew: ["New file", "新增檔案", "新規作成"],
   docOpen: ["Open…", "開啟…", "開く…"],

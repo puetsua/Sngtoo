@@ -12,7 +12,7 @@
 
 ## Features
 
-- **Local image generation** — supports Anima, IllustriousXL / SDXL, and Qwen-Image models, and reads your existing model folders without duplicating weights.
+- **Local image generation** — supports Anima (1.0 & 2.9B), SDXL / IllustriousXL / NoobAI-XL, Qwen-Image, FLUX / FLUX.2, Chroma, and Z-Image models, and reads your existing model folders without duplicating weights.
 - **Img2Img & drafting** — sketch pad, OpenPose editor, ControlNet, reference images, and inpainting with an interactive mask canvas.
 - **LoRAs, Hires Fix & upscaling** — pick local LoRAs by model family, run an optional second-pass upscale, or upscale images on their own.
 - **Face & Hand Fix** — automatic or on-demand detection and img2img refinement.

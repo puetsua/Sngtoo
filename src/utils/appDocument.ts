@@ -5,7 +5,7 @@ import type { ControlPreprocessor } from "./imagePreprocess";
 import { clonePromptLayers, createPromptLayer, mergePromptLayers, normalizeJoiner, normalizePromptLayers } from "./promptLayers";
 import type {
   CircularMode, DetailerOptions, FileStamp, GenerateRequest, HiresOptions, LoraInfo, LoraSelection,
-  PromptLayer, PromptLayerJoiner, SmartModelOption, SngtooDocument,
+  ModelGroupKey, PromptLayer, PromptLayerJoiner, SmartModelOption, SngtooDocument,
 } from "../types";
 
 export type PostProcessStage = "faces" | "hands" | "faces_hands";
@@ -91,11 +91,13 @@ export const DEFAULT_SCHEDULERS = ["discrete", "karras", "normal", "exponential"
 export const DEFAULT_FACE_FIX: DetailerOptions = { enabled: false, confidence: 0.35, denoisingStrength: 0.38, steps: 16, padding: 1.55, cropSize: 768, maxDetections: 3, promptOverride: "" };
 export const DEFAULT_HAND_FIX: DetailerOptions = { enabled: false, confidence: 0.3, denoisingStrength: 0.42, steps: 18, padding: 1.75, cropSize: 768, maxDetections: 4, promptOverride: "" };
 
-export const MODEL_FAMILY_ORDER: { key: "anima" | "sdxl" | "flux" | "sd3" | "qwen" | "sd1" | "other"; label: string }[] = [
-  { key: "anima", label: "Anima" }, { key: "sdxl", label: "IllustriousXL / SDXL" },
-  { key: "flux", label: "FLUX" }, { key: "sd3", label: "SD 3 / 3.5" },
-  { key: "qwen", label: "Qwen-Image" }, { key: "sd1", label: "SD 1.5" },
-  { key: "other", label: "Chroma / Z-Image / Other" },
+export const MODEL_FAMILY_ORDER: { key: ModelGroupKey; label: string }[] = [
+  { key: "anima", label: "Anima 1.0" }, { key: "anima29", label: "Anima 2.9B" },
+  { key: "sdxl", label: "SDXL" }, { key: "illustrious", label: "IllustriousXL" },
+  { key: "noobai", label: "NoobAI-XL" }, { key: "noobai_vpred", label: "NoobAI-XL v-pred" },
+  { key: "flux", label: "FLUX" }, { key: "qwen", label: "Qwen-Image" },
+  { key: "chroma", label: "Chroma" }, { key: "zimage", label: "Z-Image" },
+  { key: "unsupported", label: "Unsupported" },
 ];
 
 const ACRONYMS: Record<string, string> = { vae: "VAE", tae: "TAESD", taesd: "TAESD", lora: "LoRA", clip: "CLIP", ai: "AI", mcp: "MCP", yolo: "YOLO" };
