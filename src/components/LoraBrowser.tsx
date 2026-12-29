@@ -526,7 +526,7 @@ function LoraItem({
                 <span className="min-w-0 truncate">{entry.name}</span>
                 {animaRemap && (
                   <span role="img" aria-label={t.loraAnimaRemapHint} title={t.loraAnimaRemapHint} className="shrink-0 text-fg-info">
-                    <Info aria-hidden="true" className="h-3 w-3" />
+                    <Info aria-hidden="true" className="h-icon-sm w-icon-sm" />
                   </span>
                 )}
               </div>
@@ -552,12 +552,12 @@ function LoraItem({
                 <span className="truncate">{entry.name}</span>
                 {animaRemap && (
                   <span role="img" aria-label={t.loraAnimaRemapHint} title={t.loraAnimaRemapHint} className="shrink-0 text-fg-info">
-                    <Info aria-hidden="true" className="h-3 w-3" />
+                    <Info aria-hidden="true" className="h-icon-sm w-icon-sm" />
                   </span>
                 )}
                 {incompatible && (
                   <span role="img" aria-label={t.loraIncompatibleHint} title={t.loraIncompatibleHint} className="shrink-0 text-fg-warning">
-                    <AlertTriangle aria-hidden="true" className="h-3 w-3" />
+                    <AlertTriangle aria-hidden="true" className="h-icon-sm w-icon-sm" />
                   </span>
                 )}
               </div>

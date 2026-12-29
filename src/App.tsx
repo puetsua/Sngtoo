@@ -2745,13 +2745,13 @@ export default function App() {
                                     {missing && <span className="shrink-0 text-fg-danger no-underline">⚠</span>}
                                     {entry && !entry.missing && loraCompatStatus(entry.baseModel, currentModel?.family, entry.animaLayout, currentModel?.animaLayout) === "bad" && (
                                       <span role="img" aria-label={t.loraIncompatibleHint} title={t.loraIncompatibleHint} className="shrink-0 text-fg-warning no-underline">
-                                        <AlertTriangle aria-hidden="true" className="h-3 w-3" />
+                                        <AlertTriangle aria-hidden="true" className="h-icon-sm w-icon-sm" />
                                       </span>
                                     )}
                                     <span className="truncate">{displayName}</span>
                                     {entry && !entry.missing && entry.baseModel === "anima" && entry.animaLayout !== "anima29" && currentModel?.family === "anima" && currentModel?.animaLayout === "anima29" && (
                                       <span role="img" aria-label={t.loraAnimaRemapHint} title={t.loraAnimaRemapHint} className="shrink-0 text-fg-info no-underline">
-                                        <Info aria-hidden="true" className="h-3 w-3" />
+                                        <Info aria-hidden="true" className="h-icon-sm w-icon-sm" />
                                       </span>
                                     )}
                                   </span>
