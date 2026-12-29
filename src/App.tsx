@@ -32,6 +32,7 @@ import { fetchCivitaiInfo } from "./utils/civitai";
 import { SettingsModal, type SettingsTab, type UpdateStatus, type UpdateSummary } from "./components/SettingsModal";
 import { getDict, normalizeLang, type LanguageCode } from "./i18n";
 import { preprocessControlImage, prepareImageDataUrl, type ControlPreprocessor } from "./utils/imagePreprocess";
+import { getModelPromptExample } from "./utils/modelPromptExamples";
 import { applyLorasAction, applyParamsAction, applyPromptAction, buildWorkspaceState, type WorkspaceContext } from "./utils/mcpWorkspace";
 import {
   buildSmartModels, isAnimaRemap, isModelSupported, loraCompatStatus, modelGroupKeyOf, type AppConfig, type CatalogResponse, type CircularMode, type ComponentSlotId,
@@ -42,7 +43,7 @@ import {
 } from "./types";
 import {
   captureCursorState, clampDim, clampInt, cloneAttachments, cloneSnapshot, CONTROL_TYPES,
-  createDefaultAttachments, createDocumentTab, DEFAULT_FACE_FIX, DEFAULT_HAND_FIX, DEFAULT_SAMPLERS,
+  createDefaultAttachments, createDocumentTab, DEFAULT_FACE_FIX, DEFAULT_HAND_FIX, DEFAULT_NEG_PROMPT, DEFAULT_SAMPLERS,
   DEFAULT_SCHEDULERS, documentToSnapshot, fileNameFromPath, formatJobStage, formatMcpStage,
   formatPostProcessStage, fromPersistedAttachments, HISTORY_DEBOUNCE_MS, isCreateTab, isPlainObject,
   normalizeWorkspaceMode, makeBlankSnapshot, makeTabHistory, MAX_CLOSED_TABS, MAX_EDITOR_HISTORY,
@@ -148,7 +149,7 @@ export default function App() {
   const [slotOverrides, setSlotOverrides] = useState<Record<string, string>>({});
   const [showComponents, setShowComponents] = useState(false);
   const [positiveLayers, setPositiveLayers] = useState<PromptLayer[]>(() => [createPromptLayer("提示詞", "")]);
-  const [negativeLayers, setNegativeLayers] = useState<PromptLayer[]>(() => [createPromptLayer("負向提示詞", "lowres, bad anatomy, bad hands, worst quality, low quality, blurry")]);
+  const [negativeLayers, setNegativeLayers] = useState<PromptLayer[]>(() => [createPromptLayer("負向提示詞", DEFAULT_NEG_PROMPT)]);
   const [layerJoiner, setLayerJoiner] = useState<PromptLayerJoiner>("comma");
   const [mergedPreviewOnly, setMergedPreviewOnly] = useState(false);
   const toggleMergedPreview = useCallback(() => { const n = !mergedPreviewOnly; setMergedPreviewOnly(n); persistUiPrefs({ mergedPreviewOnly: n }); }, [mergedPreviewOnly, persistUiPrefs]);
@@ -563,6 +564,17 @@ export default function App() {
     archOverridesRef.current = m;
     setArchOverrides(m);
   }, [config]);
+  const syncUntouchedNegativePrompt = useCallback((prevFamily: SmartModelOption["family"] | undefined, nextFamily: SmartModelOption["family"] | undefined) => {
+    const prevDefaultNeg = prevFamily ? getModelPromptExample(prevFamily).negativePrompt : DEFAULT_NEG_PROMPT;
+    const nextDefaultNeg = getModelPromptExample(nextFamily).negativePrompt;
+    if (prevDefaultNeg === nextDefaultNeg) return;
+    setNegativeLayers((prev) =>
+      prev.length === 1 && prev[0].content.trim() === prevDefaultNeg
+        ? [{ ...prev[0], content: nextDefaultNeg }]
+        : prev,
+    );
+  }, []);
+
   const updateArchOverride = useCallback((key: string, arch: string) => {
     const next = { ...archOverridesRef.current };
     if (!arch) delete next[key]; else next[key] = arch;
@@ -571,8 +583,13 @@ export default function App() {
     // Component slots are family-specific; drop manual slot picks from the
     // previous architecture instead of leaking them into the new one.
     setSlotOverrides({});
+    if (catalog && key === latestSnapshotRef.current.selectedModelKey) {
+      const prevModel = parsedModelsRef.current.find((x) => x.key === key);
+      const nextModel = buildSmartModels(catalog, next).models.find((x) => x.key === key);
+      if (nextModel) syncUntouchedNegativePrompt(prevModel?.family, nextModel.family);
+    }
     persistUiPrefs({ modelArchOverrides: next });
-  }, [persistUiPrefs]);
+  }, [catalog, persistUiPrefs, syncUntouchedNegativePrompt]);
   const parsedCatalog = useMemo(() => catalog ? buildSmartModels(catalog, archOverrides) : { models: [], vaes: [], taes: [], textEncoders: [], controlNets: [], loras: [], upscalers: [] }, [catalog, archOverrides]);
   const selectedControlNet = useMemo(() => parsedCatalog.controlNets.find((c) => c.id === controlNetId), [parsedCatalog.controlNets, controlNetId]);
 
@@ -597,19 +614,26 @@ export default function App() {
   }, [controlEnabled, controlUseSeparate, separateControlUrl, draftCanvasDataUrl, controlPreprocessor, cannyLow, cannyHigh, effectivePreprocessors?.depth, t.depthModelMissing]);
 
   const currentModel: SmartModelOption | undefined = useMemo(() => parsedCatalog.models.find((m) => m.key === selectedModelKey), [parsedCatalog.models, selectedModelKey]);
+  const currentPromptExample = useMemo(() => getModelPromptExample(currentModel?.family), [currentModel?.family]);
   const effectiveSlots = useMemo(() => (currentModel ? { ...currentModel.defaultSlots, ...slotOverrides } : {}), [currentModel, slotOverrides]);
   const samplers = catalog?.capabilities?.samplers?.length ? catalog.capabilities.samplers : DEFAULT_SAMPLERS;
   const schedulers = catalog?.capabilities?.schedulers?.length ? catalog.capabilities.schedulers : DEFAULT_SCHEDULERS;
   const modelUpscalers = useMemo(() => parsedCatalog.upscalers.filter((u) => u.model), [parsedCatalog.upscalers]);
   const hiresUpscalers = useMemo(() => { const all = parsedCatalog.upscalers.filter((u) => u.name !== "None"); return all.length ? all : [{ name: "Latent", model: false }, { name: "Lanczos", model: false }]; }, [parsedCatalog.upscalers]);
 
+  const parsedModelsRef = useRef<SmartModelOption[]>([]);
+  parsedModelsRef.current = parsedCatalog.models;
+
   const selectModel = useCallback((m: SmartModelOption) => {
     // Sampling settings (steps/CFG/sampler/scheduler/clip-skip) are one
     // global set (see globalParams effects below) and are deliberately NOT
     // reset from model defaults when switching models. Component slot
     // overrides are cleared because slots are family-specific.
+    const prevKey = latestSnapshotRef.current.selectedModelKey;
+    const prevModel = parsedModelsRef.current.find((x) => x.key === prevKey);
     setSelectedModelKey(m.key); setSlotOverrides({});
-  }, []);
+    syncUntouchedNegativePrompt(prevModel?.family, m.family);
+  }, [syncUntouchedNegativePrompt]);
 
   // The one global sampling set, persisted like other UI settings.
   // Loaded once from config; afterwards only direct edits are saved
@@ -2703,7 +2727,9 @@ export default function App() {
                           <PromptLayersEditor
                             label={mode === "inpaint" ? t.inpaintPromptLabel : t.promptLabel}
                             layers={positiveLayers} onChange={setPositiveLayers}
-                            placeholder={mode === "inpaint" ? t.promptPlaceholderInpaint : currentModel?.family === "anima" ? t.promptPlaceholderAnima : t.promptPlaceholderSdxl}
+                            placeholder={mode === "inpaint" ? t.promptPlaceholderInpaint : t.promptPlaceholder}
+                            examplePrompt={mode === "inpaint" ? undefined : currentPromptExample.prompt}
+                            exampleTabHint={t.promptExampleTabHint}
                             labels={layerLabels} textareaRef={promptTextareaRef} dragLabel={t.promptLayersDrag}
                             active={activeLayerSection === "positive"} onActivate={() => setActiveLayerSection("positive")}
                             onOpenContextMenu={openContextMenu} onFeedback={showApplyFeedback} headerRightExtra={mergedPreviewEyeButton}
