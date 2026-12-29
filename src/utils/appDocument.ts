@@ -5,7 +5,7 @@ import type { ControlPreprocessor } from "./imagePreprocess";
 import { clonePromptLayers, createPromptLayer, mergePromptLayers, normalizeJoiner, normalizePromptLayers } from "./promptLayers";
 import type {
   CircularMode, DetailerOptions, FileStamp, GenerateRequest, HiresOptions, LoraInfo, LoraSelection,
-  PromptLayer, PromptLayerJoiner, SmartModelOption, SngtooDocument,
+  ModelGroupKey, PromptLayer, PromptLayerJoiner, SmartModelOption, SngtooDocument,
 } from "../types";
 
 export type PostProcessStage = "faces" | "hands" | "faces_hands";
@@ -91,7 +91,7 @@ export const DEFAULT_SCHEDULERS = ["discrete", "karras", "normal", "exponential"
 export const DEFAULT_FACE_FIX: DetailerOptions = { enabled: false, confidence: 0.35, denoisingStrength: 0.38, steps: 16, padding: 1.55, cropSize: 768, maxDetections: 3, promptOverride: "" };
 export const DEFAULT_HAND_FIX: DetailerOptions = { enabled: false, confidence: 0.3, denoisingStrength: 0.42, steps: 18, padding: 1.75, cropSize: 768, maxDetections: 4, promptOverride: "" };
 
-export const MODEL_FAMILY_ORDER: { key: "anima" | "anima29" | "sdxl" | "illustrious" | "noobai" | "noobai_vpred" | "flux" | "qwen" | "chroma" | "zimage" | "unsupported"; label: string }[] = [
+export const MODEL_FAMILY_ORDER: { key: ModelGroupKey; label: string }[] = [
   { key: "anima", label: "Anima 1.0" }, { key: "anima29", label: "Anima 2.9B" },
   { key: "sdxl", label: "SDXL" }, { key: "illustrious", label: "IllustriousXL" },
   { key: "noobai", label: "NoobAI-XL" }, { key: "noobai_vpred", label: "NoobAI-XL v-pred" },

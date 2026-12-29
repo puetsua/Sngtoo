@@ -949,6 +949,7 @@ export default function App() {
 
   const handleGenerate = useCallback(async () => {
     if (!currentModel) return pushError(t.noModelsFound);
+    if (!isModelSupported(currentModel)) return pushError(t.modelUnsupportedError);
     if (serverStatus.state !== "ready") return pushError(serverStatus.error ?? "Engine is not ready.");
     if (!finalPrompt) return pushError("Enter a prompt first.");
     const isInpaint = mode === "inpaint", isImg2Img = mode === "img2img";
@@ -973,8 +974,6 @@ export default function App() {
       if (refImages.length) { refImgs = [...refImages]; if (currentModel.family === "anima") recipe = "anima-edit"; }
       if (!initImage && !controlImage && !refImgs.length) return pushError(t.img2imgNeedInput);
     }
-
-    if (!isModelSupported(currentModel)) return pushError(t.modelUnsupportedError);
 
     const missingSlot = (REQUIRED_SLOTS[currentModel.family] ?? []).find((s) => !slots[s]?.trim());
     if (missingSlot) return pushError(`Missing required component (${SLOT_LABELS[missingSlot] ?? missingSlot}) for ${currentModel.label}. Select it in Components.`);

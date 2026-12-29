@@ -226,7 +226,7 @@ pub(crate) fn detect_base_model(meta: &HashMap<String, String>, name_hint: &str,
     let both_clean = both.replace("animal", "").replace("animation", "");
     let hint_clean = hint.replace("animal", "").replace("animation", "");
     if both_clean.contains("anima") || hint_clean.contains("am29") || hint_clean.contains("anima29") || crate::lora_remap::has_anima_lora_keys(keys) { "anima" }
-    else if both.contains("noobai") || hint.contains("noobai") {
+    else if both.contains("noobai") {
         if both.contains("vpred") || both.contains("v-pred") || both.contains("v_pred") { "noobai_vpred" } else { "noobai" }
     }
     else if both.contains("illustrious") || hint.contains("ilxl") { "illustrious" }
