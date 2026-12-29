@@ -258,7 +258,7 @@ export default function App() {
   const [detailerCrops, setDetailerCrops] = useState<DetectDetailerCropsResponse | null>(null);
   const [cropsBusy, setCropsBusy] = useState(false);
   const detailerCropsReqRef = useRef(0);
-  const previewStageRef = useRef<HTMLDivElement | null>(null);
+  const [previewStageEl, setPreviewStageEl] = useState<HTMLDivElement | null>(null);
   const [previewStageSize, setPreviewStageSize] = useState({ w: 0, h: 0 });
   const [activeCrop, setActiveCrop] = useState<Omit<DetailerCropProgress, "active"> | null>(null);
   const [refinePreviewB64, setRefinePreviewB64] = useState<string | null>(null);
@@ -318,7 +318,7 @@ export default function App() {
   const [mcpActivity, setMcpActivity] = useState<{
     active: boolean; tool: string; model?: string; prompt?: string; negativePrompt?: string; loras?: string[];
     hires?: boolean; faceFix?: boolean; handFix?: boolean; width?: number; height?: number;
-    stage?: string; step?: number; totalSteps?: number; previewB64?: string | null;
+    stage?: string; step?: number; totalSteps?: number; previewB64?: string | null; sourceFilePath?: string | null;
   } | null>(null);
   const [mcpItemIds, setMcpItemIds] = useState<Set<string>>(() => new Set());
   const [expandedMcpPrompt, setExpandedMcpPrompt] = useState<string | null>(null);
@@ -756,6 +756,7 @@ export default function App() {
     listen<DetailerCropProgress>("detailer-progress", ({ payload: p }) => {
       setActiveCrop(p.active && p.size ? { filePath: p.filePath ?? null, kind: p.kind, x: p.x, y: p.y, size: p.size, boxX: p.boxX, boxY: p.boxY, boxW: p.boxW, boxH: p.boxH, width: p.width, height: p.height, maskPng: p.maskPng ?? null } : null);
       setRefinePreviewB64(null);
+      setJobProgress(null);
     }).then((fn) => { unlisten = fn; });
     return () => { unlisten?.(); };
   }, []);
@@ -768,7 +769,7 @@ export default function App() {
     }).then((fn) => { unlisten = fn; });
     return () => { unlisten?.(); };
   }, []);
-  useEffect(() => { if (!isBusy) { setActiveCrop(null); setRefinePreviewB64(null); } }, [isBusy]);
+  useEffect(() => { if (!isBusy) { setActiveCrop(null); setRefinePreviewB64(null); setJobProgress(null); } }, [isBusy]);
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;
@@ -798,6 +799,7 @@ export default function App() {
           hires: p.hires ?? prev?.hires, faceFix: p.faceFix ?? prev?.faceFix, handFix: p.handFix ?? prev?.handFix,
           width: p.width ?? prev?.width, height: p.height ?? prev?.height, stage: p.stage ?? prev?.stage,
           step: p.step ?? prev?.step ?? 0, totalSteps: p.totalSteps ?? prev?.totalSteps ?? 0, previewB64: p.previewB64 ?? prev?.previewB64 ?? null,
+          sourceFilePath: p.sourceFilePath ?? prev?.sourceFilePath ?? null,
         }));
         if (!mcpWasActiveRef.current) setMode("create");
         mcpWasActiveRef.current = true;
@@ -894,6 +896,7 @@ export default function App() {
                   }
                 }
                 setPostProcessStage(null);
+                setJobProgress(null);
               }
             }
           } else {
@@ -1055,13 +1058,12 @@ export default function App() {
   useEffect(() => { setHoveredCrop(null); }, [detailerCrops, activeCrop, cropsBusy]);
 
   useEffect(() => {
-    const el = previewStageRef.current;
-    if (!el) return;
-    const measure = () => { const r = el.getBoundingClientRect(); setPreviewStageSize({ w: r.width, h: r.height }); };
+    if (!previewStageEl) { setPreviewStageSize({ w: 0, h: 0 }); return; }
+    const measure = () => { const r = previewStageEl.getBoundingClientRect(); setPreviewStageSize({ w: r.width, h: r.height }); };
     measure();
-    const ro = new ResizeObserver(measure); ro.observe(el);
+    const ro = new ResizeObserver(measure); ro.observe(previewStageEl);
     return () => ro.disconnect();
-  }, [mode, inpaintMethod, inpaintBaseSrc, activeItem?.filePath, previewB64]);
+  }, [previewStageEl]);
 
   const handleDetectDetailerCrops = async () => {
     if (cropsBusy) return;
@@ -1080,6 +1082,7 @@ export default function App() {
     if (!hasAutoInpaintInput || !currentModel || refineBusy || isBusy || unloadingModel || serverStatus.state !== "ready") return;
     if (!refineFaceActive && !refineHandActive && refineUpscaler === "None") return pushError("Enable Face Fix, Hand Fix, or pick an Upscaler.");
     setRefineBusy(true);
+    detailerCropsReqRef.current += 1; setDetailerCrops(null); setCropsBusy(false); setHoveredCrop(null);
     try {
       const opts = buildRefineDetailerOpts();
       // Always generate/refine from current UI state, never implicitly from input image metadata.
@@ -1115,7 +1118,7 @@ export default function App() {
       ].filter(Boolean).join(" · ");
       pushToast("success", `Done: ${summary}`);
     } catch (e) { pushError(String(e)); }
-    finally { setRefineBusy(false); }
+    finally { setRefineBusy(false); setJobProgress(null); }
   };
 
   const handleCancel = async () => { if (!activeJobId) return; try { await api.cancelJob(activeJobId); setJobStage("cancelling"); } catch { /* ignore */ } };
@@ -1831,17 +1834,20 @@ export default function App() {
 
   // Gallery item helpers
   const openInInpaint = async (item: GalleryItem, method: "manual" | "auto" = "manual") => {
+    const url = galleryItemSrc(item);
+    inpaintBaseSrcRef.current = url;
+    setInpaintBaseSrc(url); setInpaintBaseDataUrl(null); setInpaintMaskDataUrl(null); setInpaintStrokesCanvas(null);
+    setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 }); setInpaintHasExpansion(false); setInpaintExportDims(null);
+    if (item.meta) {
+      setWidth(item.meta.width); setHeight(item.meta.height);
+    }
+    setInpaintMethod(method);
+    if (method === "auto") setInpaintTab("inpaint");
+    setMode("inpaint");
     try {
-      const url = galleryItemSrc(item), dataUrl = await fetchAsDataUrl(url);
-      setInpaintBaseSrc(url); setInpaintBaseDataUrl(dataUrl); setInpaintMaskDataUrl(null); setInpaintStrokesCanvas(null);
-      setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 }); setInpaintHasExpansion(false); setInpaintExportDims(null);
-      if (item.meta) {
-        setWidth(item.meta.width); setHeight(item.meta.height);
-      }
-      setInpaintMethod(method);
-      if (method === "auto") setInpaintTab("inpaint");
-      setMode("inpaint");
-    } catch (e) { pushError(String(e)); }
+      const dataUrl = await fetchAsDataUrl(url);
+      if (inpaintBaseSrcRef.current === url) setInpaintBaseDataUrl(dataUrl);
+    } catch (e) { if (inpaintBaseSrcRef.current === url) pushError(String(e)); }
   };
 
   const handleUploadInpaintImage = useCallback((dataUrl: string, w: number, h: number) => {
@@ -2019,8 +2025,19 @@ export default function App() {
   };
 
   // Detailer crop overlay & hover spotlight geometry
-  const displayedImagePath = detailerCrops?.filePath ?? activeItem?.filePath ?? null;
-  const activeCropOnDisplayed = Boolean(activeCrop && (showLivePreview || !activeCrop.filePath || !displayedImagePath || activeCrop.filePath === displayedImagePath));
+  const mcpSourcePath = mcpRunning && !browsingDuringBusy ? (mcpActivity?.sourceFilePath ?? null) : null;
+  const displayedImagePath = isAutoInpaint ? (inpaintSourceItem?.filePath ?? null) : (mcpSourcePath ?? activeItem?.filePath ?? null);
+  const activeCropOnDisplayed = Boolean(
+    activeCrop && (
+      isAutoInpaint
+        ? (inpaintSourceItem?.filePath
+            ? activeCrop.filePath === inpaintSourceItem.filePath
+            : (!activeCrop.filePath && Boolean(inpaintBaseSrc) && refineBusy))
+        : (showLivePreview
+            ? (!activeCrop.filePath || activeCrop.filePath === displayedImagePath)
+            : (Boolean(displayedImagePath) && (!activeCrop.filePath || activeCrop.filePath === displayedImagePath)))
+    )
+  );
   const cropOverlayLayout = previewStageSize.w > 0 && previewStageSize.h > 0 && (detailerCrops || (activeCrop && activeCropOnDisplayed)) ? (() => {
     const geoW = detailerCrops?.width ?? activeCrop!.width, geoH = detailerCrops?.height ?? activeCrop!.height;
     const list = detailerCrops ? detailerCrops.crops.map((c) => ({ ...c, maskPng: c.maskPng ?? null })) : [];
@@ -2036,11 +2053,11 @@ export default function App() {
   })() : null;
   const cropOverlayBoxes = cropOverlayLayout?.boxes ?? null;
   const displayedFilePath = isAutoInpaint ? (inpaintSourceItem?.filePath ?? inpaintBaseSrc) : (activeItem?.filePath ?? null);
-  const hoveredCropBox = isAutoInpaint && !cropsBusy && hoveredCrop && hoveredCrop.mode === mode && hoveredCrop.filePath === displayedFilePath && hoveredCrop.live === showLivePreview && hoveredCrop.crops === detailerCrops && hoveredCrop.active === activeCrop && cropOverlayLayout
+  const hoveredCropBox = isAutoInpaint && !cropsBusy && !refineBusy && hoveredCrop && hoveredCrop.mode === mode && hoveredCrop.filePath === displayedFilePath && hoveredCrop.live === showLivePreview && hoveredCrop.crops === detailerCrops && hoveredCrop.active === activeCrop && cropOverlayLayout
     ? cropOverlayLayout.boxes[hoveredCrop.index] ?? null : null;
 
   const handlePreviewPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.pointerType !== "mouse" || !isAutoInpaint || cropsBusy || !cropOverlayBoxes?.length) return setHoveredCrop((p) => (p === null ? p : null));
+    if (e.pointerType !== "mouse" || !isAutoInpaint || cropsBusy || refineBusy || !cropOverlayBoxes?.length) return setHoveredCrop((p) => (p === null ? p : null));
     const rect = e.currentTarget.getBoundingClientRect(), px = e.clientX - rect.left, py = e.clientY - rect.top;
     let next: number | null = null;
     for (let i = cropOverlayBoxes.length - 1; i >= 0; i--) {
@@ -2102,7 +2119,7 @@ export default function App() {
   const renderCropOverlay = () => (
     <>
       {renderCropSpotlight()}
-      {(isAutoInpaint || mode === "create") && cropOverlayBoxes?.map((b, i) => {
+      {(isAutoInpaint || mode === "create" || mode === "img2img") && cropOverlayBoxes?.map((b, i) => {
         const isHovered = hoveredCropBox === b, isFace = b.kind === "face";
         return (
           <div key={i} data-crop-box={b.kind}
@@ -2116,8 +2133,8 @@ export default function App() {
     </>
   );
 
-  const renderPreviewHud = () => (
-    <div className="pointer-events-none absolute top-8 left-8 z-20 flex flex-col items-start gap-2">
+  const renderPreviewHud = (posClass = "top-8 left-8") => (
+    <div className={`pointer-events-none absolute ${posClass} z-20 flex flex-col items-start gap-2`}>
       {previewBusyStatus && (
         <div data-preview-status className={`flex items-center gap-1.5 rounded-card border border-line-subtle bg-surface px-2.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-sm ${previewBusyStatus.isMcp ? "text-fg-info" : "text-fg-accent"}`}>
           {previewBusyStatus.isMcp ? <Bot aria-hidden="true" className="h-icon-sm w-icon-sm animate-pulse text-fg-info" /> : <Loader2 aria-hidden="true" className="h-icon-sm w-icon-sm animate-spin" />}
@@ -2137,18 +2154,23 @@ export default function App() {
           <Loader2 aria-hidden="true" className="h-icon-sm w-icon-sm animate-spin" />{t.detectingCrops}
         </div>
       )}
-      {(mode === "create" || isAutoInpaint) && activeCrop && activeCropOnDisplayed && !browsingDuringBusy && (() => {
-        const c = activeCrop, srcPath = c.filePath || activeItem?.filePath || detailerCrops?.filePath || null;
-        const srcItem = srcPath
-          ? (activeItem?.filePath === srcPath ? activeItem : inpaintSourceItem?.filePath === srcPath ? inpaintSourceItem : gallery.find((g) => g.filePath === srcPath) ?? null)
-          : null;
-        const imgSrc = srcItem ? galleryItemSrc(srcItem) : (srcPath ? convertFileSrc(srcPath) : (isAutoInpaint ? inpaintBaseSrc : null));
+      {(mode === "create" || mode === "img2img" || isAutoInpaint) && activeCrop && activeCropOnDisplayed && !browsingDuringBusy && (() => {
+        const c = activeCrop;
+        const imgSrc = isAutoInpaint
+          ? inpaintBaseSrc
+          : c.filePath
+            ? (() => {
+                const srcItem = activeItem?.filePath === c.filePath ? activeItem : gallery.find((g) => g.filePath === c.filePath) ?? null;
+                return srcItem ? galleryItemSrc(srcItem) : convertFileSrc(c.filePath);
+              })()
+            : (showLivePreview && livePreviewSrc ? toPngDataUrl(livePreviewSrc) : (activeItem ? galleryItemSrc(activeItem) : null));
         if (!imgSrc) return null;
-        const thumbSize = 168, scale = thumbSize / c.size, isFace = c.kind === "face";
+        // data-crop-thumb is 168px border-box with border-2 (2px per side), so its inner box is 164px.
+        const thumbInnerSize = 164, scale = thumbInnerSize / c.size, isFace = c.kind === "face";
         const imgStyle = { width: c.width * scale, height: c.height * scale, left: -c.x * scale, top: -c.y * scale };
         const maskUrl = c.maskPng ? `url(data:image/png;base64,${c.maskPng})` : null;
-        const edges = bboxFalloffEdges(thumbSize, thumbSize, (c.boxX - c.x) * scale, (c.boxY - c.y) * scale, (c.boxX + c.boxW - c.x) * scale, (c.boxY + c.boxH - c.y) * scale, 0.96);
-        const liveThumbSrc = (refineBusy || postProcessStage) && refinePreviewB64 ? toPngDataUrl(refinePreviewB64) : null;
+        const edges = bboxFalloffEdges(thumbInnerSize, thumbInnerSize, (c.boxX - c.x) * scale, (c.boxY - c.y) * scale, (c.boxX + c.boxW - c.x) * scale, (c.boxY + c.boxH - c.y) * scale, 0.96);
+        const liveThumbSrc = (refineBusy || postProcessStage || mcpRunning) && refinePreviewB64 ? toPngDataUrl(refinePreviewB64) : null;
         return (
           <div data-active-crop={c.kind}>
             <div data-crop-thumb className={`relative h-[168px] w-[168px] overflow-hidden rounded-control border-2 bg-canvas shadow-lg ${isFace ? "border-line-success" : "border-line-warning"}`}>
@@ -3197,6 +3219,9 @@ export default function App() {
               resultImageSrc={activeItem ? galleryItemSrc(activeItem) : null}
               livePreviewB64={browsingDuringBusy ? null : (mcpRunning ? mcpActivity?.previewB64 : null) || previewB64}
               isBusy={isBusy} mcpRunning={mcpRunning} browsingDuringBusy={browsingDuringBusy} onReturnToLivePreview={() => setBrowseWhileBusy(false)}
+              resultStageRef={mode === "img2img" ? setPreviewStageEl : undefined}
+              resultOverlay={mode === "img2img" ? renderCropOverlay() : null}
+              resultHud={mode === "img2img" ? renderPreviewHud("top-10 left-2.5") : null}
             />
           </div>
 
@@ -3234,20 +3259,22 @@ export default function App() {
               t={t}
               imageSrc={inpaintBaseSrc}
               imageAlt={inpaintSourceItem?.fileName ?? ""}
-              stageRef={previewStageRef}
+              imageTitle={inpaintSourceItem ? t.enlargeImage : undefined}
+              stageRef={setPreviewStageEl}
               onUploadImage={handleUploadInpaintImage}
               onClearImage={handleClearInpaintImage}
+              onImageClick={inpaintSourceItem ? () => { setActiveItem(inpaintSourceItem); setLightboxOpen(true); } : undefined}
               onPointerMove={handlePreviewPointerMove}
               onPointerLeave={handlePreviewPointerLeave}
               onContextMenu={inpaintSourceItem ? (e) => { e.preventDefault(); e.stopPropagation(); openGalleryItemMenu(inpaintSourceItem, e.clientX, e.clientY, true); } : undefined}
+              hud={renderPreviewHud()}
             >
               {renderCropOverlay()}
-              {renderPreviewHud()}
             </AutoInpaintStage>
           ) : (
             <div className="relative flex min-h-0 flex-1 items-center justify-center p-5">
               {showLivePreview ? (
-                <div ref={previewStageRef} onPointerMove={handlePreviewPointerMove} onPointerLeave={handlePreviewPointerLeave} className="group relative flex h-full w-full items-center justify-center">
+                <div ref={setPreviewStageEl} onPointerMove={handlePreviewPointerMove} onPointerLeave={handlePreviewPointerLeave} className="group relative flex h-full w-full items-center justify-center">
                   <img src={toPngDataUrl(livePreviewSrc || "")} alt={t.livePreview} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openLivePreviewMenu(e.clientX, e.clientY); }} className="h-full w-full object-contain drop-shadow-2xl" />
                   {renderCropOverlay()}
                   {!isBusy && previewB64 && (
@@ -3256,8 +3283,13 @@ export default function App() {
                     </div>
                   )}
                 </div>
+              ) : mcpSourcePath ? (
+                <div ref={setPreviewStageEl} onPointerMove={handlePreviewPointerMove} onPointerLeave={handlePreviewPointerLeave} className="group relative flex h-full w-full items-center justify-center">
+                  <img src={convertFileSrc(mcpSourcePath)} alt={t.livePreview} className="h-full w-full object-contain drop-shadow-2xl" />
+                  {renderCropOverlay()}
+                </div>
               ) : activeItem ? (
-                <div ref={previewStageRef} onPointerMove={handlePreviewPointerMove} onPointerLeave={handlePreviewPointerLeave} className="group relative flex h-full w-full items-center justify-center">
+                <div ref={setPreviewStageEl} onPointerMove={handlePreviewPointerMove} onPointerLeave={handlePreviewPointerLeave} className="group relative flex h-full w-full items-center justify-center">
                   <img src={galleryItemSrc(activeItem)} alt={activeItem.fileName} onClick={() => setLightboxOpen(true)} title={t.enlargeImage}
                     onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openGalleryItemMenu(activeItem, e.clientX, e.clientY, true); }}
                     className="h-full w-full cursor-zoom-in object-contain drop-shadow-2xl"

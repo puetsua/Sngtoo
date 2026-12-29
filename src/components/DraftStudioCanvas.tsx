@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import {
   ClipboardPaste, Columns2, Eraser, Eye, FlipHorizontal2, Image as ImageIcon,
   Maximize, Paintbrush, Pencil, PersonStanding, Plus, RotateCcw, Trash2, Undo2, Upload, ZoomIn, ZoomOut,
@@ -20,6 +20,7 @@ export function DraftStudioCanvas({
   uploadedDataUrl, onUploadImage, onClearUploaded, onLoadFromActiveGallery,
   onDraftExport, sketchDataUrl, onSketchChange, controlPreviewUrl, showControlPreview,
   onToggleControlPreview, resultImageSrc, livePreviewB64, isBusy, mcpRunning, browsingDuringBusy, onReturnToLivePreview,
+  resultStageRef, resultOverlay, resultHud,
 }: {
   t: TranslationDict; active?: boolean; sourceMode: DraftSourceMode; onSourceModeChange: (m: DraftSourceMode) => void;
   targetWidth: number; targetHeight: number; onMatchSize: (w: number, h: number) => void;
@@ -29,6 +30,7 @@ export function DraftStudioCanvas({
   controlPreviewUrl: string | null; showControlPreview: boolean; onToggleControlPreview: () => void;
   resultImageSrc: string | null; livePreviewB64: string | null; isBusy: boolean; mcpRunning: boolean;
   browsingDuringBusy: boolean; onReturnToLivePreview: () => void;
+  resultStageRef?: Ref<HTMLDivElement>; resultOverlay?: ReactNode; resultHud?: ReactNode;
 }) {
   const [viewMode, setViewMode] = useState<DraftViewMode>("split");
   const [dragOver, setDragOver] = useState(false);
@@ -417,8 +419,12 @@ export function DraftStudioCanvas({
               </button>
             )}
             {activePreviewSrc ? (
-              <img src={activePreviewSrc} alt={t.viewResult} className={`h-full w-full object-contain drop-shadow-xl ${mcpRunning ? "ring-1 ring-line-accent" : ""}`} />
+              <div ref={resultStageRef} className="relative flex h-full w-full items-center justify-center">
+                <img src={activePreviewSrc} alt={t.viewResult} className={`h-full w-full object-contain drop-shadow-xl ${mcpRunning ? "ring-1 ring-line-accent" : ""}`} />
+                {resultOverlay}
+              </div>
             ) : <div className="text-center text-xs text-fg-subtle">{t.resultWillAppearHere}</div>}
+            {resultHud}
           </div>
         )}
       </div>

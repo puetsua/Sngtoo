@@ -233,7 +233,8 @@ try {
   const ensureChecked = (labelText) =>
     exec(`(() => {
       const label = [...document.querySelectorAll('label')].find(l => l.textContent.includes(${JSON.stringify(labelText)}));
-      const sw = label?.querySelector('[role=switch]');
+      const sw = label?.querySelector('[role=switch]')
+        ?? [...document.querySelectorAll('[role=switch]')].find(s => (s.getAttribute('aria-label') || '').includes(${JSON.stringify(labelText)}));
       if (sw) {
         if (sw.getAttribute('aria-checked') !== 'true') sw.click();
         return true;
@@ -610,7 +611,7 @@ try {
         if (spots.length === 0) return { count: 0, boxes, buttonCount };
         const s = spots[0];
         const sr = s.getBoundingClientRect();
-        const dim = s.querySelector(':scope > div.bg-black');
+        const dim = s.querySelector(':scope > div.bg-scrim') ?? s.querySelector(':scope > div.bg-black');
         const maskEl = [...s.querySelectorAll('div')].find(d => ((d.style.webkitMaskImage || d.style.maskImage || '').includes('data:image/png')));
         const maskedImg = maskEl?.querySelector('img');
         const gradients = [...s.querySelectorAll('div')]
@@ -620,12 +621,14 @@ try {
             return { width: r.width, height: r.height, background: d.style.background };
           });
         const mr = maskEl?.getBoundingClientRect();
+        const dimStyle = dim ? getComputedStyle(dim) : null;
         return {
           count: spots.length,
           kind: s.getAttribute('data-crop-spotlight'),
           mode: s.getAttribute('data-crop-spotlight-mode'),
           rect: { left: sr.left, top: sr.top, width: sr.width, height: sr.height },
-          opacity: dim ? getComputedStyle(dim).opacity : null,
+          opacity: dimStyle ? dimStyle.opacity : null,
+          dimBg: dimStyle ? dimStyle.backgroundColor : null,
           hasMask: !!maskEl,
           maskRect: mr ? { left: mr.left, top: mr.top, width: mr.width, height: mr.height } : null,
           maskSize: maskEl ? (maskEl.style.maskSize || maskEl.style.webkitMaskSize || '') : '',
@@ -743,7 +746,7 @@ try {
         `hover ${kind} box shows mask spotlight (kind=${expectedKind})`,
         st.kind === expectedKind &&
           st.mode === "mask" &&
-          st.opacity === "0.7" &&
+          (st.opacity === "0.7" || st.dimBg === "rgba(0, 0, 0, 0.7)") &&
           st.hasMask &&
           st.maskedSrc === info.img.src &&
           st.maskedPointerEvents === "none",
@@ -751,6 +754,7 @@ try {
           kind: st.kind,
           mode: st.mode,
           opacity: st.opacity,
+          dimBg: st.dimBg,
           hasMask: st.hasMask,
           srcMatch: st.maskedSrc === info.img.src,
           pe: st.maskedPointerEvents,
@@ -934,8 +938,7 @@ try {
     check("bbox fallback: overlay rendered with detector models", bboxOverlay.boxes >= 1, JSON.stringify(bboxOverlay));
 
     // Mirror buildRefineDetailerOpts: detector settings come from the active
-    // item's metadata (falling back to the UI defaults), with the bbox model
-    // selected above.
+    // UI state (never embedded PNG metadata), with the bbox models selected above.
     const bboxDefaults = {
       faceFix: {
         enabled: true,
@@ -958,28 +961,16 @@ try {
         promptOverride: "",
       },
     };
-    await exec(`window.__e2eGallery = undefined;
-      window.__TAURI_INTERNALS__.invoke('list_gallery').then(v => { window.__e2eGallery = v; }).catch(() => { window.__e2eGallery = []; });
-      return true;`);
-    const galleryItems = await poll("gallery items for fixture metadata", `return window.__e2eGallery ?? null;`, 30000);
-    const normalizedFixture = resolve(fixture).replaceAll("\\", "/").toLowerCase();
-    const fixtureItem = (Array.isArray(galleryItems) ? galleryItems : []).find(
-      (g) => resolve(String(g.filePath || ".")).replaceAll("\\", "/").toLowerCase() === normalizedFixture,
-    );
-    const metaFaceFix = fixtureItem?.meta?.faceFix ?? {};
-    const metaHandFix = fixtureItem?.meta?.handFix ?? {};
     const bboxReq = {
       filePath: fixture,
       faceFix: {
         ...bboxDefaults.faceFix,
-        ...metaFaceFix,
         enabled: true,
         model: "face_yolov8n.onnx",
         promptOverride: "",
       },
       handFix: {
         ...bboxDefaults.handFix,
-        ...metaHandFix,
         enabled: true,
         model: "hand_yolov8n.onnx",
         promptOverride: "",
