@@ -410,8 +410,11 @@ export function DraftStudioCanvas({
 
         {viewMode !== "draft" && (
           <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden rounded-overlay border border-line-subtle bg-canvas p-3">
-            <div className="pointer-events-none absolute top-2 left-2.5 z-10 rounded-chip bg-scrim px-2 py-0.5 text-xs font-medium text-fg backdrop-blur-xs">
-              {!browsingDuringBusy && (isBusy || livePreviewB64) ? t.livePreview : t.viewResult}
+            <div className="pointer-events-none absolute top-2 left-2.5 z-20 flex flex-col items-start gap-2">
+              <div className="rounded-chip bg-scrim px-2 py-0.5 text-xs font-medium text-fg backdrop-blur-xs">
+                {!browsingDuringBusy && (isBusy || livePreviewB64) ? t.livePreview : t.viewResult}
+              </div>
+              {resultHud}
             </div>
             {browsingDuringBusy && (
               <button type="button" onClick={onReturnToLivePreview} className="ds-focus-ring absolute top-2 right-2 z-10 inline-flex items-center gap-1.5 rounded-control border border-line-accent bg-surface px-2 py-1 text-xs font-medium text-fg-accent shadow-lg transition hover:bg-accent-soft">
@@ -424,7 +427,6 @@ export function DraftStudioCanvas({
                 {resultOverlay}
               </div>
             ) : <div className="text-center text-xs text-fg-subtle">{t.resultWillAppearHere}</div>}
-            {resultHud}
           </div>
         )}
       </div>

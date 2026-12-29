@@ -520,7 +520,15 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
                 }
             };
             let on_detailer_progress = |p: DetailerCropProgress| {
+                let stage = if !p.active {
+                    "refining"
+                } else if p.kind == "face" {
+                    "refining faces"
+                } else {
+                    "refining hands"
+                };
                 let _ = ctx.app.emit("detailer-progress", p);
+                emit_prog(stage.into(), 0, 0, None);
             };
             let on_detailer_step = |u: crate::pipeline::ProgressUpdate| {
                 let _ = ctx.app.emit("detailer-step-progress", u);
@@ -532,7 +540,7 @@ async fn handle_tool_call(ctx: &McpServerContext, name: &str, args: &Value) -> R
                 &base,
                 &ctx.client,
                 req,
-                move |u| emit_prog(u.stage, u.step, u.total_steps, u.preview_b64),
+                |u| emit_prog(u.stage, u.step, u.total_steps, u.preview_b64),
                 Some(&on_detailer_progress),
                 Some(&on_detailer_step),
             ).await;

@@ -1048,7 +1048,7 @@ export default function App() {
     };
   };
 
-  const livePreviewSrc = (mcpRunning ? mcpActivity?.previewB64 : null) || previewB64;
+  const livePreviewSrc = mcpRunning ? (mcpActivity?.previewB64 ?? null) : previewB64;
   const browsingDuringBusy = isBusy && browseWhileBusy;
   const showLivePreview = Boolean(livePreviewSrc) && !browsingDuringBusy;
 
@@ -2025,7 +2025,12 @@ export default function App() {
   };
 
   // Detailer crop overlay & hover spotlight geometry
+  const resolveAssetSrc = (filePath: string) => {
+    const matched = activeItem?.filePath === filePath ? activeItem : gallery.find((g) => g.filePath === filePath) ?? null;
+    return matched ? galleryItemSrc(matched) : convertFileSrc(filePath);
+  };
   const mcpSourcePath = mcpRunning && !browsingDuringBusy ? (mcpActivity?.sourceFilePath ?? null) : null;
+  const mcpSourceSrc = mcpSourcePath ? resolveAssetSrc(mcpSourcePath) : null;
   const displayedImagePath = isAutoInpaint ? (inpaintSourceItem?.filePath ?? null) : (mcpSourcePath ?? activeItem?.filePath ?? null);
   const activeCropOnDisplayed = Boolean(
     activeCrop && (
@@ -2035,7 +2040,7 @@ export default function App() {
             : (!activeCrop.filePath && Boolean(inpaintBaseSrc) && refineBusy))
         : (showLivePreview
             ? (!activeCrop.filePath || activeCrop.filePath === displayedImagePath)
-            : (Boolean(displayedImagePath) && (!activeCrop.filePath || activeCrop.filePath === displayedImagePath)))
+            : (Boolean(displayedImagePath) && Boolean(activeCrop.filePath) && activeCrop.filePath === displayedImagePath))
     )
   );
   const cropOverlayLayout = previewStageSize.w > 0 && previewStageSize.h > 0 && (detailerCrops || (activeCrop && activeCropOnDisplayed)) ? (() => {
@@ -2133,8 +2138,12 @@ export default function App() {
     </>
   );
 
-  const renderPreviewHud = (posClass = "top-8 left-8") => (
-    <div className={`pointer-events-none absolute ${posClass} z-20 flex flex-col items-start gap-2`}>
+  const renderPreviewHud = (posClass: string | null = "top-8 left-8") => {
+    const showCropsBusy = cropsBusy && (mode === "create" || isAutoInpaint);
+    const showActiveThumb = (mode === "create" || mode === "img2img" || isAutoInpaint) && Boolean(activeCrop && activeCropOnDisplayed && !browsingDuringBusy);
+    if (!posClass && !previewBusyStatus && !showCropsBusy && !showActiveThumb) return null;
+    return (
+    <div className={posClass ? `pointer-events-none absolute ${posClass} z-20 flex flex-col items-start gap-2` : "flex flex-col items-start gap-2"}>
       {previewBusyStatus && (
         <div data-preview-status className={`flex items-center gap-1.5 rounded-card border border-line-subtle bg-surface px-2.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-sm ${previewBusyStatus.isMcp ? "text-fg-info" : "text-fg-accent"}`}>
           {previewBusyStatus.isMcp ? <Bot aria-hidden="true" className="h-icon-sm w-icon-sm animate-pulse text-fg-info" /> : <Loader2 aria-hidden="true" className="h-icon-sm w-icon-sm animate-spin" />}
@@ -2149,20 +2158,17 @@ export default function App() {
           )}
         </div>
       )}
-      {cropsBusy && (mode === "create" || isAutoInpaint) && (
+      {showCropsBusy && (
         <div className="flex items-center gap-1.5 rounded-card border border-line-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-fg-accent shadow-lg backdrop-blur-sm">
           <Loader2 aria-hidden="true" className="h-icon-sm w-icon-sm animate-spin" />{t.detectingCrops}
         </div>
       )}
-      {(mode === "create" || mode === "img2img" || isAutoInpaint) && activeCrop && activeCropOnDisplayed && !browsingDuringBusy && (() => {
+      {showActiveThumb && activeCrop && (() => {
         const c = activeCrop;
         const imgSrc = isAutoInpaint
           ? inpaintBaseSrc
           : c.filePath
-            ? (() => {
-                const srcItem = activeItem?.filePath === c.filePath ? activeItem : gallery.find((g) => g.filePath === c.filePath) ?? null;
-                return srcItem ? galleryItemSrc(srcItem) : convertFileSrc(c.filePath);
-              })()
+            ? resolveAssetSrc(c.filePath)
             : (showLivePreview && livePreviewSrc ? toPngDataUrl(livePreviewSrc) : (activeItem ? galleryItemSrc(activeItem) : null));
         if (!imgSrc) return null;
         // data-crop-thumb is 168px border-box with border-2 (2px per side), so its inner box is 164px.
@@ -2199,7 +2205,8 @@ export default function App() {
         );
       })()}
     </div>
-  );
+    );
+  };
 
   const itemMetaBar: MetaBarInfo | null = activeItem?.meta ? {
     modelLabel: activeItem.meta.modelLabel, width: activeItem.meta.width, height: activeItem.meta.height,
@@ -3216,12 +3223,12 @@ export default function App() {
               onDraftExport={setDraftCanvasDataUrl} sketchDataUrl={sketchDataUrl} onSketchChange={setSketchDataUrl}
               controlPreviewUrl={controlEnabled && controlPreprocessor !== "none" ? processedControlUrl : null}
               showControlPreview={showControlPreview} onToggleControlPreview={() => setShowControlPreview((v) => !v)}
-              resultImageSrc={activeItem ? galleryItemSrc(activeItem) : null}
-              livePreviewB64={browsingDuringBusy ? null : (mcpRunning ? mcpActivity?.previewB64 : null) || previewB64}
+              resultImageSrc={mcpSourceSrc ?? (activeItem ? galleryItemSrc(activeItem) : null)}
+              livePreviewB64={browsingDuringBusy ? null : livePreviewSrc}
               isBusy={isBusy} mcpRunning={mcpRunning} browsingDuringBusy={browsingDuringBusy} onReturnToLivePreview={() => setBrowseWhileBusy(false)}
               resultStageRef={mode === "img2img" ? setPreviewStageEl : undefined}
               resultOverlay={mode === "img2img" ? renderCropOverlay() : null}
-              resultHud={mode === "img2img" ? renderPreviewHud("top-10 left-2.5") : null}
+              resultHud={mode === "img2img" ? renderPreviewHud(null) : null}
             />
           </div>
 
@@ -3283,9 +3290,9 @@ export default function App() {
                     </div>
                   )}
                 </div>
-              ) : mcpSourcePath ? (
+              ) : mcpSourceSrc ? (
                 <div ref={setPreviewStageEl} onPointerMove={handlePreviewPointerMove} onPointerLeave={handlePreviewPointerLeave} className="group relative flex h-full w-full items-center justify-center">
-                  <img src={convertFileSrc(mcpSourcePath)} alt={t.livePreview} className="h-full w-full object-contain drop-shadow-2xl" />
+                  <img src={mcpSourceSrc} alt={t.livePreview} className="h-full w-full object-contain drop-shadow-2xl" />
                   {renderCropOverlay()}
                 </div>
               ) : activeItem ? (
