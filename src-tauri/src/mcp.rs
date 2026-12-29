@@ -784,17 +784,14 @@ mod tests {
     use super::{is_allowed_host, is_allowed_origin, tool_definitions, PendingRequest};
 
     #[test]
-    fn exposes_workspace_tools() {
+    fn workspace_tools_args_and_guard() {
         let names: Vec<String> = tool_definitions().as_array().unwrap().iter()
             .filter_map(|t| t.get("name").and_then(|v| v.as_str()).map(String::from))
             .collect();
         for expected in ["get_workspace_state", "set_prompt", "set_loras", "set_generation_params"] {
             assert!(names.iter().any(|n| n == expected), "missing tool {expected}");
         }
-    }
 
-    #[test]
-    fn pending_request_guard_clears_entry_on_drop() {
         let pending: std::sync::Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<Result<serde_json::Value, String>>>> = Default::default();
         let (tx, _rx) = tokio::sync::oneshot::channel::<Result<serde_json::Value, String>>();
         pending.lock().unwrap().insert(7, tx);
@@ -803,31 +800,7 @@ mod tests {
             assert!(pending.lock().unwrap().contains_key(&7));
         }
         assert!(pending.lock().unwrap().is_empty());
-    }
 
-    #[test]
-    fn rejects_foreign_browser_origins() {
-        for o in ["https://evil.example", "http://evil.example:17861", "null", "http://localhost:3000"] {
-            assert!(!is_allowed_origin(o));
-        }
-    }
-
-    #[test]
-    fn allows_app_and_dev_origins() {
-        for o in ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"] {
-            assert!(is_allowed_origin(o));
-        }
-        assert_eq!(is_allowed_origin("http://localhost:1420"), cfg!(debug_assertions));
-    }
-
-    #[test]
-    fn validates_loopback_host_headers() {
-        for h in ["127.0.0.1:17861", "localhost:17861", "LOCALHOST", "[::1]:17861"] { assert!(is_allowed_host(h)); }
-        for h in ["evil.example:17861", "127.0.0.1.evil.example", ""] { assert!(!is_allowed_host(h)); }
-    }
-
-    #[test]
-    fn accepts_null_optional_mcp_args() {
         let gen: super::McpGenerateArgs = serde_json::from_value(serde_json::json!({
             "prompt": "1girl",
             "loras": null,
@@ -849,5 +822,18 @@ mod tests {
             "hand_fix": null,
         })).expect("refine args should accept nulls");
         assert!(ref_args.face_fix.is_none() && ref_args.hand_fix.is_none());
+    }
+
+    #[test]
+    fn validates_origins_and_host_headers() {
+        for o in ["https://evil.example", "http://evil.example:17861", "null", "http://localhost:3000"] {
+            assert!(!is_allowed_origin(o));
+        }
+        for o in ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"] {
+            assert!(is_allowed_origin(o));
+        }
+        assert_eq!(is_allowed_origin("http://localhost:1420"), cfg!(debug_assertions));
+        for h in ["127.0.0.1:17861", "localhost:17861", "LOCALHOST", "[::1]:17861"] { assert!(is_allowed_host(h)); }
+        for h in ["evil.example:17861", "127.0.0.1.evil.example", ""] { assert!(!is_allowed_host(h)); }
     }
 }

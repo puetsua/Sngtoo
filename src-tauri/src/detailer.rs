@@ -689,18 +689,15 @@ mod tests {
     }
 
     #[test]
-    fn crop_rect_expands_detection_by_padding_around_center() {
+    fn crop_rect_padding_clamping_and_min_size() {
         let b = DetectedBox { x1: 250.0, y1: 260.0, x2: 350.0, y2: 340.0, score: 0.9 };
         let crops = crop_rects_for_boxes(1000, 1000, "face", &[b], &opts(2.0));
         assert_eq!(crops.len(), 1);
         assert_eq!(crops[0].kind, "face");
         assert_eq!((crops[0].x, crops[0].y, crops[0].size), (200, 200, 200));
-    }
 
-    #[test]
-    fn crop_rect_clamps_to_image_edges_and_enforces_min_size() {
-        let b = DetectedBox { x1: 0.0, y1: 0.0, x2: 20.0, y2: 20.0, score: 0.9 };
-        let crops = crop_rects_for_boxes(500, 400, "hand", &[b], &opts(1.55));
+        let edge = DetectedBox { x1: 0.0, y1: 0.0, x2: 20.0, y2: 20.0, score: 0.9 };
+        let crops = crop_rects_for_boxes(500, 400, "hand", &[edge], &opts(1.55));
         assert_eq!((crops[0].x, crops[0].y, crops[0].size), (0, 0, 96));
     }
 }

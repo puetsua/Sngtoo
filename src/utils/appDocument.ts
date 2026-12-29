@@ -93,8 +93,7 @@ export const DEFAULT_HAND_FIX: DetailerOptions = { enabled: false, confidence: 0
 
 export const MODEL_FAMILY_ORDER: { key: ModelGroupKey; label: string }[] = [
   { key: "anima", label: "Anima 1.0" }, { key: "anima29", label: "Anima 2.9B" },
-  { key: "sdxl", label: "SDXL" }, { key: "illustrious", label: "IllustriousXL" },
-  { key: "noobai", label: "NoobAI-XL" }, { key: "noobai_vpred", label: "NoobAI-XL v-pred" },
+  { key: "sdxl", label: "SDXL" },
   { key: "flux", label: "FLUX" }, { key: "qwen", label: "Qwen-Image" },
   { key: "chroma", label: "Chroma" }, { key: "zimage", label: "Z-Image" },
   { key: "unsupported", label: "Unsupported" },

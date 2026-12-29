@@ -34,7 +34,7 @@ import { getDict, normalizeLang, type LanguageCode } from "./i18n";
 import { preprocessControlImage, prepareImageDataUrl, type ControlPreprocessor } from "./utils/imagePreprocess";
 import { applyLorasAction, applyParamsAction, applyPromptAction, buildWorkspaceState, type WorkspaceContext } from "./utils/mcpWorkspace";
 import {
-  buildSmartModels, isModelSupported, loraCompatStatus, modelGroupKeyOf, type AppConfig, type CatalogResponse, type CircularMode, type ComponentSlotId,
+  buildSmartModels, isAnimaRemap, isModelSupported, loraCompatStatus, modelGroupKeyOf, type AppConfig, type CatalogResponse, type CircularMode, type ComponentSlotId,
   type ModelGroupKey,
   type DetailerCropProgress, type DetailerModelsResponse, type DetailerOptions, type DetectDetailerCropsResponse,
   type FileStamp, type GalleryItem, type HiresOptions, type LoraIndexEntry, type LoraSelection, type ModelStatus,
@@ -983,7 +983,7 @@ export default function App() {
       const e = loraEntryByPath.get(l.path);
       if (!e) return false;
       if (e.missing) return true;
-      return loraCompatStatus(e.baseModel, currentModel.family, e.animaLayout, currentModel.animaLayout, currentModel.sdxlVariant) === "bad";
+      return loraCompatStatus(e.baseModel, currentModel.family, e.animaLayout, currentModel.animaLayout) === "bad";
     });
     if (loraProblem) return pushError(`LoRA not available for this model: ${loraProblem.path.split(/[\\/]/).pop()?.replace(/\.safetensors$/i, "") ?? loraProblem.path}`);
 
@@ -1907,7 +1907,7 @@ export default function App() {
 
   const groupedModels = useMemo(() => {
     const g: Record<ModelGroupKey, SmartModelOption[]> = {
-      anima: [], anima29: [], sdxl: [], illustrious: [], noobai: [], noobai_vpred: [],
+      anima: [], anima29: [], sdxl: [],
       flux: [], qwen: [], chroma: [], zimage: [], unsupported: [],
     };
     for (const m of parsedCatalog.models) g[modelGroupKeyOf(m)].push(m);
@@ -2743,12 +2743,17 @@ export default function App() {
                                   )}
                                   <span className={`flex min-w-0 flex-1 items-center gap-1 truncate text-xs font-semibold ${missing ? "text-fg-danger line-through" : enabled ? "text-fg" : "text-fg-subtle line-through"}`} title={missing ? `${l.path} — ${t.loraMissingHint}` : l.path}>
                                     {missing && <span className="shrink-0 text-fg-danger no-underline">⚠</span>}
-                                    {entry && !entry.missing && loraCompatStatus(entry.baseModel, currentModel?.family, entry.animaLayout, currentModel?.animaLayout, currentModel?.sdxlVariant) === "bad" && (
+                                    {entry && !entry.missing && loraCompatStatus(entry.baseModel, currentModel?.family, entry.animaLayout, currentModel?.animaLayout) === "bad" && (
                                       <span role="img" aria-label={t.loraIncompatibleHint} title={t.loraIncompatibleHint} className="shrink-0 text-fg-warning no-underline">
-                                        <AlertTriangle aria-hidden="true" className="h-3 w-3" />
+                                        <AlertTriangle aria-hidden="true" className="h-icon-sm w-icon-sm" />
                                       </span>
                                     )}
                                     <span className="truncate">{displayName}</span>
+                                    {entry && !entry.missing && isAnimaRemap(entry.baseModel, entry.animaLayout, currentModel?.family, currentModel?.animaLayout) && (
+                                      <span role="img" aria-label={t.loraAnimaRemapHint} title={t.loraAnimaRemapHint} className="shrink-0 text-fg-info no-underline">
+                                        <Info aria-hidden="true" className="h-icon-sm w-icon-sm" />
+                                      </span>
+                                    )}
                                   </span>
                                   {mergedPreviewOnly ? (
                                     <span className={`shrink-0 font-mono text-2xs ${enabled ? "text-fg-accent" : "text-fg-subtle"}`}>{l.multiplier.toFixed(2)}</span>
@@ -3559,7 +3564,7 @@ export default function App() {
       {showLoraBrowser && (
         <LoraBrowser
           t={t} entries={loraEntries} loading={loraIndexLoading} error={loraIndexError} scannedAt={loraScannedAt}
-          currentFamily={currentModel?.family} currentAnimaLayout={currentModel?.animaLayout} currentSdxlVariant={currentModel?.sdxlVariant} currentModelLabel={currentModel?.label} civitaiEnabled={civitaiEnabled}
+          currentFamily={currentModel?.family} currentAnimaLayout={currentModel?.animaLayout} currentModelLabel={currentModel?.label} civitaiEnabled={civitaiEnabled}
           selectedLoras={selectedLoras} leftOpenDefault={config?.loraBrowserLeftOpen !== false} rightOpenDefault={config?.loraBrowserRightOpen !== false}
           onPanelPrefsChange={(leftOpen, rightOpen) => persistUiPrefs({ loraBrowserLeftOpen: leftOpen, loraBrowserRightOpen: rightOpen })}
           onToggle={toggleLora} onCoverChange={handleLoraCoverChange} onFavoriteChange={handleLoraFavorite}

@@ -1,8 +1,7 @@
 export type PromptLayerJoiner = "comma" | "newline";
 export type CircularMode = "none" | "both" | "x" | "y";
 export type ModelFamilyGroup = "anima" | "sdxl" | "flux" | "sd3" | "sd1" | "qwen" | "chroma" | "zimage" | "other";
-export type SdxlVariant = "sdxl" | "illustrious" | "noobai" | "noobai_vpred";
-export type ModelGroupKey = "anima" | "anima29" | "sdxl" | "illustrious" | "noobai" | "noobai_vpred" | "flux" | "qwen" | "chroma" | "zimage" | "unsupported";
+export type ModelGroupKey = "anima" | "anima29" | "sdxl" | "flux" | "qwen" | "chroma" | "zimage" | "unsupported";
 export const SUPPORTED_MODEL_FAMILIES: ReadonlySet<ModelFamilyGroup> = new Set<ModelFamilyGroup>(["anima", "sdxl", "flux", "qwen", "chroma", "zimage"]);
 export type ComponentSlotId = "llm" | "clip_l" | "clip_g" | "t5xxl" | "vae" | "tae";
 
@@ -199,9 +198,10 @@ export interface LoraIndexEntry {
   lastUsed?: number | null;
 }
 
-const KNOWN_LORA_BASES = new Set(["anima", "sdxl", "illustrious", "noobai", "noobai_vpred", "sd1"]);
+const SDXL_LORA_BASES = new Set(["sdxl", "illustrious", "noobai", "noobai_vpred"]);
+const KNOWN_LORA_BASES = new Set(["anima", ...SDXL_LORA_BASES, "sd1"]);
 
-export function loraCompatStatus(baseModel: string, family?: string, loraAnimaLayout?: string, modelAnimaLayout?: string, modelSdxlVariant?: SdxlVariant): "ok" | "bad" | "none" {
+export function loraCompatStatus(baseModel: string, family?: string, loraAnimaLayout?: string, modelAnimaLayout?: string): "ok" | "bad" | "none" {
   if (!KNOWN_LORA_BASES.has(baseModel) || !family) return "none";
   if (family === "anima") {
     if (baseModel !== "anima") return "bad";
@@ -212,10 +212,13 @@ export function loraCompatStatus(baseModel: string, family?: string, loraAnimaLa
     return mLayout === "anima29" || lLayout === "anima" ? "ok" : "bad";
   }
   if (family === "sdxl") {
-    const target: SdxlVariant = modelSdxlVariant ?? "sdxl";
-    return baseModel === target ? "ok" : "bad";
+    return SDXL_LORA_BASES.has(baseModel) ? "ok" : "bad";
   }
   return "none";
+}
+
+export function isAnimaRemap(baseModel: string, loraAnimaLayout?: string, family?: string, modelAnimaLayout?: string): boolean {
+  return family === "anima" && modelAnimaLayout === "anima29" && baseModel === "anima" && loraAnimaLayout !== "anima29";
 }
 
 export interface LoraIndex {
@@ -395,7 +398,6 @@ export interface SmartModelOption {
   label: string;
   family: ModelFamilyGroup;
   animaLayout?: "anima" | "anima29";
-  sdxlVariant?: SdxlVariant;
   recipeId: string;
   primarySlot: "model" | "diffusion_model";
   fileId: string;
@@ -408,20 +410,10 @@ export function isModelSupported(m: Pick<SmartModelOption, "family">): boolean {
   return SUPPORTED_MODEL_FAMILIES.has(m.family);
 }
 
-export function modelGroupKeyOf(m: Pick<SmartModelOption, "family" | "animaLayout" | "sdxlVariant">): ModelGroupKey {
+export function modelGroupKeyOf(m: Pick<SmartModelOption, "family" | "animaLayout">): ModelGroupKey {
   if (!isModelSupported(m)) return "unsupported";
   if (m.family === "anima") return m.animaLayout === "anima29" ? "anima29" : "anima";
-  if (m.family === "sdxl") return m.sdxlVariant ?? "sdxl";
   return m.family as ModelGroupKey;
-}
-
-function sdxlVariantOfModelFile(f: ModelFileEntry): SdxlVariant {
-  const hay = `${f.name} ${f.id}`.toLowerCase();
-  if (hay.includes("noobai")) {
-    return hay.includes("vpred") || hay.includes("v-pred") || hay.includes("v_pred") ? "noobai_vpred" : "noobai";
-  }
-  if (hay.includes("illustrious") || hay.includes("ilxl")) return "illustrious";
-  return "sdxl";
 }
 
 export interface ControlNetOption { id: string; label: string; isUnion: boolean; defaultType: string }
@@ -494,11 +486,11 @@ export function buildSmartModels(catalog: CatalogResponse, archOverrides?: Recor
   const push = (
     f: ModelFileEntry, primarySlot: "model" | "diffusion_model", family: ModelFamilyGroup, recipeId: string,
     slotMap: Record<string, string>, componentSlotIds: ComponentSlotId[],
-    defaults: SmartModelOption["defaults"], animaLayout?: "anima" | "anima29", sdxlVariant?: SdxlVariant,
+    defaults: SmartModelOption["defaults"], animaLayout?: "anima" | "anima29",
   ) => {
     const defaultSlots: Record<string, string> = { [primarySlot]: f.id };
     for (const [k, v] of Object.entries(slotMap)) if (v) defaultSlots[k] = v;
-    models.push({ key: f.id, label: f.name.replace(/\.(safetensors|gguf|ckpt)$/i, ""), family, ...(animaLayout ? { animaLayout } : {}), ...(sdxlVariant ? { sdxlVariant } : {}), recipeId, primarySlot, fileId: f.id, defaultSlots, componentSlotIds, defaults });
+    models.push({ key: f.id, label: f.name.replace(/\.(safetensors|gguf|ckpt)$/i, ""), family, ...(animaLayout ? { animaLayout } : {}), recipeId, primarySlot, fileId: f.id, defaultSlots, componentSlotIds, defaults });
   };
   const D1024 = (steps: number, cfgScale: number, scheduler = "discrete") =>
     ({ width: 1024, height: 1024, steps, cfgScale, samplingMethod: "euler", scheduler, clipSkip: -1 });
@@ -560,7 +552,7 @@ export function buildSmartModels(catalog: CatalogResponse, archOverrides?: Recor
     const l = f.name.toLowerCase();
     const turbo = l.includes("turbo");
     const recipe = l.includes("inpaint") ? "sdxl-inpainting" : turbo ? "sdxl-turbo" : "sdxl-checkpoint";
-    push(f, "model", "sdxl", recipe, { tae: tae.sdxl }, ["vae", "tae"], { width: 832, height: 1216, steps: turbo ? 6 : 24, cfgScale: turbo ? 2.0 : 5.5, samplingMethod: "euler_a", scheduler: "karras", clipSkip: 2 }, undefined, sdxlVariantOfModelFile(f));
+    push(f, "model", "sdxl", recipe, { tae: tae.sdxl }, ["vae", "tae"], { width: 832, height: 1216, steps: turbo ? 6 : 24, cfgScale: turbo ? 2.0 : 5.5, samplingMethod: "euler_a", scheduler: "karras", clipSkip: 2 });
   };
 
   for (const f of diffModels) {

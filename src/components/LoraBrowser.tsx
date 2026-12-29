@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AlertTriangle, Check, Copy, ExternalLink, Grid2x2, ImagePlus, List, Loader2,
+  AlertTriangle, Check, Copy, ExternalLink, Grid2x2, ImagePlus, Info, List, Loader2,
   PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, RefreshCw, RotateCcw, Search, Star, X,
 } from "lucide-react";
 import { api } from "../api";
 import type { TranslationDict } from "../i18n";
-import { loraCompatStatus, type CivitaiInfo, type LoraIndexEntry, type LoraSelection, type SdxlVariant } from "../types";
+import { isAnimaRemap, loraCompatStatus, type CivitaiInfo, type LoraIndexEntry, type LoraSelection } from "../types";
 import { civitaiImageUrl, clearCivitaiCache, fetchCivitaiInfo, getCachedCivitai } from "../utils/civitai";
 
 const ICON_BTN = "ds-focus-ring grid h-control-md w-control-md shrink-0 place-items-center rounded-control text-fg-muted transition hover:bg-state-hover hover:text-fg-strong disabled:opacity-50";
@@ -105,12 +105,12 @@ function LoraThumb({
 }
 
 export function LoraBrowser({
-  t, entries, loading, error, scannedAt, currentFamily, currentAnimaLayout, currentSdxlVariant, currentModelLabel, civitaiEnabled = false,
+  t, entries, loading, error, scannedAt, currentFamily, currentAnimaLayout, currentModelLabel, civitaiEnabled = false,
   selectedLoras, leftOpenDefault = true, rightOpenDefault = true, onPanelPrefsChange,
   onToggle, onCoverChange, onFavoriteChange, onRefresh, onClose,
 }: {
   t: TranslationDict; entries: LoraIndexEntry[]; loading: boolean; error: string | null; scannedAt?: string;
-  currentFamily?: string; currentAnimaLayout?: string; currentSdxlVariant?: SdxlVariant; currentModelLabel?: string; civitaiEnabled?: boolean; selectedLoras: LoraSelection[];
+  currentFamily?: string; currentAnimaLayout?: string; currentModelLabel?: string; civitaiEnabled?: boolean; selectedLoras: LoraSelection[];
   leftOpenDefault?: boolean; rightOpenDefault?: boolean; onPanelPrefsChange?: (leftOpen: boolean, rightOpen: boolean) => void;
   onToggle: (path: string) => void; onCoverChange: (path: string, coverPath: string | null) => Promise<void>;
   onFavoriteChange: (path: string, favorite: boolean) => void; onRefresh: () => void; onClose: () => void;
@@ -169,7 +169,7 @@ export function LoraBrowser({
       (!recentOnly || Boolean(e.lastUsed)) &&
       (baseFilter === "all" || loraLayoutKey(e) === baseFilter) &&
       (folderFilter === "all" || (e.folder.split("/")[0] || "") === folderFilter) &&
-      (!(matchOnly && canMatchFamily) || loraCompatStatus(e.baseModel, currentFamily, e.animaLayout, currentAnimaLayout, currentSdxlVariant) === "ok") &&
+      (!(matchOnly && canMatchFamily) || loraCompatStatus(e.baseModel, currentFamily, e.animaLayout, currentAnimaLayout) === "ok") &&
       (!q || `${e.name} ${e.folder} ${e.relativePath} ${e.triggers.join(" ")}`.toLowerCase().includes(q))
     )).sort((a, b) =>
       Number(a.missing) - Number(b.missing) ||
@@ -178,7 +178,7 @@ export function LoraBrowser({
         : sort === "modified" ? b.modifiedTs - a.modifiedTs
         : (b.lastUsed ?? 0) - (a.lastUsed ?? 0) || a.name.localeCompare(b.name))
     );
-  }, [entries, query, favOnly, recentOnly, baseFilter, folderFilter, matchOnly, canMatchFamily, currentFamily, currentAnimaLayout, currentSdxlVariant, sort]);
+  }, [entries, query, favOnly, recentOnly, baseFilter, folderFilter, matchOnly, canMatchFamily, currentFamily, currentAnimaLayout, sort]);
 
   const folders = useMemo(() => {
     const m = new Map<string, number>();
@@ -197,7 +197,7 @@ export function LoraBrowser({
   const activeCivitai = useCivitaiInfo(activeEntry?.path ?? "", civitaiEnabled && !!activeEntry && !activeEntry.missing, activeEntry ? loraCacheKey(activeEntry) : "");
   const detailTriggers = activeEntry ? (activeEntry.triggers.length > 0 ? activeEntry.triggers : activeCivitai?.trainedWords ?? []) : [];
   const handleCardClick = (entry: LoraIndexEntry) => { setDetailPath(entry.path); if (!entry.missing) onToggle(entry.path); };
-  const activeIncompatible = Boolean(activeEntry && !activeEntry.missing && loraCompatStatus(activeEntry.baseModel, currentFamily, activeEntry.animaLayout, currentAnimaLayout, currentSdxlVariant) === "bad");
+  const activeIncompatible = Boolean(activeEntry && !activeEntry.missing && loraCompatStatus(activeEntry.baseModel, currentFamily, activeEntry.animaLayout, currentAnimaLayout) === "bad");
 
   const chooseCover = async () => {
     if (!activeEntry || activeEntry.missing || coverBusy) return;
@@ -333,7 +333,7 @@ export function LoraBrowser({
                 <div className={view === "grid" ? "grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-2" : "flex flex-col gap-1"}>
                   {filtered.map((entry) => (
                     <LoraItem
-                      key={entry.path} view={view} entry={entry} t={t} civitaiEnabled={civitaiEnabled} currentFamily={currentFamily} currentAnimaLayout={currentAnimaLayout} currentSdxlVariant={currentSdxlVariant}
+                      key={entry.path} view={view} entry={entry} t={t} civitaiEnabled={civitaiEnabled} currentFamily={currentFamily} currentAnimaLayout={currentAnimaLayout}
                       cacheRev={coverRev} selected={Boolean(selectedMap.get(entry.path))} active={activeEntry?.path === entry.path}
                       onCardClick={() => handleCardClick(entry)} onStar={() => onFavoriteChange(entry.path, !entry.favorite)}
                       onCopyTrigger={(tr) => void copyTrigger(tr)}
@@ -389,8 +389,8 @@ export function LoraBrowser({
                   <div className="space-y-1 text-2xs">
                     <DetailRow label={t.loraBaseModel} value={<span className={BASE_TAG[loraLayoutKey(activeEntry)] ?? "text-fg"}>{baseLabel(loraLayoutKey(activeEntry), t)}</span>} />
                     {currentFamily && (() => {
-                      const c = loraCompatStatus(activeEntry.baseModel, currentFamily, activeEntry.animaLayout, currentAnimaLayout, currentSdxlVariant);
-                      const autoRemap = c === "ok" && activeEntry.baseModel === "anima" && loraLayoutKey(activeEntry) === "anima" && currentAnimaLayout === "anima29";
+                      const c = loraCompatStatus(activeEntry.baseModel, currentFamily, activeEntry.animaLayout, currentAnimaLayout);
+                      const autoRemap = c === "ok" && isAnimaRemap(activeEntry.baseModel, activeEntry.animaLayout, currentFamily, currentAnimaLayout);
                       return (
                         <DetailRow
                           label={currentModelLabel ?? t.loraMatchCurrent}
@@ -471,12 +471,13 @@ function FilterItem({ active, label, count, onClick }: { active: boolean; label:
 }
 
 function LoraItem({
-  view, entry, t, civitaiEnabled, currentFamily, currentAnimaLayout, currentSdxlVariant, cacheRev, selected, active, onCardClick, onStar, onCopyTrigger,
+  view, entry, t, civitaiEnabled, currentFamily, currentAnimaLayout, cacheRev, selected, active, onCardClick, onStar, onCopyTrigger,
 }: {
-  view: "grid" | "list"; entry: LoraIndexEntry; t: TranslationDict; civitaiEnabled: boolean; currentFamily?: string; currentAnimaLayout?: string; currentSdxlVariant?: SdxlVariant; cacheRev: number;
+  view: "grid" | "list"; entry: LoraIndexEntry; t: TranslationDict; civitaiEnabled: boolean; currentFamily?: string; currentAnimaLayout?: string; cacheRev: number;
   selected: boolean; active: boolean; onCardClick: () => void; onStar: () => void; onCopyTrigger: (trigger: string) => void;
 }) {
-  const incompatible = !entry.missing && loraCompatStatus(entry.baseModel, currentFamily, entry.animaLayout, currentAnimaLayout, currentSdxlVariant) === "bad";
+  const incompatible = !entry.missing && loraCompatStatus(entry.baseModel, currentFamily, entry.animaLayout, currentAnimaLayout) === "bad";
+  const animaRemap = !entry.missing && isAnimaRemap(entry.baseModel, entry.animaLayout, currentFamily, currentAnimaLayout);
   const star = (
     <button type="button" onClick={(e) => { e.stopPropagation(); onStar(); }} aria-label={t.loraFavorites} title={entry.favorite ? "★" : "☆"}
       className={`ds-focus-ring pointer-events-auto absolute top-1.5 right-1.5 z-10 grid h-control-sm w-control-sm place-items-center rounded-control bg-scrim backdrop-blur-sm hover:bg-canvas ${entry.favorite ? "text-fg-warning" : "text-fg"}`}
@@ -521,7 +522,14 @@ function LoraItem({
               )}
             </LoraThumb>
             <div className="px-0.5 pt-1.5 pb-0.5">
-              <div className="truncate text-xs font-semibold text-fg-strong" title={entry.name}>{entry.name}</div>
+              <div className="flex items-center gap-1 text-xs font-semibold text-fg-strong" title={entry.name}>
+                <span className="min-w-0 truncate">{entry.name}</span>
+                {animaRemap && (
+                  <span role="img" aria-label={t.loraAnimaRemapHint} title={t.loraAnimaRemapHint} className="pointer-events-auto shrink-0 text-fg-info">
+                    <Info aria-hidden="true" className="h-icon-sm w-icon-sm" />
+                  </span>
+                )}
+              </div>
               <div className="mt-0.5 flex justify-between gap-1 text-2xs text-fg-subtle">
                 <span className="truncate">{entry.folder || t.loraFolderRoot}/</span>
                 <span className="shrink-0">{formatBytes(entry.sizeBytes)}</span>
@@ -542,9 +550,14 @@ function LoraItem({
               <div className="flex items-center gap-1 truncate text-xs font-semibold text-fg-strong">
                 {selected && <Check aria-hidden="true" className="h-3 w-3 shrink-0 text-fg-accent" strokeWidth={3} />}
                 <span className="truncate">{entry.name}</span>
+                {animaRemap && (
+                  <span role="img" aria-label={t.loraAnimaRemapHint} title={t.loraAnimaRemapHint} className="pointer-events-auto shrink-0 text-fg-info">
+                    <Info aria-hidden="true" className="h-icon-sm w-icon-sm" />
+                  </span>
+                )}
                 {incompatible && (
-                  <span role="img" aria-label={t.loraIncompatibleHint} title={t.loraIncompatibleHint} className="shrink-0 text-fg-warning">
-                    <AlertTriangle aria-hidden="true" className="h-3 w-3" />
+                  <span role="img" aria-label={t.loraIncompatibleHint} title={t.loraIncompatibleHint} className="pointer-events-auto shrink-0 text-fg-warning">
+                    <AlertTriangle aria-hidden="true" className="h-icon-sm w-icon-sm" />
                   </span>
                 )}
               </div>

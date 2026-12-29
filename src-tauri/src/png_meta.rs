@@ -139,7 +139,8 @@ mod tests {
     }
 
     #[test]
-    fn roundtrip_and_replace() {
+    fn png_meta_roundtrip_replace_and_validation() {
+        assert!(embed_json(b"not a png", "{}").is_none());
         let png = tiny_png();
         let first = embed_json(&png, r#"{"a":"一"}"#).unwrap();
         let second = embed_json(&first, r#"{"b":2}"#).unwrap();
@@ -152,10 +153,5 @@ mod tests {
         std::fs::write(&p, &second).unwrap();
         assert_eq!(read_embedded_json(&p).as_deref(), Some(r#"{"b":2}"#));
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn rejects_non_png() {
-        assert!(embed_json(b"not a png", "{}").is_none());
     }
 }
