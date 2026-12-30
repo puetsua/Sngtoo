@@ -241,12 +241,39 @@ export interface ModelStatus {
   models?: Record<string, string>;
 }
 
+export interface PreprocessorsStatus {
+  rmbg: boolean;
+  depth: boolean;
+  wd14: boolean;
+  dir: string;
+}
+
+export interface Wd14Tag {
+  name: string;
+  prompt: string;
+  category: "character" | "general" | "rating" | string;
+  confidence: number;
+}
+
+export interface Wd14TaggerResult {
+  tags: Wd14Tag[];
+  cached: boolean;
+  elapsedMs: number;
+}
+
+export interface Wd14DownloadProgress {
+  file: string;
+  downloadedBytes: number;
+  totalBytes?: number | null;
+  percent?: number | null;
+}
+
 export interface CatalogResponse {
   files: { files?: ModelFileEntry[]; errors?: string[] };
   capabilities: CapabilitiesData;
   modelStatus: ModelStatus;
   detectorsReady: { face: boolean; hand: boolean };
-  preprocessorsReady: { rmbg: boolean; depth: boolean; dir: string };
+  preprocessorsReady: PreprocessorsStatus;
 }
 
 export interface LoraSelection { path: string; multiplier: number; enabled?: boolean }

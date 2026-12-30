@@ -2,9 +2,9 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type {
   BuildInfo, AppConfig, CatalogResponse, CivitaiInfo, DetailerModelsResponse,
   DetectDetailerCropsRequest, DetectDetailerCropsResponse, FileStamp, GalleryItem,
-  GenerateRequest, LoraIndex, McpInfo, ModelStatus, PollJobResponse,
-  RefineRequest, RefineResponse, ServerStatus, SngtooDocument,
-  SngtooFilePayload, TaesdModelsResponse, UiPrefsPatch,
+  GenerateRequest, GenerationMeta, LoraIndex, McpInfo, ModelStatus, PollJobResponse,
+  PreprocessorsStatus, RefineRequest, RefineResponse, ServerStatus, SngtooDocument,
+  SngtooFilePayload, TaesdModelsResponse, UiPrefsPatch, Wd14TaggerResult,
 } from "./types";
 
 export const api = {
@@ -42,8 +42,13 @@ export const api = {
   generateDepthMap: (image: string) => invoke<string>("generate_depth_map", { image }),
   getDetailerModels: () => invoke<DetailerModelsResponse>("get_detailer_models"),
   openDetectorsFolder: () => invoke<void>("open_detectors_folder"),
-  getPreprocessorsStatus: () => invoke<{ rmbg: boolean; depth: boolean; dir: string }>("get_preprocessors_status"),
+  getPreprocessorsStatus: () => invoke<PreprocessorsStatus>("get_preprocessors_status"),
   openPreprocessorsFolder: () => invoke<void>("open_preprocessors_folder"),
+  inspectImageMeta: (args: { image?: string | null; filePath?: string | null }) =>
+    invoke<GenerationMeta | null>("inspect_image_meta", { image: args.image ?? null, filePath: args.filePath ?? null }),
+  interrogateImage: (args: { image?: string | null; filePath?: string | null }) =>
+    invoke<Wd14TaggerResult>("interrogate_image", { image: args.image ?? null, filePath: args.filePath ?? null }),
+  downloadWd14Model: () => invoke<PreprocessorsStatus>("download_wd14_model"),
   getTaesdModels: () => invoke<TaesdModelsResponse>("get_taesd_models"),
   downloadTaesdModel: (id: string) => invoke<string>("download_taesd_model", { id }),
   openTaesdFolder: () => invoke<void>("open_taesd_folder"),

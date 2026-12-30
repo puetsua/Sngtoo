@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { Cpu, Download, FolderOpen, Info, Loader2, Plug, Plus, RefreshCw, RotateCw, Save, Settings, SlidersHorizontal, Trash2 } from "lucide-react";
 import { LANGUAGES, previewFilenameTemplate, type LanguageCode, type TranslationDict } from "../i18n";
 import { api } from "../api";
-import type { AppConfig, DetailerModelsResponse } from "../types";
+import type { AppConfig, DetailerModelsResponse, PreprocessorsStatus, Wd14DownloadProgress } from "../types";
 import { Switch } from "./Switch";
 import { DraftNumberInput, ModalShell } from "./ui";
 import { applyUiScale, normalizeUiScale, UI_SCALE_OPTIONS } from "../utils/uiScale";
@@ -34,7 +35,7 @@ function ModelAssetSection({
   title, items, dir, onOpenDir, t,
 }: {
   title: string;
-  items: { key: string; name: string; sub: ReactNode; installed: boolean; url?: string; manualText?: string; onDownload?: () => void; busy?: boolean; disabled?: boolean }[];
+  items: { key: string; name: string; sub: ReactNode; installed: boolean; url?: string; manualText?: string; onDownload?: () => void; busy?: boolean; disabled?: boolean; progress?: number | null }[];
   dir: string;
   onOpenDir: () => void;
   t: TranslationDict;
@@ -44,23 +45,35 @@ function ModelAssetSection({
       <div className="border-b border-line-subtle px-4 py-3 text-sm font-semibold text-fg-strong">{title}</div>
       <div className="divide-y divide-line-subtle">
         {items.map((item) => (
-          <div key={item.key} className="flex items-center gap-3 px-4 py-3">
-            <div className="min-w-0 flex-1">
-              <div className="text-sm text-fg">{item.name}</div>
-              <div className="mt-0.5 truncate text-xs text-fg-subtle">{item.sub}</div>
+          <div key={item.key} className="px-4 py-3">
+            <div className="flex items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm text-fg">{item.name}</div>
+                <div className="mt-0.5 truncate text-xs text-fg-subtle">{item.sub}</div>
+              </div>
+              {item.installed ? (
+                <span className="shrink-0 text-xs text-fg-success">{t.prepInstalled}</span>
+              ) : item.onDownload ? (
+                <button type="button" disabled={item.busy || item.disabled} onClick={item.onDownload} className="ds-focus-ring inline-flex shrink-0 items-center gap-1 rounded-control border border-line-warning bg-warning-soft px-2 py-1 text-xs font-medium text-fg-warning transition hover:bg-state-hover disabled:opacity-50">
+                  {item.busy ? <Loader2 aria-hidden="true" className="h-3 w-3 animate-spin" /> : <Download aria-hidden="true" className="h-3 w-3" />}{t.prepDownload}
+                </button>
+              ) : item.url ? (
+                <button type="button" onClick={() => void api.openExternalUrl(item.url!)} className="ds-focus-ring inline-flex shrink-0 items-center gap-1 rounded-control border border-line-warning bg-warning-soft px-2 py-1 text-xs font-medium text-fg-warning transition hover:bg-state-hover">
+                  <Download aria-hidden="true" className="h-3 w-3" />{t.prepDownload}
+                </button>
+              ) : (
+                <span className="shrink-0 text-right text-2xs text-fg-subtle">{item.manualText}</span>
+              )}
             </div>
-            {item.installed ? (
-              <span className="shrink-0 text-xs text-fg-success">{t.prepInstalled}</span>
-            ) : item.onDownload ? (
-              <button type="button" disabled={item.busy || item.disabled} onClick={item.onDownload} className="ds-focus-ring inline-flex shrink-0 items-center gap-1 rounded-control border border-line-warning bg-warning-soft px-2 py-1 text-xs font-medium text-fg-warning transition hover:bg-state-hover disabled:opacity-50">
-                {item.busy ? <Loader2 aria-hidden="true" className="h-3 w-3 animate-spin" /> : <Download aria-hidden="true" className="h-3 w-3" />}{t.prepDownload}
-              </button>
-            ) : item.url ? (
-              <button type="button" onClick={() => void api.openExternalUrl(item.url!)} className="ds-focus-ring inline-flex shrink-0 items-center gap-1 rounded-control border border-line-warning bg-warning-soft px-2 py-1 text-xs font-medium text-fg-warning transition hover:bg-state-hover">
-                <Download aria-hidden="true" className="h-3 w-3" />{t.prepDownload}
-              </button>
-            ) : (
-              <span className="shrink-0 text-right text-2xs text-fg-subtle">{item.manualText}</span>
+            {item.busy && (
+              <div className="mt-2 flex items-center gap-2">
+                <div className="h-1.5 flex-1 overflow-hidden rounded-pill bg-state-active">
+                  <div className="h-full bg-accent transition-all" style={{ width: `${Math.max(4, item.progress ?? 12)}%` }} />
+                </div>
+                {item.progress !== null && item.progress !== undefined && (
+                  <span className="shrink-0 font-mono text-2xs text-fg-accent">{item.progress}%</span>
+                )}
+              </div>
             )}
           </div>
         ))}
@@ -81,7 +94,7 @@ export function SettingsModal({
   appVersion, devBuild = false, updateStatus, updateInfo, updateProgress, updateError, onCheckUpdate, onInstallUpdate, onClose, onSave,
 }: {
   config: AppConfig; t: TranslationDict; initialTab?: SettingsTab;
-  preprocessorsReady?: { rmbg: boolean; depth: boolean; dir: string };
+  preprocessorsReady?: PreprocessorsStatus;
   onRefreshPreprocessors?: () => void | Promise<void>;
   detailerModels?: DetailerModelsResponse | null;
   onRefreshDetailerModels?: () => void | Promise<void>;
@@ -105,12 +118,43 @@ export function SettingsModal({
   const [error, setError] = useState<string | null>(null);
   const [taesdModels, setTaesdModels] = useState<{ dir: string; models: { id: string; name: string; file: string; installed: boolean }[] } | null>(null);
   const [taesdDownloadingId, setTaesdDownloadingId] = useState<string | null>(null);
+  const [wd14Downloading, setWd14Downloading] = useState(false);
+  const [wd14Progress, setWd14Progress] = useState<number | null>(null);
 
   const refreshTaesdModels = async () => {
     try { setTaesdModels(await api.getTaesdModels()); } catch { /* ignore */ }
   };
 
   const taesdBusy = taesdDownloadingId !== null;
+  const assetBusy = taesdBusy || wd14Downloading;
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    void listen<Wd14DownloadProgress>("wd14-download-progress", (ev) => {
+      const p = ev.payload;
+      if (!p) return;
+      if (p.file === "csv") setWd14Progress(p.percent != null ? Math.min(2, Math.round(p.percent * 0.02)) : 1);
+      else if (p.percent != null) setWd14Progress(Math.min(100, Math.max(2, Math.round(2 + p.percent * 0.98))));
+    }).then((fn) => { unlisten = fn; });
+    return () => { unlisten?.(); };
+  }, []);
+
+  const downloadWd14Model = async () => {
+    if (assetBusy) return;
+    setWd14Downloading(true);
+    setWd14Progress(0);
+    setError(null);
+    try {
+      await api.downloadWd14Model();
+      await onRefreshPreprocessors?.();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(`${t.wd14DownloadFailed}: ${msg}`);
+    } finally {
+      setWd14Downloading(false);
+      setWd14Progress(null);
+    }
+  };
   const formatTaesdError = (e: unknown) => {
     const msg = e instanceof Error ? e.message : String(e);
     if (/^HTTP \d+/.test(msg)) return t.taesdErrHttp;
@@ -145,11 +189,11 @@ export function SettingsModal({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !saving && !taesdBusy) { if (confirmRestart) setConfirmRestart(false); else onClose(); }
+      if (e.key === "Escape" && !saving && !assetBusy) { if (confirmRestart) setConfirmRestart(false); else onClose(); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [saving, taesdBusy, confirmRestart, onClose]);
+  }, [saving, assetBusy, confirmRestart, onClose]);
 
   const parsedExtra = useMemo(() => extraText.split(/\s+/).map((s) => s.trim()).filter(Boolean), [extraText]);
   const needsEngineRestart = useMemo(() => (
@@ -196,15 +240,15 @@ export function SettingsModal({
       title={t.settingsTitle}
       icon={<Settings aria-hidden="true" className="h-icon-md w-icon-md text-fg-accent" />}
       closeLabel={t.close}
-      closeDisabled={saving || taesdBusy}
-      onClose={() => !saving && !taesdBusy && onClose()}
-      backdropDismiss={!saving && !taesdBusy}
+      closeDisabled={saving || assetBusy}
+      onClose={() => !saving && !assetBusy && onClose()}
+      backdropDismiss={!saving && !assetBusy}
       widthClass="w-[920px]"
       maxHeightClass="relative h-[680px] max-h-[88vh] overflow-hidden"
       footer={
         <>
-          <button type="button" disabled={saving || taesdBusy} onClick={onClose} className="ds-focus-ring rounded-control px-3.5 py-1.5 text-xs text-fg-muted transition hover:bg-state-hover hover:text-fg-strong disabled:opacity-50">{t.cancel}</button>
-          <button type="button" disabled={saving || taesdBusy} onClick={() => needsEngineRestart ? setConfirmRestart(true) : void commitSave(false)} className="ds-focus-ring inline-flex items-center gap-1.5 rounded-control bg-accent-solid px-4 py-1.5 text-xs font-medium text-fg-on-accent transition hover:bg-accent-solid-hover active:bg-accent-solid-active disabled:opacity-50">
+          <button type="button" disabled={saving || assetBusy} onClick={onClose} className="ds-focus-ring rounded-control px-3.5 py-1.5 text-xs text-fg-muted transition hover:bg-state-hover hover:text-fg-strong disabled:opacity-50">{t.cancel}</button>
+          <button type="button" disabled={saving || assetBusy} onClick={() => needsEngineRestart ? setConfirmRestart(true) : void commitSave(false)} className="ds-focus-ring inline-flex items-center gap-1.5 rounded-control bg-accent-solid px-4 py-1.5 text-xs font-medium text-fg-on-accent transition hover:bg-accent-solid-hover active:bg-accent-solid-active disabled:opacity-50">
             {saving ? <Loader2 aria-hidden="true" className="h-icon-sm w-icon-sm animate-spin" /> : <Save aria-hidden="true" className="h-icon-sm w-icon-sm" />}
             {t.saveOnly}
           </button>
@@ -300,6 +344,16 @@ export function SettingsModal({
                 items={[
                   { key: "rmbg", name: t.prepRmbg, sub: <>RMBG-1.4 · <span className="font-mono">rmbg.onnx</span></>, installed: Boolean(preprocessorsReady?.rmbg), url: "https://huggingface.co/briaai/RMBG-1.4/resolve/main/onnx/model.onnx" },
                   { key: "depth", name: t.prepDepthName, sub: <>Depth Anything Small · <span className="font-mono">depth_anything_small.onnx</span></>, installed: Boolean(preprocessorsReady?.depth), url: "https://huggingface.co/yuvraj108c/Depth-Anything-Onnx/resolve/main/depth_anything_vits14.onnx" },
+                  {
+                    key: "wd14",
+                    name: t.prepWd14Name,
+                    sub: <>WD ViT Tagger v3 · <span className="font-mono">wd14_tagger.onnx</span> + <span className="font-mono">wd14_tagger.csv</span></>,
+                    installed: Boolean(preprocessorsReady?.wd14),
+                    onDownload: () => void downloadWd14Model(),
+                    busy: wd14Downloading,
+                    disabled: taesdBusy,
+                    progress: wd14Progress,
+                  },
                 ]}
               />
               <ModelAssetSection

@@ -622,6 +622,49 @@ pub async fn get_preprocessors_status(state: State<'_, AppState>) -> Result<crat
 }
 
 #[tauri::command]
+pub async fn inspect_image_meta(image: Option<String>, file_path: Option<String>) -> Result<Option<GenerationMeta>, String> {
+    tokio::task::spawn_blocking(move || {
+        if let Some(p) = file_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            return Ok(crate::png_meta::read_meta_for_image(Path::new(p)));
+        }
+        let bytes = crate::preprocessors::load_image_bytes(image.as_deref(), None)?;
+        Ok(crate::png_meta::read_meta_from_bytes(&bytes))
+    })
+    .await
+    .map_err(|e| format!("Metadata inspection thread failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn interrogate_image(
+    state: State<'_, AppState>,
+    image: Option<String>,
+    file_path: Option<String>,
+) -> Result<crate::preprocessors::Wd14TaggerResult, String> {
+    let cfg = state.config.lock().await.clone();
+    tokio::task::spawn_blocking(move || {
+        let bytes = crate::preprocessors::load_image_bytes(image.as_deref(), file_path.as_deref())?;
+        crate::preprocessors::run_wd14_tagger(&cfg, &bytes)
+    })
+    .await
+    .map_err(|e| format!("WD14 tagger thread failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn download_wd14_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<crate::preprocessors::PreprocessorsStatus, String> {
+    let (client, cfg) = {
+        let cfg = state.config.lock().await.clone();
+        (state.client.clone(), cfg)
+    };
+    crate::preprocessors::download_wd14_model(&client, &cfg, move |p| {
+        let _ = app.emit("wd14-download-progress", p);
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn get_detailer_models(state: State<'_, AppState>) -> Result<DetailerModelsResponse, String> {
     let dir = state.config.lock().await.detectors_dir();
     Ok(DetailerModelsResponse { models: detailer_model_catalog(&dir), dir: dir.to_string_lossy().into() })

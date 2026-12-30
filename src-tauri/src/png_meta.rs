@@ -90,6 +90,38 @@ pub fn embed_json(png: &[u8], json: &str) -> Option<Vec<u8>> {
     (inserted && saw_iend).then_some(out)
 }
 
+pub fn read_embedded_json_from_bytes(png: &[u8]) -> Option<String> {
+    if png.len() < 8 || png[..8] != PNG_SIGNATURE {
+        return None;
+    }
+    let mut pos = 8usize;
+    while pos + 12 <= png.len() {
+        let len = u32::from_be_bytes(png[pos..pos + 4].try_into().ok()?) as usize;
+        let end = pos.checked_add(12)?.checked_add(len)?;
+        if end > png.len() {
+            return None;
+        }
+        let ctype = &png[pos + 4..pos + 8];
+        let data = &png[pos + 8..pos + 8 + len];
+        match ctype {
+            b"iTXt" | b"tEXt" if len <= 16 * 1024 * 1024 => {
+                if text_keyword(data) == META_KEYWORD.as_bytes() {
+                    return decode_text_chunk(ctype, data);
+                }
+            }
+            b"IEND" => return None,
+            _ => {}
+        }
+        pos = end;
+    }
+    None
+}
+
+pub fn read_meta_from_bytes(bytes: &[u8]) -> Option<GenerationMeta> {
+    read_embedded_json_from_bytes(bytes)
+        .and_then(|s| serde_json::from_str::<GenerationMeta>(&s).ok())
+}
+
 pub fn read_embedded_json(path: &Path) -> Option<String> {
     let mut f = std::fs::File::open(path).ok()?;
     let mut sig = [0u8; 8];
@@ -149,6 +181,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("t.png");
         std::fs::write(&p, &first).unwrap();
+        assert_eq!(read_embedded_json_from_bytes(&first).as_deref(), Some(r#"{"a":"一"}"#));
+        assert_eq!(read_embedded_json_from_bytes(&second).as_deref(), Some(r#"{"b":2}"#));
+        assert_eq!(read_embedded_json_from_bytes(b"not a png"), None);
         assert_eq!(read_embedded_json(&p).as_deref(), Some(r#"{"a":"一"}"#));
         std::fs::write(&p, &second).unwrap();
         assert_eq!(read_embedded_json(&p).as_deref(), Some(r#"{"b":2}"#));
