@@ -8,7 +8,7 @@ import {
   AlertTriangle, ArrowLeftRight, Bot, Check, ChevronDown, ChevronRight, ChevronUp, Copy, Dices, Download,
   Eye, EyeOff, ExternalLink, FileText, FolderOpen, Grid2x2, Image as ImageIcon, ImagePlus,
   Images, Info, Layers, ListOrdered, Loader2, Maximize2, Minus, Network, Paintbrush, Plug,
-  Plus, Power, RefreshCw, Search, SlidersHorizontal, Sparkles, Square, Upload, Wand2, X,
+  Plus, Power, RefreshCw, ScanSearch, Search, SlidersHorizontal, Sparkles, Square, Upload, Wand2, X,
 } from "lucide-react";
 import { api, galleryItemSrc, sameAssetFile } from "./api";
 import { applyUiScale } from "./utils/uiScale";
@@ -22,10 +22,11 @@ import { InpaintCanvas, type InpaintExportPayload, type OutpaintPadding } from "
 import { AutoInpaintStage } from "./components/AutoInpaintStage";
 import { GalleryMasonry } from "./components/GalleryMasonry";
 import { ImageLightbox } from "./components/ImageLightbox";
+import { InterrogateModal, type InterrogateApplyMode, type InterrogateSource } from "./components/InterrogateModal";
 import { McpModal } from "./components/McpModal";
 import { Switch } from "./components/Switch";
 import { DraftNumberInput, EditableNumber, FieldTitle, ModalShell, SliderField, Tooltip } from "./components/ui";
-import { bboxFalloffEdges, CROP_GLOW_FACE, CROP_GLOW_HAND } from "./utils/canvasUtils";
+import { bboxFalloffEdges, CROP_GLOW_FACE, CROP_GLOW_HAND, readImageFile } from "./utils/canvasUtils";
 import { LoraBrowser } from "./components/LoraBrowser";
 import { WelcomeScreen } from "./components/WelcomeScreen";
 import { fetchCivitaiInfo } from "./utils/civitai";
@@ -38,8 +39,8 @@ import {
   buildSmartModels, isAnimaRemap, isModelSupported, loraCompatStatus, modelGroupKeyOf, type AppConfig, type CatalogResponse, type CircularMode, type ComponentSlotId,
   type ModelGroupKey,
   type DetailerCropProgress, type DetailerModelsResponse, type DetailerOptions, type DetectDetailerCropsResponse,
-  type FileStamp, type GalleryItem, type HiresOptions, type LoraIndexEntry, type LoraSelection, type ModelStatus,
-  type PromptLayer, type PromptLayerJoiner, type ServerStatus, type SmartModelOption, type SngtooDocument, type UiPrefsPatch,
+  type FileStamp, type GalleryItem, type GenerationMeta, type HiresOptions, type LoraIndexEntry, type LoraSelection, type ModelStatus,
+  type PreprocessorsStatus, type PromptLayer, type PromptLayerJoiner, type ServerStatus, type SmartModelOption, type SngtooDocument, type UiPrefsPatch,
 } from "./types";
 import {
   captureCursorState, clampDim, clampInt, cloneAttachments, cloneSnapshot, CONTROL_TYPES,
@@ -130,7 +131,7 @@ export default function App() {
   const [pendingWelcomeAction, setPendingWelcomeAction] = useState<PendingWelcomeAction | null>(null);
   const welcomeBusy = pendingWelcomeAction !== null;
   const welcomeBusyWaiting = welcomeBusy && !bootDataReady;
-  const [preprocessorStatus, setPreprocessorStatus] = useState<{ rmbg: boolean; depth: boolean; dir: string } | null>(null);
+  const [preprocessorStatus, setPreprocessorStatus] = useState<PreprocessorsStatus | null>(null);
   const [detailerModels, setDetailerModels] = useState<DetailerModelsResponse | null>(null);
   const installedFaceModels = (detailerModels?.models ?? []).filter((m) => m.kind === "face" && m.installed);
   const installedHandModels = (detailerModels?.models ?? []).filter((m) => m.kind === "hand" && m.installed);
@@ -353,6 +354,8 @@ export default function App() {
   }, [detailerModels]);
 
   const [showMcp, setShowMcp] = useState(false);
+  const [interrogateState, setInterrogateState] = useState<{ open: boolean; initialSource: InterrogateSource | null }>({ open: false, initialSource: null });
+  const [promptDropActive, setPromptDropActive] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [promptViewerItem, setPromptViewerItem] = useState<GalleryItem | null>(null);
   const [showPromptHelp, setShowPromptHelp] = useState(false);
@@ -1793,7 +1796,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing) return;
       const mod = (e.ctrlKey || e.metaKey) && !e.altKey, key = e.key.toLowerCase();
-      const modalOpen = showSettings || showLoraBrowser || showMcp || showUpdateModal || lightboxOpen || Boolean(promptViewerItem) || Boolean(closeConfirmTabId) || closeWindowConfirm || Boolean(externalFileChange);
+      const modalOpen = showSettings || showLoraBrowser || showMcp || interrogateState.open || showUpdateModal || lightboxOpen || Boolean(promptViewerItem) || Boolean(closeConfirmTabId) || closeWindowConfirm || Boolean(externalFileChange);
       const target = e.target as HTMLElement | null;
       const inOtherField = target !== promptTextareaRef.current && target !== negativeTextareaRef.current && isEditable(target);
       const hasDoc = tabsRef.current.length > 0;
@@ -1813,7 +1816,7 @@ export default function App() {
         if (closeWindowConfirm) { if (!savingDocRef.current) setCloseWindowConfirm(false); return; }
         if (closeConfirmTabId) { if (!savingDocRef.current) setCloseConfirmTabId(null); return; }
         if (showUpdateModal) { if (updateStatus !== "downloading" && updateStatus !== "installing") setShowUpdateModal(false); return; }
-        if (showLoraBrowser) return;
+        if (showLoraBrowser || interrogateState.open) return;
         if (promptViewerItem) return setPromptViewerItem(null);
         if (openMenu) menuTriggerRefs.current[openMenu]?.focus();
         const hadPop = showComponents || showMcp || showPromptHelp || openMenu !== null || contextMenu !== null;
@@ -1827,7 +1830,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [
     handleGenerate, handleSaveDocument, handleOpenDocument, handleNewDocument, handleUndo, handleRedo, requestCloseTab, cycleTab, reopenClosedTab,
-    mode, activeItem, previewB64, isBusy, lightboxOpen, showSettings, showLoraBrowser, showUpdateModal, updateStatus, closeConfirmTabId, closeWindowConfirm, showComponents, showMcp, showPromptHelp, promptViewerItem, openMenu, contextMenu,
+    mode, activeItem, previewB64, isBusy, lightboxOpen, showSettings, showLoraBrowser, interrogateState.open, showUpdateModal, updateStatus, closeConfirmTabId, closeWindowConfirm, showComponents, showMcp, showPromptHelp, promptViewerItem, openMenu, contextMenu,
     externalFileChange, externalReloading, handleKeepExternalFileChange,
   ]);
 
@@ -1894,8 +1897,7 @@ export default function App() {
     } catch (e) { pushError(String(e)); }
   };
 
-  const openImageInNewFile = (item: GalleryItem) => {
-    const m = item.meta; if (!m) return;
+  const openMetaInNewFile = useCallback((m: GenerationMeta, item?: GalleryItem | null) => {
     const primaryId = m.modelSlots?.diffusion_model ?? m.modelSlots?.model;
     const found = (primaryId ? parsedCatalog.models.find((x) => x.fileId === primaryId) : undefined)
       ?? (m.modelLabel ? parsedCatalog.models.find((x) => x.label.toLowerCase() === m.modelLabel.toLowerCase() && (!m.recipe || x.recipeId === m.recipe))
@@ -1920,10 +1922,92 @@ export default function App() {
       vaeTiling: m.vaeTiling, circularMode: m.circularMode, img2imgStrength: m.strength,
     } as Partial<SngtooDocument> & Record<string, unknown>, latestSnapshotRef.current);
     const history = makeTabHistory(snapshot);
-    setPreviewB64(null); setActiveItem(item);
+    setPreviewB64(null);
+    if (item) setActiveItem(item);
     appendAndActivateTab(createDocumentTab({ history, savedKey: RESTORED_DIRTY_KEY, currentKey: history.presentKey, mode: docMode, createTab: "prompt" }));
     showApplyFeedback(modelMissingName ? t.applyModelMissing.replace("{model}", modelMissingName) : t.openedInNewFile, Boolean(modelMissingName));
+  }, [appendAndActivateTab, buildSnapshotFromDocument, parsedCatalog.models, showApplyFeedback, t.applyModelMissing, t.openedInNewFile]);
+
+  const openImageInNewFile = (item: GalleryItem) => {
+    if (item.meta) openMetaInNewFile(item.meta, item);
   };
+
+  const openInterrogate = useCallback((initialSource: InterrogateSource | null = null) => {
+    setShowPromptHelp(false);
+    setOpenMenu(null);
+    setLightboxOpen(false);
+    setInterrogateState({ open: true, initialSource });
+  }, []);
+
+  const workspaceInterrogateSources = useMemo<InterrogateSource[]>(() => {
+    const list: InterrogateSource[] = [];
+    if (uploadedDraftUrl) {
+      list.push({ id: "ws-draft", label: t.wd14SourceDraft, src: uploadedDraftUrl, imageDataUrl: uploadedDraftUrl });
+    }
+    refImages.forEach((src, idx) => {
+      list.push({ id: `ws-ref-${idx}`, label: t.wd14SourceRef.replace("{n}", String(idx + 1)), src, imageDataUrl: src });
+    });
+    if (inpaintBaseSrc && (inpaintSourceItem?.filePath || inpaintBaseDataUrl) && !inpaintSourceItem?.meta?.prompt?.trim()) {
+      list.push({
+        id: "ws-inpaint",
+        label: t.wd14SourceInpaint,
+        src: inpaintBaseSrc,
+        imageDataUrl: inpaintBaseDataUrl,
+        filePath: inpaintSourceItem?.filePath ?? null,
+        knownNoMeta: Boolean(inpaintSourceItem && !inpaintSourceItem.meta?.prompt?.trim()),
+      });
+    }
+    if (activeItem && !activeItem.meta?.prompt?.trim()) {
+      list.push({
+        id: `ws-active-${activeItem.id}`,
+        label: t.wd14SourceCurrent,
+        src: galleryItemSrc(activeItem),
+        filePath: activeItem.filePath,
+        knownNoMeta: true,
+      });
+    }
+    return list;
+  }, [uploadedDraftUrl, refImages, inpaintBaseSrc, inpaintBaseDataUrl, inpaintSourceItem, activeItem, t.wd14SourceDraft, t.wd14SourceRef, t.wd14SourceInpaint, t.wd14SourceCurrent]);
+
+  const applyInterrogatedPrompt = useCallback((applyMode: InterrogateApplyMode, text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    if (applyMode === "newLayer") {
+      setPositiveLayers((prev) => {
+        const existing = new Set(prev.map((l) => l.name));
+        let name = t.wd14LayerName, n = 2;
+        while (existing.has(name)) name = `${t.wd14LayerName} ${n++}`;
+        const layer = createPromptLayer(name, trimmed, { collapsed: false });
+        return [...prev.map((l) => ({ ...l, collapsed: true })), layer];
+      });
+      setActiveLayerSection("positive");
+      showApplyFeedback(t.wd14AppliedLayer);
+      return;
+    }
+    setPositiveLayers((prev) => {
+      const target = prev.find((l) => !l.collapsed) ?? prev[0];
+      if (!target) return [createPromptLayer(t.promptLayersPositiveDefault, trimmed, { collapsed: false })];
+      const nextContent = applyMode === "replace"
+        ? trimmed
+        : target.content.trim()
+          ? `${target.content.trimEnd().replace(/,\s*$/, "")}, ${trimmed}`
+          : trimmed;
+      return prev.map((l) => (l.id === target.id ? { ...l, content: nextContent, enabled: true, collapsed: false } : l));
+    });
+    setActiveLayerSection("positive");
+    showApplyFeedback(applyMode === "replace" ? t.wd14AppliedReplace : t.wd14AppliedAppend);
+  }, [showApplyFeedback, t.promptLayersPositiveDefault, t.wd14AppliedAppend, t.wd14AppliedLayer, t.wd14AppliedReplace, t.wd14LayerName]);
+
+  const handlePromptAreaDrop = useCallback((e: React.DragEvent) => {
+    const file = Array.from(e.dataTransfer?.files ?? []).find((f) => f.type.startsWith("image/"));
+    if (!file) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setPromptDropActive(false);
+    readImageFile(file, (dataUrl) => {
+      openInterrogate({ id: `drop-${Date.now()}`, label: file.name || "dropped.png", src: dataUrl, imageDataUrl: dataUrl });
+    });
+  }, [openInterrogate]);
 
   const handleDelete = async (item: GalleryItem) => {
     try { await api.deleteGalleryItem(item.filePath); setGallery((p) => p.filter((x) => x.id !== item.id)); setActiveItem((c) => (c?.id === item.id ? null : c)); }
@@ -2027,7 +2111,9 @@ export default function App() {
       ...(item.meta ? [
         { label: t.openInNewFile, onSelect: () => { setPreviewB64(null); openImageInNewFile(item); } },
         { label: t.viewPrompt, onSelect: () => setPromptViewerItem(item) },
-      ] : []),
+      ] : [
+        { label: t.wd14MenuAction, onSelect: () => openInterrogate({ id: `gallery-${item.id}`, label: item.fileName, src: galleryItemSrc(item), filePath: item.filePath, knownNoMeta: true }) },
+      ]),
       { label: t.showInExplorer, onSelect: () => void api.revealFile(item.filePath) },
       { separator: true },
       { label: t.copyImage, onSelect: () => void copyImageToClipboard(galleryItemSrc(item)) },
@@ -2262,6 +2348,18 @@ export default function App() {
   const showFooterQueue = genQueue.length > 0 && (mode === "gallery" || isAutoInpaint);
 
   const eyeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const interrogateTriggerButton = (
+    <button
+      type="button"
+      onClick={() => openInterrogate(null)}
+      aria-label={t.wd14ButtonAria}
+      title={t.wd14ButtonAria}
+      className="ds-focus-ring inline-flex h-control-sm items-center gap-1 rounded-control px-1.5 text-xs font-medium text-fg-accent transition hover:bg-state-hover hover:text-fg-strong"
+    >
+      <ScanSearch aria-hidden="true" className="h-icon-sm w-icon-sm" />
+      <span>{t.wd14Button}</span>
+    </button>
+  );
   const mergedPreviewEyeButton = (
     <button
       type="button" ref={eyeButtonRef} aria-pressed={mergedPreviewOnly} aria-label={t.promptLayersMergedPreview} title={t.promptLayersMergedPreview}
@@ -2698,12 +2796,26 @@ export default function App() {
               <div ref={sidebarScrollRef} className="flex-1 space-y-3.5 overflow-y-auto p-3.5">
                 {(((mode === "create" || mode === "img2img") && createTab === "prompt") || (mode === "inpaint" && inpaintTab === "prompt")) && (
                   <>
-                    <div className="space-y-3.5">
+                    <div
+                      onDragOver={(e) => { if (e.dataTransfer?.types?.includes("Files")) { e.preventDefault(); setPromptDropActive(true); } }}
+                      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setPromptDropActive(false); }}
+                      onDrop={handlePromptAreaDrop}
+                      className={`relative space-y-3.5 rounded-card transition ${promptDropActive ? "ring-2 ring-focus-ring" : ""}`}
+                    >
+                      {promptDropActive && (
+                        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-card border border-dashed border-line-accent bg-scrim text-xs font-medium text-fg-strong">
+                          <span className="inline-flex items-center gap-1.5 rounded-control border border-line-accent bg-surface px-3 py-1.5 text-fg-accent shadow-lg">
+                            <ScanSearch aria-hidden="true" className="h-icon-sm w-icon-sm" />
+                            {t.wd14DropOverlay}
+                          </span>
+                        </div>
+                      )}
                       {mergedPreviewOnly ? (
                         <div>
                           <div className="relative mb-2 flex items-center justify-between gap-2">
                             <span className="text-xs font-medium tracking-wide text-fg-muted">{mode === "inpaint" ? t.inpaintPromptLabel : t.promptLabel}</span>
                             <div className="flex items-center gap-1">
+                              {interrogateTriggerButton}
                               <div className="inline-flex rounded-control border border-line-subtle bg-sunken p-0.5">
                                 {([["comma", t.promptLayersJoinerComma], ["newline", t.promptLayersJoinerNewline]] as const).map(([id, label]) => (
                                   <button key={id} type="button" onClick={() => setLayerJoiner(id)} className={`ds-focus-ring rounded-chip px-1.5 py-0.5 text-2xs transition ${layerJoiner === id ? "bg-state-active text-fg-strong" : "text-fg-subtle hover:text-fg"}`}>{label}</button>
@@ -2732,7 +2844,7 @@ export default function App() {
                             exampleTabHint={t.promptExampleTabHint}
                             labels={layerLabels} textareaRef={promptTextareaRef} dragLabel={t.promptLayersDrag}
                             active={activeLayerSection === "positive"} onActivate={() => setActiveLayerSection("positive")}
-                            onOpenContextMenu={openContextMenu} onFeedback={showApplyFeedback} headerRightExtra={mergedPreviewEyeButton}
+                            onOpenContextMenu={openContextMenu} onFeedback={showApplyFeedback} headerRightExtra={<>{interrogateTriggerButton}{mergedPreviewEyeButton}</>}
                             headerLeftExtra={
                               <div ref={promptHelpRef} className="relative flex items-center">
                                 <button type="button" onClick={() => setShowPromptHelp((v) => !v)} aria-label={t.promptHelpTitle} aria-expanded={showPromptHelp} title={t.promptHelpTitle}
@@ -2961,8 +3073,9 @@ export default function App() {
                           {refImages.length > 0 ? (
                             <div className="mt-2 grid grid-cols-4 gap-1.5">
                               {refImages.map((src, idx) => (
-                                <div key={idx} className="relative aspect-square overflow-hidden rounded-chip border border-line-subtle bg-canvas">
+                                <div key={idx} className="group relative aspect-square overflow-hidden rounded-chip border border-line-subtle bg-canvas">
                                   <img src={src} alt={`${t.refImagesTitle} ${idx + 1}`} className="h-full w-full object-cover" />
+                                  <button type="button" aria-label={t.wd14ButtonAria} title={t.wd14ButtonAria} onClick={() => openInterrogate({ id: `ws-ref-${idx}`, label: t.wd14SourceRef.replace("{n}", String(idx + 1)), src, imageDataUrl: src })} className="absolute bottom-0.5 left-0.5 inline-flex h-control-sm w-control-sm items-center justify-center rounded-chip bg-scrim text-fg-accent opacity-0 transition hover:bg-accent-solid hover:text-fg-on-accent focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring group-hover:opacity-100"><ScanSearch aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
                                   <button type="button" aria-label={t.clear} onClick={() => setRefImages((p) => p.filter((_, i) => i !== idx))} className="ds-focus-ring absolute top-0.5 right-0.5 rounded-chip bg-scrim p-0.5 text-fg hover:bg-danger"><X aria-hidden="true" className="h-2.5 w-2.5" /></button>
                                 </div>
                               ))}
@@ -3255,6 +3368,7 @@ export default function App() {
               resultStageRef={mode === "img2img" ? setPreviewStageEl : undefined}
               resultOverlay={mode === "img2img" ? renderCropOverlay() : null}
               resultHud={mode === "img2img" ? renderPreviewHud(null) : null}
+              onInterrogateDraft={uploadedDraftUrl ? () => openInterrogate({ id: "ws-draft", label: t.wd14SourceDraft, src: uploadedDraftUrl, imageDataUrl: uploadedDraftUrl }) : undefined}
             />
           </div>
 
@@ -3639,6 +3753,20 @@ export default function App() {
 
       {showMcp && <McpModal t={t} onClose={() => setShowMcp(false)} onEnabledChange={(enabled) => setConfig((p) => (p ? { ...p, mcpEnabled: enabled } : p))} />}
 
+      {interrogateState.open && (
+        <InterrogateModal
+          t={t}
+          wd14Ready={Boolean(effectivePreprocessors?.wd14)}
+          initialSource={interrogateState.initialSource}
+          workspaceSources={workspaceInterrogateSources}
+          onOpenSettingsPaths={() => openSettings("paths")}
+          onOpenWithMeta={(meta) => openMetaInNewFile(meta)}
+          onApplyPrompt={applyInterrogatedPrompt}
+          onFeedback={showApplyFeedback}
+          onClose={() => setInterrogateState({ open: false, initialSource: null })}
+        />
+      )}
+
       {promptViewerItem?.meta && (
         <ModalShell title={`${t.viewPrompt} · ${promptViewerItem.fileName}`} icon={<Eye aria-hidden="true" className="h-icon-md w-icon-md shrink-0 text-fg-accent" />} closeLabel={t.close} onClose={() => setPromptViewerItem(null)} widthClass="w-[640px]" maxHeightClass="max-h-[85vh] overflow-hidden">
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
@@ -3654,7 +3782,7 @@ export default function App() {
 
       {lightboxOpen && activeItem && (
         <ImageLightbox item={activeItem} gallery={gallery} t={t} onSelect={setActiveItem} onClose={() => setLightboxOpen(false)}
-          onItemContextMenu={(item, x, y) => openGalleryItemMenu(item, x, y)} menuOpen={contextMenu !== null || promptViewerItem !== null}
+          onItemContextMenu={(item, x, y) => openGalleryItemMenu(item, x, y)} menuOpen={contextMenu !== null || promptViewerItem !== null || interrogateState.open}
         />
       )}
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import {
   ClipboardPaste, Columns2, Eraser, Eye, FlipHorizontal2, Image as ImageIcon,
-  Maximize, Paintbrush, Pencil, PersonStanding, Plus, RotateCcw, Trash2, Undo2, Upload, ZoomIn, ZoomOut,
+  Maximize, Paintbrush, Pencil, PersonStanding, Plus, RotateCcw, ScanSearch, Trash2, Undo2, Upload, ZoomIn, ZoomOut,
 } from "lucide-react";
 import type { TranslationDict } from "../i18n";
 import {
@@ -20,7 +20,7 @@ export function DraftStudioCanvas({
   uploadedDataUrl, onUploadImage, onClearUploaded, onLoadFromActiveGallery,
   onDraftExport, sketchDataUrl, onSketchChange, controlPreviewUrl, showControlPreview,
   onToggleControlPreview, resultImageSrc, livePreviewB64, isBusy, mcpRunning, browsingDuringBusy, onReturnToLivePreview,
-  resultStageRef, resultOverlay, resultHud,
+  resultStageRef, resultOverlay, resultHud, onInterrogateDraft,
 }: {
   t: TranslationDict; active?: boolean; sourceMode: DraftSourceMode; onSourceModeChange: (m: DraftSourceMode) => void;
   targetWidth: number; targetHeight: number; onMatchSize: (w: number, h: number) => void;
@@ -30,7 +30,7 @@ export function DraftStudioCanvas({
   controlPreviewUrl: string | null; showControlPreview: boolean; onToggleControlPreview: () => void;
   resultImageSrc: string | null; livePreviewB64: string | null; isBusy: boolean; mcpRunning: boolean;
   browsingDuringBusy: boolean; onReturnToLivePreview: () => void;
-  resultStageRef?: Ref<HTMLDivElement>; resultOverlay?: ReactNode; resultHud?: ReactNode;
+  resultStageRef?: Ref<HTMLDivElement>; resultOverlay?: ReactNode; resultHud?: ReactNode; onInterrogateDraft?: () => void;
 }) {
   const [viewMode, setViewMode] = useState<DraftViewMode>("split");
   const [dragOver, setDragOver] = useState(false);
@@ -350,6 +350,11 @@ export function DraftStudioCanvas({
             )}
           </div>
           <div className="flex items-center gap-1.5">
+            {onInterrogateDraft && (
+              <button type="button" onClick={onInterrogateDraft} title={t.wd14ButtonAria} className={TOOL_BTN}>
+                <ScanSearch aria-hidden="true" className="h-3 w-3" /> {t.wd14Button}
+              </button>
+            )}
             <button type="button" onClick={() => uploadInputRef.current?.click()} className={TOOL_BTN}><Upload aria-hidden="true" className="h-3 w-3" /> {t.replace}</button>
             <button type="button" onClick={() => { setImgMeta(null); onClearUploaded(); }} className={`${TOOL_BTN} hover:bg-danger-soft hover:text-fg-danger`}><Trash2 aria-hidden="true" className="h-3 w-3" /> {t.clear}</button>
           </div>

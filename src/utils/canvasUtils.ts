@@ -124,18 +124,23 @@ export function readImageFile(file: File, onLoaded: (dataUrl: string, w: number,
   reader.readAsDataURL(file);
 }
 
-export function useClipboardImagePaste(active: boolean, onImageFile: (file: File) => void) {
+export function useClipboardImagePaste(active: boolean, onImageFile: (file: File) => void, capture = false) {
   useEffect(() => {
     if (!active) return;
     const onPaste = (e: ClipboardEvent) => {
       for (const item of e.clipboardData?.items ?? []) {
         if (item.type.startsWith("image/")) {
           const f = item.getAsFile();
-          if (f) { e.preventDefault(); onImageFile(f); return; }
+          if (f) {
+            e.preventDefault();
+            if (capture) e.stopImmediatePropagation();
+            onImageFile(f);
+            return;
+          }
         }
       }
     };
-    window.addEventListener("paste", onPaste);
-    return () => window.removeEventListener("paste", onPaste);
-  }, [active, onImageFile]);
+    window.addEventListener("paste", onPaste, capture);
+    return () => window.removeEventListener("paste", onPaste, capture);
+  }, [active, onImageFile, capture]);
 }

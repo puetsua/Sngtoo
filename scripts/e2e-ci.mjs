@@ -49,6 +49,7 @@ const suite = [
   { name: "settings-general", script: "scripts/e2e-settings-general.mjs", args: [join(outDir, "e2e-settings-general.png")] },
   { name: "lora-browser", script: "scripts/e2e-lora-browser.mjs", args: [join(outDir, "e2e-lora-browser.png")] },
   { name: "taesd-settings", script: "scripts/e2e-taesd-settings.mjs", args: [join(outDir, "e2e-taesd-settings.png")] },
+  { name: "wd14-interrogate", script: "scripts/e2e-wd14-interrogate.mjs", args: [join(outDir, "e2e-wd14-interrogate.png")] },
   { name: "mcp-workspace", script: "scripts/e2e-mcp-workspace.mjs", args: [join(outDir, "e2e-mcp-workspace.png")] },
 ];
 

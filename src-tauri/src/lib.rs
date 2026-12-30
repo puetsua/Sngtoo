@@ -121,6 +121,7 @@ pub fn run() {
             commands::poll_job, commands::cancel_job, commands::refine_image,
             commands::detect_detailer_crops_cmd, commands::remove_background, commands::generate_depth_map,
             commands::get_preprocessors_status, commands::open_preprocessors_folder,
+            commands::inspect_image_meta, commands::interrogate_image, commands::download_wd14_model,
             commands::get_detailer_models, commands::open_detectors_folder, commands::list_gallery,
             commands::get_taesd_models, commands::download_taesd_model, commands::open_taesd_folder,
             commands::delete_gallery_item, commands::open_output_folder, commands::reveal_file,
