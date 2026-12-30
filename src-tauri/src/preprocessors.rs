@@ -352,7 +352,10 @@ pub fn run_wd14_tagger(cfg: &AppConfig, image_bytes: &[u8]) -> Result<Wd14Tagger
         .into();
     let outputs = model.run(tvec!(tensor.into()))
         .map_err(|e| format!("WD14 Tagger inference failed: {e}"))?;
-    let out = outputs[0].to_plain_array_view::<f32>()
+    let out = outputs
+        .first()
+        .ok_or("WD14 Tagger produced no outputs")?
+        .to_plain_array_view::<f32>()
         .map_err(|e| format!("WD14 Tagger output decode error: {e}"))?;
     let probs: Vec<f32> = out.iter().copied().collect();
     if probs.len() < csv_tags.len() {

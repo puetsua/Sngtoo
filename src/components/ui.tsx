@@ -429,7 +429,7 @@ export function DraftNumberInput({
       }}
       onKeyDown={(e) => {
         if (e.key === "Enter") e.currentTarget.blur();
-        else if (e.key === "Escape") { cancelRef.current = true; setText(fmt(value)); e.currentTarget.blur(); }
+        else if (e.key === "Escape") { e.stopPropagation(); cancelRef.current = true; setText(fmt(value)); e.currentTarget.blur(); }
       }}
       className={className}
     />

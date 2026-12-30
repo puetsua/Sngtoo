@@ -35,7 +35,7 @@ function ModelAssetSection({
   title, items, dir, onOpenDir, t,
 }: {
   title: string;
-  items: { key: string; name: string; sub: ReactNode; installed: boolean; url?: string; manualText?: string; onDownload?: () => void; busy?: boolean; disabled?: boolean; progress?: number | null }[];
+  items: { key: string; name: string; sub: ReactNode; installed: boolean; url?: string; manualText?: string; onDownload?: () => void; busy?: boolean; disabled?: boolean; progress?: number | null; progressLabel?: string }[];
   dir: string;
   onOpenDir: () => void;
   t: TranslationDict;
@@ -54,7 +54,7 @@ function ModelAssetSection({
               {item.installed ? (
                 <span className="shrink-0 text-xs text-fg-success">{t.prepInstalled}</span>
               ) : item.onDownload ? (
-                <button type="button" disabled={item.busy || item.disabled} onClick={item.onDownload} className="ds-focus-ring inline-flex shrink-0 items-center gap-1 rounded-control border border-line-warning bg-warning-soft px-2 py-1 text-xs font-medium text-fg-warning transition hover:bg-state-hover disabled:opacity-50">
+                <button type="button" aria-busy={item.busy || undefined} disabled={item.busy || item.disabled} onClick={item.onDownload} className="ds-focus-ring inline-flex shrink-0 items-center gap-1 rounded-control border border-line-warning bg-warning-soft px-2 py-1 text-xs font-medium text-fg-warning transition hover:bg-state-hover disabled:opacity-50">
                   {item.busy ? <Loader2 aria-hidden="true" className="h-3 w-3 animate-spin" /> : <Download aria-hidden="true" className="h-3 w-3" />}{t.prepDownload}
                 </button>
               ) : item.url ? (
@@ -66,13 +66,23 @@ function ModelAssetSection({
               )}
             </div>
             {item.busy && (
-              <div className="mt-2 flex items-center gap-2">
-                <div className="h-1.5 flex-1 overflow-hidden rounded-pill bg-state-active">
-                  <div className="h-full bg-accent transition-all" style={{ width: `${Math.max(4, item.progress ?? 12)}%` }} />
+              <div className="mt-2 space-y-1">
+                {item.progressLabel && <div role="status" className="text-2xs text-fg-muted">{item.progressLabel}</div>}
+                <div className="flex items-center gap-2">
+                  <div
+                    role="progressbar"
+                    aria-label={item.progressLabel ?? item.name}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={item.progress ?? undefined}
+                    className="h-1.5 flex-1 overflow-hidden rounded-pill bg-state-active"
+                  >
+                    <div className="h-full bg-accent transition-all" style={{ width: `${Math.max(4, item.progress ?? 12)}%` }} />
+                  </div>
+                  {item.progress !== null && item.progress !== undefined && (
+                    <span className="shrink-0 font-mono text-2xs text-fg-accent">{item.progress}%</span>
+                  )}
                 </div>
-                {item.progress !== null && item.progress !== undefined && (
-                  <span className="shrink-0 font-mono text-2xs text-fg-accent">{item.progress}%</span>
-                )}
               </div>
             )}
           </div>
@@ -129,14 +139,21 @@ export function SettingsModal({
   const assetBusy = taesdBusy || wd14Downloading;
 
   useEffect(() => {
+    let cancelled = false;
     let unlisten: (() => void) | null = null;
     void listen<Wd14DownloadProgress>("wd14-download-progress", (ev) => {
       const p = ev.payload;
       if (!p) return;
-      if (p.file === "csv") setWd14Progress(p.percent != null ? Math.min(2, Math.round(p.percent * 0.02)) : 1);
-      else if (p.percent != null) setWd14Progress(Math.min(100, Math.max(2, Math.round(2 + p.percent * 0.98))));
-    }).then((fn) => { unlisten = fn; });
-    return () => { unlisten?.(); };
+      if (p.file === "csv") setWd14Progress(p.percent != null ? Math.min(2, Math.round(p.percent * 0.02)) : null);
+      else setWd14Progress(p.percent != null ? Math.min(100, Math.max(2, Math.round(2 + p.percent * 0.98))) : null);
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
   }, []);
 
   const downloadWd14Model = async () => {
@@ -165,7 +182,7 @@ export function SettingsModal({
     return t.taesdDownloadFailed;
   };
   const downloadTaesdModel = async (id: string) => {
-    if (taesdBusy) return;
+    if (assetBusy) return;
     if (!taesdModels?.dir) { setError(t.noModelFolder); return; }
     setTaesdDownloadingId(id); setError(null);
     try {
@@ -353,6 +370,7 @@ export function SettingsModal({
                     busy: wd14Downloading,
                     disabled: taesdBusy,
                     progress: wd14Progress,
+                    progressLabel: t.wd14Downloading,
                   },
                 ]}
               />
@@ -374,7 +392,7 @@ export function SettingsModal({
                 }}
                 items={(taesdModels?.models ?? []).map((m) => ({
                   key: m.id, name: m.id === "wan" ? t.taesdWanName : m.name, installed: m.installed,
-                  busy: taesdDownloadingId === m.id, disabled: taesdBusy && taesdDownloadingId !== m.id, onDownload: () => void downloadTaesdModel(m.id),
+                  busy: taesdDownloadingId === m.id, disabled: assetBusy && taesdDownloadingId !== m.id, onDownload: () => void downloadTaesdModel(m.id),
                   sub: <>{m.id === "wan" && <>Anima · Qwen Image · </>}<span className="font-mono">{m.file}</span></>,
                 }))}
               />

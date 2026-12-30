@@ -1935,6 +1935,7 @@ export default function App() {
   const openInterrogate = useCallback((initialSource: InterrogateSource | null = null) => {
     setShowPromptHelp(false);
     setOpenMenu(null);
+    setLightboxOpen(false);
     setInterrogateState({ open: true, initialSource });
   }, []);
 
@@ -1946,7 +1947,7 @@ export default function App() {
     refImages.forEach((src, idx) => {
       list.push({ id: `ws-ref-${idx}`, label: t.wd14SourceRef.replace("{n}", String(idx + 1)), src, imageDataUrl: src });
     });
-    if (inpaintBaseSrc && !inpaintSourceItem?.meta?.prompt?.trim()) {
+    if (inpaintBaseSrc && (inpaintSourceItem?.filePath || inpaintBaseDataUrl) && !inpaintSourceItem?.meta?.prompt?.trim()) {
       list.push({
         id: "ws-inpaint",
         label: t.wd14SourceInpaint,
@@ -3074,7 +3075,7 @@ export default function App() {
                               {refImages.map((src, idx) => (
                                 <div key={idx} className="group relative aspect-square overflow-hidden rounded-chip border border-line-subtle bg-canvas">
                                   <img src={src} alt={`${t.refImagesTitle} ${idx + 1}`} className="h-full w-full object-cover" />
-                                  <button type="button" aria-label={t.wd14ButtonAria} title={t.wd14ButtonAria} onClick={() => openInterrogate({ id: `ws-ref-${idx}`, label: t.wd14SourceRef.replace("{n}", String(idx + 1)), src, imageDataUrl: src })} className="ds-focus-ring absolute bottom-0.5 left-0.5 inline-flex h-control-sm w-control-sm items-center justify-center rounded-chip bg-scrim text-fg-accent opacity-0 transition hover:bg-accent-solid hover:text-fg-on-accent focus-visible:opacity-100 group-hover:opacity-100"><ScanSearch aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
+                                  <button type="button" aria-label={t.wd14ButtonAria} title={t.wd14ButtonAria} onClick={() => openInterrogate({ id: `ws-ref-${idx}`, label: t.wd14SourceRef.replace("{n}", String(idx + 1)), src, imageDataUrl: src })} className="absolute bottom-0.5 left-0.5 inline-flex h-control-sm w-control-sm items-center justify-center rounded-chip bg-scrim text-fg-accent opacity-0 transition hover:bg-accent-solid hover:text-fg-on-accent focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring group-hover:opacity-100"><ScanSearch aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
                                   <button type="button" aria-label={t.clear} onClick={() => setRefImages((p) => p.filter((_, i) => i !== idx))} className="ds-focus-ring absolute top-0.5 right-0.5 rounded-chip bg-scrim p-0.5 text-fg hover:bg-danger"><X aria-hidden="true" className="h-2.5 w-2.5" /></button>
                                 </div>
                               ))}
@@ -3781,7 +3782,7 @@ export default function App() {
 
       {lightboxOpen && activeItem && (
         <ImageLightbox item={activeItem} gallery={gallery} t={t} onSelect={setActiveItem} onClose={() => setLightboxOpen(false)}
-          onItemContextMenu={(item, x, y) => openGalleryItemMenu(item, x, y)} menuOpen={contextMenu !== null || promptViewerItem !== null}
+          onItemContextMenu={(item, x, y) => openGalleryItemMenu(item, x, y)} menuOpen={contextMenu !== null || promptViewerItem !== null || interrogateState.open}
         />
       )}
 

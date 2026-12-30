@@ -70,17 +70,17 @@ export function InterrogateModal({
     });
   }, []);
 
-  useClipboardImagePaste(true, loadFile);
+  useClipboardImagePaste(true, loadFile, true);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented) {
         e.stopPropagation();
         onClose();
       }
     };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
   const runInterrogate = useCallback(async (target: InterrogateSource, seq: number) => {
@@ -195,9 +195,9 @@ export function InterrogateModal({
     [activeTags.all, excludedNames],
   );
 
-  const selectedCount = useMemo(
-    () => activeTags.all.filter((tag) => !excludedNames.has(tag.name)).length,
-    [activeTags.all, excludedNames],
+  const filteredSelectedCount = useMemo(
+    () => filteredTags.all.filter((tag) => !excludedNames.has(tag.name)).length,
+    [filteredTags.all, excludedNames],
   );
 
   const toggleTag = (name: string) => {
@@ -274,7 +274,7 @@ export function InterrogateModal({
             ? isChar
               ? "border-line-info bg-info-soft text-fg-info"
               : "border-line-accent bg-accent-soft text-fg-strong"
-            : "border-line-subtle bg-surface text-fg-muted hover:bg-state-hover hover:text-fg"
+            : "border-line-control bg-surface text-fg-muted hover:bg-state-hover hover:text-fg"
         }`}
       >
         <span>{tag.prompt}</span>
@@ -356,7 +356,7 @@ export function InterrogateModal({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="ds-focus-ring shrink-0 rounded-chip px-1.5 py-0.5 text-xs font-medium text-fg-accent hover:bg-state-hover"
+                    className="ds-focus-ring inline-flex min-h-control-sm shrink-0 items-center rounded-chip px-2 text-xs font-medium text-fg-accent hover:bg-state-hover"
                   >
                     {t.wd14ReplaceImage}
                   </button>
@@ -556,7 +556,7 @@ export function InterrogateModal({
                 </button>
                 <button
                   type="button"
-                  disabled={selectedCount === 0}
+                  disabled={filteredSelectedCount === 0}
                   onClick={clearVisible}
                   className="ds-focus-ring rounded-control px-2 py-1 text-xs text-fg-muted transition hover:bg-state-hover hover:text-fg disabled:opacity-40"
                 >
