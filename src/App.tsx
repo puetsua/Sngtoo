@@ -1004,7 +1004,7 @@ export default function App() {
     let initImage: string | null = isImg2Img && useInitImage && draftCanvasDataUrl ? draftCanvasDataUrl : null;
     if (isInpaint) {
       if (!inpaintMaskDataUrl) return pushError("Load an image and paint a mask area before inpainting.");
-      if (inpaintTask === "outpaint" && inpaintHasExpansion) {
+      if (inpaintHasExpansion) {
         if (!inpaintExpandedDataUrl?.startsWith("data:")) {
           return pushError("Outpaint canvas is still preparing. Please try again.");
         }
@@ -1092,7 +1092,7 @@ export default function App() {
     else await startQueuedGeneration(job);
   }, [
     currentModel, serverStatus.state, serverStatus.error, activeJobId, postProcessStage, refineBusy, mcpRunning, startQueuedGeneration,
-    finalPrompt, finalNegativePrompt, positiveLayers, negativeLayers, layerJoiner, mode, inpaintTask, inpaintBaseSrc, inpaintBaseDataUrl, inpaintExpandedDataUrl, inpaintHasExpansion, inpaintMaskDataUrl,
+    finalPrompt, finalNegativePrompt, positiveLayers, negativeLayers, layerJoiner, mode, inpaintBaseSrc, inpaintBaseDataUrl, inpaintExpandedDataUrl, inpaintHasExpansion, inpaintMaskDataUrl,
     inpaintStrength, inpaintExportDims, vaeTiling, circularMode, effectiveSlots, width, height, steps, cfgScale, samplingMethod, scheduler,
     clipSkip, seed, selectedLoras, useInitImage, draftCanvasDataUrl, controlEnabled, controlNetId, controlUseSeparate,
     separateControlUrl, processedControlUrl, controlPreprocessor, controlPreprocessPending, controlPreprocessError, controlStrength,
@@ -2060,10 +2060,8 @@ export default function App() {
       await api.deleteGalleryItem(item.filePath);
       setGallery((p) => p.filter((x) => x.id !== item.id));
       setActiveItem((c) => (c?.id === item.id ? null : c));
-      setInpaintLatestResult((c) => {
-        if (c?.id === item.id) { setInpaintViewMode("mask"); return null; }
-        return c;
-      });
+      setInpaintLatestResult((c) => (c?.id === item.id ? null : c));
+      if (inpaintLatestResult?.id === item.id) setInpaintViewMode("mask");
     } catch (e) { pushError(String(e)); }
   };
 
@@ -3490,7 +3488,7 @@ export default function App() {
               onPointerMove={handlePreviewPointerMove}
               onPointerLeave={handlePreviewPointerLeave}
               onContextMenu={inpaintSourceItem ? (e) => { e.preventDefault(); e.stopPropagation(); openGalleryItemMenu(inpaintSourceItem, e.clientX, e.clientY, true); } : undefined}
-              hud={renderPreviewHud(inpaintLatestResult && !(isBusy && !browsingDuringBusy && livePreviewSrc) ? "top-14 left-4" : "top-3 left-4")}
+              hud={renderPreviewHud("top-3 left-4")}
             >
               {renderCropOverlay()}
             </AutoInpaintStage>
