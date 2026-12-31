@@ -20,13 +20,13 @@ npx tauri build --no-bundle
 
 The output is `src-tauri/target/release/sngtoo.exe`.
 
-To rebuild the **Sngtoo (Dev)** app (release binary marked as dev with `is_dev = true`, git-hash version, and auto-updates disabled — see `src-tauri/build.rs`):
+To rebuild the **Sngtoo (Alpha)** app (release binary marked with `is_dev = true`, git-hash version, and auto-updates disabled — see `src-tauri/build.rs`):
 
 ```powershell
 $env:SNGTOO_DEV_BUILD='1'; npx tauri build --no-bundle
 ```
 
-(The **Sngtoo (Dev)** Start Menu shortcut points to `src-tauri/target/release/sngtoo.exe`, not `target/debug/sngtoo.exe`.)
+(The **Sngtoo (Alpha)** Start Menu shortcut points to `src-tauri/target/release/sngtoo.exe`, not `target/debug/sngtoo.exe`.)
 
 ## End-to-end tests
 
