@@ -24,6 +24,7 @@ export interface QueuedGeneration {
   id: string;
   req: GenerateRequest;
   detailer: { faceFix: DetailerOptions; handFix: DetailerOptions } | null;
+  inpaintOrigin?: { tabId: string; baseSrc: string | null } | null;
 }
 
 export interface EditorSnapshot {

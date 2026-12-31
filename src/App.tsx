@@ -566,7 +566,7 @@ export default function App() {
   }, []);
 
   const pendingDetailerRef = useRef<{ faceFix: DetailerOptions; handFix: DetailerOptions } | null>(null);
-  const pendingInpaintJobRef = useRef(false);
+  const pendingInpaintJobRef = useRef<{ tabId: string; baseSrc: string | null } | null>(null);
   // Per-model architecture overrides (Components panel backdoor), persisted
   // in config by model file id. Header detection wins over filename
   // heuristics; an explicit override wins over both.
@@ -893,14 +893,16 @@ export default function App() {
           clearInterval(timer);
           if (res.saveErrors?.length) pushError(`Failed to save generated image(s): ${res.saveErrors.join(" ")}`);
           const det = pendingDetailerRef.current; pendingDetailerRef.current = null;
-          const wasInpaintJob = pendingInpaintJobRef.current; pendingInpaintJobRef.current = false;
+          const inpaintOrigin = pendingInpaintJobRef.current; pendingInpaintJobRef.current = null;
           const willRefine = Boolean(res.savedItems.length && det && (det.faceFix.enabled || det.handFix.enabled));
           if (willRefine && det) setPostProcessStage(det.faceFix.enabled ? (det.handFix.enabled ? "faces_hands" : "faces") : "hands");
           setActiveJobId(null); setJobProgress(null); setJobStage(""); setJobStagePass(0); setPreviewB64(null); setRefinePreviewB64(null);
           if (res.savedItems.length) {
             setGallery((prev) => { const ids = new Set(prev.map((x) => x.id)); return [...res.savedItems.filter((x) => !ids.has(x.id)), ...prev]; });
             if (!browseWhileBusyRef.current) setActiveItem(res.savedItems[0]);
-            if (wasInpaintJob) { setInpaintLatestResult(res.savedItems[0]); setInpaintViewMode("result"); }
+            if (inpaintOrigin && activeTabIdRef.current === inpaintOrigin.tabId && inpaintBaseSrcRef.current === inpaintOrigin.baseSrc) {
+              setInpaintLatestResult(res.savedItems[0]); setInpaintViewMode("result");
+            }
             if (willRefine && det) {
               const dropInter = !saveIntermediateRef.current, fb = pollFallbackRef.current;
               const refined: GalleryItem[] = [], removed = new Set<string>();
@@ -946,7 +948,7 @@ export default function App() {
             if (g[0] && !browseWhileBusyRef.current) setActiveItem(g[0]);
           }
         } else if (st === "failed" || st === "cancelled") {
-          clearInterval(timer); pendingDetailerRef.current = null; pendingInpaintJobRef.current = false;
+          clearInterval(timer); pendingDetailerRef.current = null; pendingInpaintJobRef.current = null;
           setActiveJobId(null); setJobProgress(null); setJobStage(""); setBrowseWhileBusy(false);
           if (st === "cancelled" && sawPreview) setActiveItem(null); else setPreviewB64(null);
           if (st === "failed") pushError(raw.error?.message ?? "Generation failed");
@@ -980,9 +982,9 @@ export default function App() {
     submittingRef.current = true; setSubmitting(true); setPreviewB64(null); setBrowseWhileBusy(false);
     setJobStage("submitting"); setJobProgress({ step: 0, steps: job.req.steps, percent: 0 });
     pendingDetailerRef.current = job.detailer;
-    pendingInpaintJobRef.current = Boolean(job.req.maskImage);
+    pendingInpaintJobRef.current = job.inpaintOrigin ?? null;
     try { setActiveJobId((await api.submitGeneration(job.req)).id); }
-    catch (e) { pendingDetailerRef.current = null; pendingInpaintJobRef.current = false; pushError(String(e)); setJobStage(""); setJobProgress(null); }
+    catch (e) { pendingDetailerRef.current = null; pendingInpaintJobRef.current = null; pushError(String(e)); setJobStage(""); setJobProgress(null); }
     finally { submittingRef.current = false; setSubmitting(false); }
   }, [pushError]);
 
@@ -1002,7 +1004,10 @@ export default function App() {
     let initImage: string | null = isImg2Img && useInitImage && draftCanvasDataUrl ? draftCanvasDataUrl : null;
     if (isInpaint) {
       if (!inpaintMaskDataUrl) return pushError("Load an image and paint a mask area before inpainting.");
-      if (inpaintHasExpansion && inpaintExpandedDataUrl?.startsWith("data:")) {
+      if (inpaintTask === "outpaint" && inpaintHasExpansion) {
+        if (!inpaintExpandedDataUrl?.startsWith("data:")) {
+          return pushError("Outpaint canvas is still preparing. Please try again.");
+        }
         initImage = inpaintExpandedDataUrl;
       } else if (inpaintBaseDataUrl?.startsWith("data:")) {
         initImage = inpaintBaseDataUrl;
@@ -1062,6 +1067,7 @@ export default function App() {
     const job: QueuedGeneration = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       detailer: cleanFace || cleanHand ? { faceFix: cleanFace ?? { ...faceFix, enabled: false }, handFix: cleanHand ?? { ...handFix, enabled: false } } : null,
+      inpaintOrigin: isInpaint ? { tabId: activeTabIdRef.current, baseSrc: inpaintBaseSrcRef.current } : null,
       req: {
         prompt: finalPrompt, negativePrompt: finalNegativePrompt,
         promptLayers: clonePromptLayers(positiveLayers), negativePromptLayers: clonePromptLayers(negativeLayers), promptLayerJoiner: layerJoiner,
@@ -1086,7 +1092,7 @@ export default function App() {
     else await startQueuedGeneration(job);
   }, [
     currentModel, serverStatus.state, serverStatus.error, activeJobId, postProcessStage, refineBusy, mcpRunning, startQueuedGeneration,
-    finalPrompt, finalNegativePrompt, positiveLayers, negativeLayers, layerJoiner, mode, inpaintBaseSrc, inpaintBaseDataUrl, inpaintExpandedDataUrl, inpaintHasExpansion, inpaintMaskDataUrl,
+    finalPrompt, finalNegativePrompt, positiveLayers, negativeLayers, layerJoiner, mode, inpaintTask, inpaintBaseSrc, inpaintBaseDataUrl, inpaintExpandedDataUrl, inpaintHasExpansion, inpaintMaskDataUrl,
     inpaintStrength, inpaintExportDims, vaeTiling, circularMode, effectiveSlots, width, height, steps, cfgScale, samplingMethod, scheduler,
     clipSkip, seed, selectedLoras, useInitImage, draftCanvasDataUrl, controlEnabled, controlNetId, controlUseSeparate,
     separateControlUrl, processedControlUrl, controlPreprocessor, controlPreprocessPending, controlPreprocessError, controlStrength,
@@ -1167,10 +1173,12 @@ export default function App() {
       if (!browseWhileBusyRef.current) {
         setActiveItem(res.item);
         const url = galleryItemSrc(res.item);
-        setInpaintBaseSrc(url);
+        inpaintBaseSrcRef.current = url;
+        setInpaintBaseSrc(url); setInpaintBaseDataUrl(null); setInpaintExpandedDataUrl(null);
         setInpaintStrokesCanvas(null); setInpaintMaskDataUrl(null);
-        setInpaintPadding({ top: 0, bottom: 0, left: 0, right: 0 }); setInpaintHasExpansion(false);
-        fetchAsDataUrl(url).then((d) => setInpaintBaseDataUrl(d)).catch(() => { /* keep src */ });
+        setInpaintPadding(ZERO_INPAINT_PADDING); setInpaintHasExpansion(false);
+        setInpaintLatestResult(null); setInpaintViewMode("mask");
+        fetchAsDataUrl(url).then((d) => { if (inpaintBaseSrcRef.current === url) setInpaintBaseDataUrl(d); }).catch(() => { /* keep src */ });
       }
       const summary = [
         refineFaceActive ? `${res.facesFixed} face${res.facesFixed === 1 ? "" : "s"}` : "",
@@ -2048,8 +2056,15 @@ export default function App() {
   }, [openInterrogate]);
 
   const handleDelete = async (item: GalleryItem) => {
-    try { await api.deleteGalleryItem(item.filePath); setGallery((p) => p.filter((x) => x.id !== item.id)); setActiveItem((c) => (c?.id === item.id ? null : c)); }
-    catch (e) { pushError(String(e)); }
+    try {
+      await api.deleteGalleryItem(item.filePath);
+      setGallery((p) => p.filter((x) => x.id !== item.id));
+      setActiveItem((c) => (c?.id === item.id ? null : c));
+      setInpaintLatestResult((c) => {
+        if (c?.id === item.id) { setInpaintViewMode("mask"); return null; }
+        return c;
+      });
+    } catch (e) { pushError(String(e)); }
   };
 
   const filteredGallery = useMemo(() => {
@@ -2161,7 +2176,10 @@ export default function App() {
       { label: t.menuAutoInpaint, onSelect: () => { setPreviewB64(null); setActiveItem(item); void openInInpaint(item, "auto"); } },
       { separator: true },
       { label: t.delete, danger: true, onSelect: () => void handleDelete(item) },
-      ...(inPreview ? [{ separator: true }, { label: t.clearPreview, onSelect: () => { setPreviewB64(null); setActiveItem(null); setBrowseWhileBusy(false); } }] : []),
+      ...(inPreview ? [{ separator: true }, { label: t.clearPreview, onSelect: () => {
+        setPreviewB64(null); setActiveItem(null); setBrowseWhileBusy(false);
+        if (inpaintLatestResult?.id === item.id) { setInpaintLatestResult(null); setInpaintViewMode("mask"); }
+      } }] : []),
     ]);
   };
 
@@ -2835,10 +2853,16 @@ export default function App() {
                           tabIndex={inpaintTask === id ? 0 : -1}
                           onClick={() => switchInpaintTask(id)}
                           onKeyDown={(e) => {
-                            if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); switchInpaintTask(arr[(idx + 1) % arr.length][0]); }
-                            else if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); switchInpaintTask(arr[(idx - 1 + arr.length) % arr.length][0]); }
-                            else if (e.key === "Home") { e.preventDefault(); switchInpaintTask(arr[0][0]); }
-                            else if (e.key === "End") { e.preventDefault(); switchInpaintTask(arr[arr.length - 1][0]); }
+                            let nextIdx = -1;
+                            if (e.key === "ArrowRight" || e.key === "ArrowDown") nextIdx = (idx + 1) % arr.length;
+                            else if (e.key === "ArrowLeft" || e.key === "ArrowUp") nextIdx = (idx - 1 + arr.length) % arr.length;
+                            else if (e.key === "Home") nextIdx = 0;
+                            else if (e.key === "End") nextIdx = arr.length - 1;
+                            if (nextIdx < 0) return;
+                            e.preventDefault();
+                            switchInpaintTask(arr[nextIdx][0]);
+                            const radios = e.currentTarget.closest('[role="radiogroup"]')?.querySelectorAll<HTMLElement>('[role="radio"]');
+                            radios?.[nextIdx]?.focus();
                           }}
                           className={`ds-focus-ring rounded-control py-1.5 text-xs font-medium transition ${inpaintTask === id ? "bg-state-active text-fg-strong shadow-xs" : "text-fg-muted hover:bg-state-hover hover:text-fg"}`}
                         >{label}</button>
@@ -3233,9 +3257,14 @@ export default function App() {
                         </div>
                       )}
                       {mode === "inpaint" ? (
-                        <div className="flex items-center justify-between border-t border-line-subtle pt-3 text-xs text-fg">
-                          <Tooltip content={t.vaeTilingHint}>{t.vaeTilingLabel}</Tooltip>
-                          <Switch size="sm" checked={vaeTiling} onChange={setVaeTiling} label={t.vaeTilingLabel} />
+                        <div className="space-y-3 border-t border-line-subtle pt-3">
+                          {inpaintCanvasMode && (
+                            <SliderField label={t.maskFeather} tooltip={t.maskFeatherHint} valueText={`${inpaintMaskFeather}px`} value={inpaintMaskFeather} min={0} max={48} editMin={0} editMax={64} step={2} onChange={setInpaintMaskFeather} />
+                          )}
+                          <div className="flex items-center justify-between text-xs text-fg">
+                            <Tooltip content={t.vaeTilingHint}>{t.vaeTilingLabel}</Tooltip>
+                            <Switch size="sm" checked={vaeTiling} onChange={setVaeTiling} label={t.vaeTilingLabel} />
+                          </div>
                         </div>
                       ) : (
                         <div className="space-y-2.5 border-t border-line-subtle pt-3">
@@ -3446,7 +3475,7 @@ export default function App() {
               onUseLatestAsBase={inpaintLatestResult ? () => { setActiveItem(inpaintLatestResult); void openInInpaint(inpaintLatestResult, inpaintTask); } : undefined}
               onResultClick={inpaintLatestResult ? () => { setActiveItem(inpaintLatestResult); setLightboxOpen(true); } : undefined}
               onResultContextMenu={inpaintLatestResult ? (e) => { e.preventDefault(); e.stopPropagation(); openGalleryItemMenu(inpaintLatestResult, e.clientX, e.clientY, true); } : undefined}
-              hud={renderPreviewHud()}
+              hud={renderPreviewHud(inpaintLatestResult && !(isBusy && !browsingDuringBusy && livePreviewSrc) ? "top-14 left-4" : "top-3 left-4")}
             />
           ) : isAutoInpaint ? (
             <AutoInpaintStage
@@ -3461,7 +3490,7 @@ export default function App() {
               onPointerMove={handlePreviewPointerMove}
               onPointerLeave={handlePreviewPointerLeave}
               onContextMenu={inpaintSourceItem ? (e) => { e.preventDefault(); e.stopPropagation(); openGalleryItemMenu(inpaintSourceItem, e.clientX, e.clientY, true); } : undefined}
-              hud={renderPreviewHud()}
+              hud={renderPreviewHud(inpaintLatestResult && !(isBusy && !browsingDuringBusy && livePreviewSrc) ? "top-14 left-4" : "top-3 left-4")}
             >
               {renderCropOverlay()}
             </AutoInpaintStage>

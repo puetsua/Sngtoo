@@ -236,12 +236,25 @@ impl GenerateRequest {
             ("control_image", &self.control_image),
         ] {
             if let Some(s) = val.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                if s.starts_with("http://") || s.starts_with("https://") {
+                if Self::is_url_like(s) {
                     return Err(format!("{field} must be base64 image data, not a URL."));
                 }
             }
         }
+        for s in &self.ref_images {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() && Self::is_url_like(trimmed) {
+                return Err("ref_images must contain base64 image data, not a URL.".into());
+            }
+        }
         Ok(())
+    }
+
+    fn is_url_like(s: &str) -> bool {
+        let lower = s.to_ascii_lowercase();
+        ["http://", "https://", "asset://", "tauri://", "blob:", "file://"]
+            .iter()
+            .any(|scheme| lower.starts_with(scheme))
     }
 }
 
@@ -1455,7 +1468,12 @@ mod tests {
             "strength": 0.75, "preview": "none"
         })).unwrap();
         assert!(req.prepare().unwrap_err().contains("init_image must be base64"));
+        req.init_image = Some("ASSET://localhost/foo.png".into());
+        assert!(req.prepare().unwrap_err().contains("init_image must be base64"));
         req.init_image = Some("data:image/png;base64,eA==".into());
+        req.ref_images = vec!["blob:http://localhost/123".into()];
+        assert!(req.prepare().unwrap_err().contains("ref_images must contain base64"));
+        req.ref_images = vec!["data:image/png;base64,eA==".into()];
         assert!(req.prepare().is_ok());
     }
 }

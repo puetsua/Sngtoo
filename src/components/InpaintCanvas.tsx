@@ -8,12 +8,14 @@ import {
   CANVAS_MASK_RED, CANVAS_OPAQUE_BLACK, CANVAS_OUTLINE, CANVAS_WHITE, drawRoundStroke,
   getCanvasPoint, readImageFile, useClipboardImagePaste, type PosePoint,
 } from "../utils/canvasUtils";
-import { DraftNumberInput, Tooltip } from "./ui";
+import { DraftNumberInput } from "./ui";
 
 export interface OutpaintPadding { top: number; bottom: number; left: number; right: number }
 export interface InpaintExportPayload { imageDataUrl: string | null; maskDataUrl: string | null; width: number; height: number; hasMask: boolean; hasExpansion: boolean }
 
 const EMPTY_EXPORT: InpaintExportPayload = { imageDataUrl: null, maskDataUrl: null, width: 0, height: 0, hasMask: false, hasExpansion: false };
+const ZERO_PAD: OutpaintPadding = { top: 0, bottom: 0, left: 0, right: 0 };
+const strokesPadMap = new WeakMap<HTMLCanvasElement, OutpaintPadding>();
 const isExpanded = (p: OutpaintPadding) => p.top > 0 || p.bottom > 0 || p.left > 0 || p.right > 0;
 
 export function InpaintCanvas({
@@ -223,11 +225,17 @@ export function InpaintCanvas({
       const initPad = { ...refs.current.padding }; prevPadRef.current = initPad;
       const cw = ow + initPad.left + initPad.right, ch = oh + initPad.top + initPad.bottom;
       let sc = strokesCanvas;
-      if (!sc || sc.width !== cw || sc.height !== ch) {
+      const oldPad = sc ? strokesPadMap.get(sc) : undefined;
+      const padMismatch = Boolean(oldPad && (oldPad.top !== initPad.top || oldPad.bottom !== initPad.bottom || oldPad.left !== initPad.left || oldPad.right !== initPad.right));
+      if (!sc || sc.width !== cw || sc.height !== ch || padMismatch) {
         const next = document.createElement("canvas"); next.width = cw; next.height = ch;
-        if (strokesCanvas?.width && strokesCanvas.height) next.getContext("2d")?.drawImage(strokesCanvas, 0, 0, cw, ch);
+        if (strokesCanvas?.width && strokesCanvas.height) {
+          const prevPad = oldPad ?? ZERO_PAD;
+          next.getContext("2d")?.drawImage(strokesCanvas, initPad.left - prevPad.left, initPad.top - prevPad.top);
+        }
         sc = next; refs.current.onStrokesCanvasChange(next);
       }
+      strokesPadMap.set(sc, { ...initPad });
       strokesRef.current = sc; undoRef.current = []; setCanUndo(false); setHasStrokes(false);
       renderBase(img, initPad); renderOverlay(initPad, ow, oh, invertMask); emitExport(img, initPad, invertMask, maskFeather);
     };
@@ -244,6 +252,7 @@ export function InpaintCanvas({
       const next = document.createElement("canvas");
       next.width = nat.w + padding.left + padding.right; next.height = nat.h + padding.top + padding.bottom;
       if (strokesRef.current) next.getContext("2d")?.drawImage(strokesRef.current, padding.left - prev.left, padding.top - prev.top);
+      strokesPadMap.set(next, { ...padding });
       strokesRef.current = next; refs.current.onStrokesCanvasChange(next);
       prevPadRef.current = { ...padding }; undoRef.current = []; setCanUndo(false);
     }
@@ -362,19 +371,25 @@ export function InpaintCanvas({
   const dockIconBtn = "ds-focus-ring inline-flex h-control-sm w-control-sm items-center justify-center rounded-control text-fg-muted transition hover:bg-state-hover hover:text-fg-strong disabled:cursor-not-allowed disabled:opacity-40";
   const cornerBtn = "ds-focus-ring inline-flex min-h-control-md items-center gap-1.5 rounded-control border border-line-control bg-raised px-2.5 py-1 text-xs font-medium text-fg shadow-md transition hover:bg-state-hover hover:text-fg-strong";
 
-  const onRadioKey = <T extends string>(e: React.KeyboardEvent, items: readonly T[], current: T, onChange: (v: T) => void) => {
+  const onRadioKey = <T extends string>(e: React.KeyboardEvent<HTMLButtonElement>, items: readonly T[], current: T, onChange: (v: T) => void) => {
     const i = items.indexOf(current);
-    if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); onChange(items[(i + 1) % items.length]); }
-    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); onChange(items[(i - 1 + items.length) % items.length]); }
-    else if (e.key === "Home") { e.preventDefault(); onChange(items[0]); }
-    else if (e.key === "End") { e.preventDefault(); onChange(items[items.length - 1]); }
+    let nextIdx = -1;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") nextIdx = (i + 1) % items.length;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") nextIdx = (i - 1 + items.length) % items.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = items.length - 1;
+    if (nextIdx < 0) return;
+    e.preventDefault();
+    onChange(items[nextIdx]);
+    const radios = e.currentTarget.closest('[role="radiogroup"]')?.querySelectorAll<HTMLElement>('[role="radio"]');
+    radios?.[nextIdx]?.focus();
   };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" {...dropHandlers}>
       {fileInput}
 
-      {task === "outpaint" && (
+      {task === "outpaint" && showingMask && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle bg-surface px-4 py-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             {([["left", t.expandLeft], ["right", t.expandRight], ["top", t.expandTop], ["bottom", t.expandBottom]] as const).map(([side, label]) => (
@@ -504,28 +519,24 @@ export function InpaintCanvas({
 
               <div className="h-4 w-px bg-line-subtle" />
 
-              <Tooltip content={!rmbgReady ? t.rmbgModelMissing : t.autoMaskSubject}>
-                <button type="button" onClick={() => void applySubjectMask()} disabled={autoMaskBusy}
-                  className={`ds-focus-ring inline-flex min-h-control-sm items-center gap-1 rounded-control border px-2 py-0.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
-                    !rmbgReady ? "border-line-warning bg-warning-soft text-fg-warning hover:bg-state-hover"
-                      : autoMaskBusy ? "border-line-accent bg-accent-soft text-fg-accent"
-                      : "border-transparent text-fg-muted hover:bg-state-hover hover:text-fg-strong"
-                  }`}
-                >
-                  {autoMaskBusy ? <Loader2 aria-hidden="true" className="h-icon-sm w-icon-sm animate-spin" /> : <Sparkles aria-hidden="true" className="h-icon-sm w-icon-sm" />}
-                  {autoMaskBusy ? t.autoMaskRunning : t.autoMaskSubject}
-                </button>
-              </Tooltip>
+              <button type="button" onClick={() => void applySubjectMask()} disabled={autoMaskBusy} title={!rmbgReady ? t.rmbgModelMissing : t.autoMaskSubject}
+                className={`ds-focus-ring inline-flex min-h-control-sm items-center gap-1 rounded-control border px-2 py-0.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                  !rmbgReady ? "border-line-warning bg-warning-soft text-fg-warning hover:bg-state-hover"
+                    : autoMaskBusy ? "border-line-accent bg-accent-soft text-fg-accent"
+                    : "border-transparent text-fg-muted hover:bg-state-hover hover:text-fg-strong"
+                }`}
+              >
+                {autoMaskBusy ? <Loader2 aria-hidden="true" className="h-icon-sm w-icon-sm animate-spin" /> : <Sparkles aria-hidden="true" className="h-icon-sm w-icon-sm" />}
+                {autoMaskBusy ? t.autoMaskRunning : t.autoMaskSubject}
+              </button>
 
-              <Tooltip content={t.invertMaskHint}>
-                <button type="button" aria-pressed={invertMask} onClick={() => onInvertMaskChange(!invertMask)}
-                  className={`ds-focus-ring inline-flex min-h-control-sm items-center gap-1 rounded-control border px-2 py-0.5 text-xs font-medium transition ${
-                    invertMask ? "border-line-warning bg-warning-soft text-fg-warning" : "border-transparent text-fg-muted hover:bg-state-hover hover:text-fg-strong"
-                  }`}
-                >
-                  <Contrast aria-hidden="true" className="h-icon-sm w-icon-sm" /> {t.invertMaskShort}
-                </button>
-              </Tooltip>
+              <button type="button" aria-pressed={invertMask} onClick={() => onInvertMaskChange(!invertMask)} title={t.invertMaskHint}
+                className={`ds-focus-ring inline-flex min-h-control-sm items-center gap-1 rounded-control border px-2 py-0.5 text-xs font-medium transition ${
+                  invertMask ? "border-line-warning bg-warning-soft text-fg-warning" : "border-transparent text-fg-muted hover:bg-state-hover hover:text-fg-strong"
+                }`}
+              >
+                <Contrast aria-hidden="true" className="h-icon-sm w-icon-sm" /> {t.invertMaskShort}
+              </button>
 
               <div className="h-4 w-px bg-line-subtle" />
 
