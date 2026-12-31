@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from "react";
+import { useCallback, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from "react";
 import { Upload, X } from "lucide-react";
 import type { TranslationDict } from "../i18n";
 import { readImageFile, useClipboardImagePaste } from "../utils/canvasUtils";
@@ -33,18 +33,7 @@ export function AutoInpaintStage({
   children?: ReactNode;
 }) {
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const imgRef = useRef<HTMLImageElement | null>(null);
   const [dragOver, setDragOver] = useState(false);
-  const [nat, setNat] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
-
-  useEffect(() => {
-    const img = imgRef.current;
-    if (imageSrc && img && img.complete && img.naturalWidth > 0) {
-      setNat({ w: img.naturalWidth, h: img.naturalHeight });
-    } else {
-      setNat({ w: 0, h: 0 });
-    }
-  }, [imageSrc]);
 
   const handleFile = useCallback((file: File) => readImageFile(file, onUploadImage), [onUploadImage]);
   useClipboardImagePaste(true, handleFile);
@@ -82,29 +71,26 @@ export function AutoInpaintStage({
     );
   }
 
-  const actionBtn = "ds-focus-ring inline-flex items-center gap-1 rounded-control border border-line-control px-2 py-1 text-xs text-fg hover:bg-state-hover disabled:opacity-40";
+  const cornerBtn = "ds-focus-ring inline-flex min-h-control-md items-center gap-1.5 rounded-control border border-line-control bg-raised px-2.5 py-1 text-xs font-medium text-fg shadow-md transition hover:bg-state-hover hover:text-fg-strong";
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" {...dropHandlers}>
-      <div className="flex flex-wrap items-center justify-end gap-1.5 border-b border-line-subtle bg-surface px-4 py-2">
-        {nat.w > 0 && <span className="font-mono text-sm text-fg-muted">{nat.w}×{nat.h}</span>}
-        {fileInput}
-        <button type="button" onClick={() => fileRef.current?.click()} className={actionBtn}>
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" {...dropHandlers}>
+      {fileInput}
+      <div className="absolute top-3 right-4 z-10 flex items-center gap-1.5">
+        <button type="button" onClick={() => fileRef.current?.click()} className={cornerBtn}>
           <Upload aria-hidden="true" className="h-icon-sm w-icon-sm" /> {t.replace}
         </button>
-        <button type="button" onClick={onClearImage} title={t.clearPreview} aria-label={t.clearPreview} className={actionBtn}>
+        <button type="button" onClick={onClearImage} title={t.clearPreview} aria-label={t.clearPreview} className="ds-focus-ring inline-flex h-control-md w-control-md items-center justify-center rounded-control border border-line-control bg-raised text-fg shadow-md transition hover:bg-state-hover hover:text-fg-strong">
           <X aria-hidden="true" className="h-icon-sm w-icon-sm" />
         </button>
       </div>
-      <div className={`relative flex min-h-0 flex-1 items-center justify-center p-5 ${dragOver ? "ring-2 ring-inset ring-focus-ring" : ""}`}>
+      <div className={`relative flex min-h-0 flex-1 items-center justify-center px-5 pt-14 pb-5 ${dragOver ? "ring-2 ring-inset ring-focus-ring" : ""}`}>
         <div ref={stageRef} onPointerMove={onPointerMove} onPointerLeave={onPointerLeave} className="group relative flex h-full w-full items-center justify-center">
           <img
-            ref={imgRef}
             src={imageSrc}
             alt={imageAlt ?? ""}
             title={imageTitle}
             onClick={onImageClick}
-            onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
             onContextMenu={onContextMenu}
             className={`h-full w-full object-contain drop-shadow-2xl ${onImageClick ? "cursor-zoom-in" : ""}`}
           />

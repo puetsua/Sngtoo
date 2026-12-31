@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Eraser, Expand, Loader2, Paintbrush, RotateCcw, Sparkles, Undo2, Upload, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowRight, Contrast, Eraser, Loader2, Paintbrush, RotateCcw, Sparkles, Undo2, Upload, X } from "lucide-react";
 import { api } from "../api";
 import type { TranslationDict } from "../i18n";
 import { imageElementToPngDataUrl } from "../utils/imagePreprocess";
@@ -8,7 +8,7 @@ import {
   CANVAS_MASK_RED, CANVAS_OPAQUE_BLACK, CANVAS_OUTLINE, CANVAS_WHITE, drawRoundStroke,
   getCanvasPoint, readImageFile, useClipboardImagePaste, type PosePoint,
 } from "../utils/canvasUtils";
-import { DraftNumberInput } from "./ui";
+import { DraftNumberInput, Tooltip } from "./ui";
 
 export interface OutpaintPadding { top: number; bottom: number; left: number; right: number }
 export interface InpaintExportPayload { imageDataUrl: string | null; maskDataUrl: string | null; width: number; height: number; hasMask: boolean; hasExpansion: boolean }
@@ -17,16 +17,26 @@ const EMPTY_EXPORT: InpaintExportPayload = { imageDataUrl: null, maskDataUrl: nu
 const isExpanded = (p: OutpaintPadding) => p.top > 0 || p.bottom > 0 || p.left > 0 || p.right > 0;
 
 export function InpaintCanvas({
-  t, imageSrc, strokesCanvas, onStrokesCanvasChange, padding, invertMask, maskFeather,
+  t, task, imageSrc, strokesCanvas, onStrokesCanvasChange, padding, invertMask, onInvertMaskChange, maskFeather,
   rmbgReady = true, onPaddingChange, onUploadImage, onExportChange,
+  livePreviewSrc = null, latestResultSrc = null, viewMode, onViewModeChange,
+  onUseLatestAsBase, onResultClick, onResultContextMenu, hud,
 }: {
-  t: TranslationDict; imageSrc: string | null; strokesCanvas: HTMLCanvasElement | null;
+  t: TranslationDict; task: "mask" | "outpaint"; imageSrc: string | null;
+  strokesCanvas: HTMLCanvasElement | null;
   onStrokesCanvasChange: (canvas: HTMLCanvasElement | null) => void; padding: OutpaintPadding;
-  invertMask: boolean; maskFeather: number; rmbgReady?: boolean;
+  invertMask: boolean; onInvertMaskChange: (next: boolean) => void; maskFeather: number; rmbgReady?: boolean;
   onPaddingChange: (p: OutpaintPadding) => void;
   onUploadImage: (dataUrl: string, width: number, height: number) => void;
   onExportChange: (payload: InpaintExportPayload) => void;
+  livePreviewSrc?: string | null; latestResultSrc?: string | null;
+  viewMode: "mask" | "result"; onViewModeChange: (v: "mask" | "result") => void;
+  onUseLatestAsBase?: () => void;
+  onResultClick?: () => void;
+  onResultContextMenu?: (e: React.MouseEvent<HTMLImageElement>) => void;
+  hud?: ReactNode;
 }) {
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const baseRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef<HTMLCanvasElement | null>(null);
   const strokesRef = useRef<HTMLCanvasElement | null>(null);
@@ -39,11 +49,11 @@ export function InpaintCanvas({
 
   const [tool, setTool] = useState<"brush" | "eraser">("brush");
   const [brushSize, setBrushSize] = useState(42);
-  const [drawing, setDrawing] = useState(false);
+  const drawingRef = useRef(false);
   const [hasStrokes, setHasStrokes] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
   const [nat, setNat] = useState({ w: 0, h: 0 });
-  const [showExpandBar, setShowExpandBar] = useState(false);
+  const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
   const [dragOver, setDragOver] = useState(false);
   const [autoMaskBusy, setAutoMaskBusy] = useState(false);
   const [autoMaskError, setAutoMaskError] = useState<string | null>(null);
@@ -54,6 +64,29 @@ export function InpaintCanvas({
   const hasExpansion = isExpanded(padding);
   const totalW = nat.w + padding.left + padding.right;
   const totalH = nat.h + padding.top + padding.bottom;
+  const showingLive = Boolean(livePreviewSrc);
+  const showingResult = !showingLive && viewMode === "result" && Boolean(latestResultSrc);
+  const showingMask = !showingLive && !showingResult;
+
+  const canvasBoxStyle = stageSize.w > 0 && stageSize.h > 0 && totalW > 0 && totalH > 0
+    ? (() => {
+        const scale = Math.min(stageSize.w / totalW, stageSize.h / totalH);
+        return { width: Math.max(1, Math.floor(totalW * scale)), height: Math.max(1, Math.floor(totalH * scale)) };
+      })()
+    : undefined;
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || !showingMask) return;
+    const measure = () => {
+      const w = el.clientWidth, h = el.clientHeight;
+      setStageSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [imageSrc, showingMask]);
 
   const renderBase = useCallback((img: HTMLImageElement, pad: OutpaintPadding) => {
     const c = baseRef.current;
@@ -113,9 +146,10 @@ export function InpaintCanvas({
     let painted = false;
     for (let i = 3; i < sData.length; i += 4) if (sData[i] > 20) { painted = true; break; }
     setHasStrokes(painted);
-    if (!exp && !painted && !inv) return refs.current.onExportChange({ imageDataUrl: imageSrc, maskDataUrl: null, width: w, height: h, hasMask: false, hasExpansion: false });
+    const directDataUrl = imageSrc?.startsWith("data:") ? imageSrc : null;
+    if (!exp && !painted && !inv) return refs.current.onExportChange({ imageDataUrl: directDataUrl, maskDataUrl: null, width: w, height: h, hasMask: false, hasExpansion: false });
 
-    let imageDataUrl = imageSrc;
+    let imageDataUrl = directDataUrl;
     if (exp) {
       const ic = document.createElement("canvas"); ic.width = w; ic.height = h;
       const ictx = ic.getContext("2d");
@@ -213,8 +247,12 @@ export function InpaintCanvas({
       strokesRef.current = next; refs.current.onStrokesCanvasChange(next);
       prevPadRef.current = { ...padding }; undoRef.current = []; setCanUndo(false);
     }
-    renderBase(img, padding); renderOverlay(padding, nat.w, nat.h, invertMask); emitExport(img, padding, invertMask, maskFeather);
-  }, [padding, invertMask, maskFeather, nat.w, nat.h, renderBase, renderOverlay, emitExport]);
+    if (showingMask) {
+      renderBase(img, padding);
+      renderOverlay(padding, nat.w, nat.h, invertMask);
+    }
+    emitExport(img, padding, invertMask, maskFeather);
+  }, [padding, invertMask, maskFeather, nat.w, nat.h, showingMask, renderBase, renderOverlay, emitExport]);
 
   const pushUndo = () => {
     const s = strokesRef.current, ctx = s?.getContext("2d", { willReadFrequently: true });
@@ -277,12 +315,12 @@ export function InpaintCanvas({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "z") return;
       const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || !undoRef.current.length) return;
+      if (tag === "INPUT" || tag === "TEXTAREA" || !undoRef.current.length || !showingMask) return;
       e.preventDefault(); e.stopImmediatePropagation(); handleUndo();
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [handleUndo]);
+  }, [handleUndo, showingMask]);
 
   const strokeAt = (x: number, y: number, from: PosePoint | null) => {
     const ctx = strokesRef.current?.getContext("2d");
@@ -291,12 +329,21 @@ export function InpaintCanvas({
     renderOverlay(padding, nat.w, nat.h, invertMask);
   };
 
+  const handleClearMask = () => {
+    maskReqRef.current += 1;
+    const s = strokesRef.current, ctx = s?.getContext("2d");
+    if (s && ctx) { pushUndo(); ctx.clearRect(0, 0, s.width, s.height); }
+    setAutoMaskError(null);
+    renderOverlay(padding, nat.w, nat.h, invertMask);
+    emitExport(imgRef.current, padding, invertMask, maskFeather);
+  };
+
   const dropHandlers = {
     onDragOver: (e: React.DragEvent) => { e.preventDefault(); setDragOver(true); },
     onDragLeave: () => setDragOver(false),
     onDrop: (e: React.DragEvent) => { e.preventDefault(); setDragOver(false); if (e.dataTransfer.files?.[0]) handleFile(e.dataTransfer.files[0]); },
   };
-  const fileInput = <input ref={fileRef} type="file" accept="image/*" aria-label={t.loadInpaintTitle} className="hidden" onChange={(e) => { if (e.target.files?.[0]) handleFile(e.target.files[0]); }} />;
+  const fileInput = <input ref={fileRef} type="file" accept="image/*" aria-label={t.loadInpaintTitle} className="hidden" onChange={(e) => { if (e.target.files?.[0]) handleFile(e.target.files[0]); e.target.value = ""; }} />;
 
   if (!imageSrc) {
     return (
@@ -311,74 +358,30 @@ export function InpaintCanvas({
     );
   }
 
-  const presetBtn = "ds-focus-ring rounded-chip border border-line-control bg-state-hover px-2 py-0.5 text-xs text-fg hover:border-line-accent hover:text-fg-strong";
-  const actionBtn = "ds-focus-ring inline-flex items-center gap-1 rounded-control border border-line-control px-2 py-1 text-xs text-fg hover:bg-state-hover disabled:opacity-40";
+  const presetBtn = "ds-focus-ring rounded-control border border-line-control bg-state-hover px-2 py-1 text-xs text-fg transition hover:border-line-accent hover:text-fg-strong";
+  const dockIconBtn = "ds-focus-ring inline-flex h-control-sm w-control-sm items-center justify-center rounded-control text-fg-muted transition hover:bg-state-hover hover:text-fg-strong disabled:cursor-not-allowed disabled:opacity-40";
+  const cornerBtn = "ds-focus-ring inline-flex min-h-control-md items-center gap-1.5 rounded-control border border-line-control bg-raised px-2.5 py-1 text-xs font-medium text-fg shadow-md transition hover:bg-state-hover hover:text-fg-strong";
+
+  const onRadioKey = <T extends string>(e: React.KeyboardEvent, items: readonly T[], current: T, onChange: (v: T) => void) => {
+    const i = items.indexOf(current);
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); onChange(items[(i + 1) % items.length]); }
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); onChange(items[(i - 1 + items.length) % items.length]); }
+    else if (e.key === "Home") { e.preventDefault(); onChange(items[0]); }
+    else if (e.key === "End") { e.preventDefault(); onChange(items[items.length - 1]); }
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" {...dropHandlers}>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle bg-surface px-4 py-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button type="button" onClick={() => setTool("brush")} className={`ds-focus-ring inline-flex items-center gap-1.5 rounded-control px-2.5 py-1 text-xs font-medium transition ${tool === "brush" ? "border border-line-danger bg-danger-soft text-fg-danger" : "text-fg-muted hover:bg-state-hover hover:text-fg"}`}>
-            <Paintbrush aria-hidden="true" className="h-icon-sm w-icon-sm" /> {t.paintMask}
-          </button>
-          <button type="button" onClick={() => setTool("eraser")} className={`ds-focus-ring inline-flex items-center gap-1.5 rounded-control px-2.5 py-1 text-xs font-medium transition ${tool === "eraser" ? "border border-line-strong bg-state-active text-fg-strong" : "text-fg-muted hover:bg-state-hover hover:text-fg"}`}>
-            <Eraser aria-hidden="true" className="h-icon-sm w-icon-sm" /> {t.erase}
-          </button>
-          <div className="mx-1 h-4 w-px bg-line-subtle" />
-          <button type="button" onClick={() => void applySubjectMask()} disabled={autoMaskBusy} title={!rmbgReady ? t.rmbgModelMissing : t.autoMaskSubject}
-            className={`ds-focus-ring inline-flex items-center gap-1.5 rounded-control border px-2.5 py-1 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
-              !rmbgReady ? "border-line-warning bg-warning-soft text-fg-warning hover:bg-state-hover"
-                : autoMaskBusy ? "border-line-accent bg-accent-soft text-fg-accent"
-                : "border-line-control bg-state-hover text-fg hover:bg-state-active"
-            }`}
-          >
-            {autoMaskBusy ? <Loader2 aria-hidden="true" className="h-icon-sm w-icon-sm animate-spin" /> : <Sparkles aria-hidden="true" className="h-icon-sm w-icon-sm" />}
-            {autoMaskBusy ? t.autoMaskRunning : t.autoMaskSubject}
-          </button>
-          <div className="mx-1 h-4 w-px bg-line-subtle" />
-          <span className="text-sm text-fg-muted">{t.brush}</span>
-          <input type="range" aria-label={t.brush} min={8} max={160} value={brushSize} onChange={(e) => setBrushSize(Number(e.target.value))} className="ds-focus-ring h-control-sm w-24 cursor-pointer" />
-          <span className="w-9 font-mono text-sm text-fg">{brushSize}px</span>
-          <div className="mx-1 h-4 w-px bg-line-subtle" />
-          <button type="button" onClick={() => setShowExpandBar((v) => !v)} title={t.outpaintTitle}
-            className={`ds-focus-ring inline-flex items-center gap-1 rounded-control px-2 py-1 text-xs font-medium transition ${showExpandBar || hasExpansion ? "border border-line-accent bg-accent-soft text-fg-accent" : "text-fg-muted hover:bg-state-hover hover:text-fg"}`}
-          >
-            <Expand aria-hidden="true" className="h-icon-sm w-icon-sm" /> {t.outpaintExpand}
-            {hasExpansion && <span className="rounded-chip bg-accent-soft px-1 font-mono text-xs">+</span>}
-          </button>
-        </div>
+      {fileInput}
 
-        <div className="flex items-center gap-1.5">
-          {nat.w > 0 && (
-            <span className="font-mono text-sm text-fg-muted">
-              {hasExpansion ? (<><span className="text-fg-subtle">{nat.w}×{nat.h} → </span><span className="text-fg-accent">{totalW}×{totalH}</span></>) : `${nat.w}×${nat.h}`}
-            </span>
-          )}
-          <button type="button" onClick={handleUndo} disabled={!canUndo} className={actionBtn} title={t.undo} aria-label={t.undo}><Undo2 aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
-          <button type="button" onClick={() => { maskReqRef.current += 1; const s = strokesRef.current, ctx = s?.getContext("2d"); if (s && ctx) { pushUndo(); ctx.clearRect(0, 0, s.width, s.height); } setAutoMaskError(null); renderOverlay(padding, nat.w, nat.h, invertMask); emitExport(imgRef.current, padding, invertMask, maskFeather); }} disabled={!hasStrokes} className={actionBtn}>
-            <RotateCcw aria-hidden="true" className="h-icon-sm w-icon-sm" /> {t.clearMask}
-          </button>
-          {fileInput}
-          <button type="button" onClick={() => fileRef.current?.click()} className={actionBtn}><Upload aria-hidden="true" className="h-icon-sm w-icon-sm" /> {t.replace}</button>
-        </div>
-      </div>
-
-      {autoMaskError && (
-        <div role="alert" className="flex items-center justify-between gap-2 border-b border-line-danger bg-danger-soft px-4 py-1.5 text-xs text-fg-danger">
-          <span className="min-w-0 break-words">{autoMaskError}</span>
-          <button type="button" onClick={() => setAutoMaskError(null)} aria-label={t.close} className="ds-focus-ring shrink-0 text-fg-danger hover:text-fg-strong"><X aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
-        </div>
-      )}
-
-      {(showExpandBar || hasExpansion) && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-subtle bg-canvas px-4 py-2 text-sm">
+      {task === "outpaint" && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle bg-surface px-4 py-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-fg-accent">{t.outpaintTitle}</span>
             {([["left", t.expandLeft], ["right", t.expandRight], ["top", t.expandTop], ["bottom", t.expandBottom]] as const).map(([side, label]) => (
-              <label key={side} className="inline-flex items-center gap-1 rounded-control border border-line-control bg-surface px-2 py-0.5 text-fg">
+              <label key={side} className="inline-flex items-center gap-1 rounded-control border border-line-control bg-sunken px-2 py-1 text-fg">
                 <span className="text-fg-muted">{label}</span>
-                <DraftNumberInput value={padding[side]} min={0} max={512} step={64} ariaLabel={label} onChange={(v) => onPaddingChange({ ...padding, [side]: v })} className="ds-focus-ring w-12 bg-transparent text-right font-mono text-fg-strong" />
-                <span className="text-xs text-fg-subtle">px</span>
+                <DraftNumberInput value={padding[side]} min={0} max={512} step={64} ariaLabel={label} onChange={(v) => onPaddingChange({ ...padding, [side]: v })} className="ds-focus-ring w-11 bg-transparent text-right font-mono text-fg-strong" />
+                <span className="text-2xs text-fg-subtle">px</span>
               </label>
             ))}
             <div className="flex items-center gap-1">
@@ -392,21 +395,151 @@ export function InpaintCanvas({
               {hasExpansion && <button type="button" onClick={() => onPaddingChange({ top: 0, bottom: 0, left: 0, right: 0 })} className={presetBtn}>{t.resetExpand}</button>}
             </div>
           </div>
+          {nat.w > 0 && (
+            <span className="font-mono text-xs text-fg-muted">
+              {hasExpansion ? (<><span className="text-fg-subtle">{nat.w}×{nat.h} → </span><span className="text-fg-accent">{totalW}×{totalH}</span></>) : `${nat.w}×${nat.h}`}
+            </span>
+          )}
         </div>
       )}
 
-      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-5">
-        <div className={`relative flex max-h-full max-w-full items-center justify-center ${dragOver ? "rounded-card ring-2 ring-focus-ring" : ""}`}>
-          <canvas ref={baseRef} className="max-h-[calc(100vh-280px)] max-w-full select-none rounded-card border border-line-subtle object-contain shadow-2xl" />
-          <canvas
-            ref={overlayRef}
-            onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); pushUndo(); setDrawing(true); const pt = getCanvasPoint(overlayRef.current!, e); lastPos.current = pt; strokeAt(pt.x, pt.y, null); }}
-            onPointerMove={(e) => { if (!drawing) return; const pt = getCanvasPoint(overlayRef.current!, e); strokeAt(pt.x, pt.y, lastPos.current); lastPos.current = pt; }}
-            onPointerUp={() => { if (!drawing) return; setDrawing(false); lastPos.current = null; emitExport(imgRef.current, padding, invertMask, maskFeather); }}
-            onPointerCancel={() => { if (!drawing) return; setDrawing(false); lastPos.current = null; emitExport(imgRef.current, padding, invertMask, maskFeather); }}
-            className="absolute inset-0 h-full w-full cursor-crosshair rounded-card"
-          />
+      {autoMaskError && (
+        <div role="alert" className="flex items-center justify-between gap-2 border-b border-line-danger bg-danger-soft px-4 py-1.5 text-xs text-fg-danger">
+          <span className="min-w-0 break-words">{autoMaskError}</span>
+          <button type="button" onClick={() => setAutoMaskError(null)} aria-label={t.close} className="ds-focus-ring shrink-0 text-fg-danger hover:text-fg-strong"><X aria-hidden="true" className="h-icon-sm w-icon-sm" /></button>
         </div>
+      )}
+
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {/* Top-left: Mask vs Latest Result switch (only once a result exists and not streaming live preview) */}
+        {latestResultSrc && !showingLive && (
+          <div className="absolute top-3 left-4 z-10 flex items-center">
+            <div role="radiogroup" aria-label={t.inpaintViewLabel} className="flex items-center gap-0.5 rounded-control border border-line-strong bg-raised p-0.5 shadow-md">
+              {([["mask", t.inpaintViewMask], ["result", t.inpaintViewResult]] as const).map(([id, label]) => (
+                <button
+                  key={id} type="button" role="radio" aria-checked={viewMode === id}
+                  tabIndex={viewMode === id ? 0 : -1}
+                  onClick={() => onViewModeChange(id)}
+                  onKeyDown={(e) => onRadioKey(e, ["mask", "result"] as const, viewMode, onViewModeChange)}
+                  className={`ds-focus-ring min-h-control-sm rounded-chip px-2.5 py-0.5 text-xs font-medium transition ${viewMode === id ? "bg-state-active text-fg-strong" : "text-fg-muted hover:text-fg"}`}
+                >{label}</button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Top-right: unobtrusive image actions */}
+        <div className="absolute top-3 right-4 z-10 flex items-center gap-1.5">
+          {showingResult && onUseLatestAsBase && (
+            <button type="button" onClick={onUseLatestAsBase}
+              className="ds-focus-ring inline-flex min-h-control-md items-center gap-1.5 rounded-control border border-line-accent bg-accent-soft px-2.5 py-1 text-xs font-medium text-fg-accent shadow-md transition hover:bg-state-active hover:text-fg-strong"
+            >
+              <ArrowRight aria-hidden="true" className="h-icon-sm w-icon-sm" /> {t.continueFromResult}
+            </button>
+          )}
+          <button type="button" onClick={() => fileRef.current?.click()} className={cornerBtn}>
+            <Upload aria-hidden="true" className="h-icon-sm w-icon-sm" /> {t.replace}
+          </button>
+        </div>
+
+        {/* Canvas / Live Preview / Result Stage */}
+        {showingLive ? (
+          <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center px-5 pt-14 pb-5">
+            <img src={livePreviewSrc!} alt={t.livePreview} className="h-full w-full object-contain drop-shadow-2xl" />
+          </div>
+        ) : showingResult ? (
+          <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center px-5 pt-14 pb-5">
+            <img
+              src={latestResultSrc!} alt={t.inpaintViewResult} title={onResultClick ? t.enlargeImage : undefined}
+              onClick={onResultClick} onContextMenu={onResultContextMenu}
+              className={`h-full w-full object-contain drop-shadow-2xl ${onResultClick ? "cursor-zoom-in" : ""}`}
+            />
+          </div>
+        ) : (
+          <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden px-5 pt-14 pb-16">
+            <div ref={stageRef} className="flex min-h-0 min-w-0 flex-1 items-center justify-center">
+              <div
+                style={canvasBoxStyle}
+                className={`relative overflow-hidden rounded-card border border-line-subtle shadow-2xl ${dragOver ? "ring-2 ring-focus-ring" : ""}`}
+              >
+                <canvas ref={baseRef} className="block h-full w-full select-none" />
+                <canvas
+                  ref={overlayRef}
+                  onPointerDown={(e) => { try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* synthetic event */ } pushUndo(); drawingRef.current = true; const pt = getCanvasPoint(overlayRef.current!, e); lastPos.current = pt; strokeAt(pt.x, pt.y, null); }}
+                  onPointerMove={(e) => { if (!drawingRef.current) return; const pt = getCanvasPoint(overlayRef.current!, e); strokeAt(pt.x, pt.y, lastPos.current); lastPos.current = pt; }}
+                  onPointerUp={() => { if (!drawingRef.current) return; drawingRef.current = false; lastPos.current = null; emitExport(imgRef.current, padding, invertMask, maskFeather); }}
+                  onPointerCancel={() => { if (!drawingRef.current) return; drawingRef.current = false; lastPos.current = null; emitExport(imgRef.current, padding, invertMask, maskFeather); }}
+                  className="absolute inset-0 h-full w-full cursor-crosshair"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Bottom-center Floating Mask Dock */}
+        {showingMask && (
+          <div className="pointer-events-none absolute right-4 bottom-3 left-4 z-10 flex justify-center">
+            <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-overlay border border-line-strong bg-raised px-2.5 py-1.5 shadow-2xl">
+              <div role="radiogroup" aria-label={t.inpaintToolLabel} className="flex items-center gap-0.5 rounded-control border border-line-subtle bg-sunken p-0.5">
+                {([
+                  ["brush", t.paintMask, Paintbrush],
+                  ["eraser", t.erase, Eraser],
+                ] as const).map(([id, label, Icon]) => (
+                  <button
+                    key={id} type="button" role="radio" aria-checked={tool === id}
+                    tabIndex={tool === id ? 0 : -1}
+                    onClick={() => setTool(id)}
+                    onKeyDown={(e) => onRadioKey(e, ["brush", "eraser"] as const, tool, setTool)}
+                    className={`ds-focus-ring inline-flex min-h-control-sm items-center gap-1 rounded-chip px-2 py-0.5 text-xs font-medium transition ${tool === id ? "bg-state-active text-fg-strong" : "text-fg-muted hover:text-fg"}`}
+                  >
+                    <Icon aria-hidden="true" className="h-icon-sm w-icon-sm" /> {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1.5 pl-1">
+                <input type="range" aria-label={t.brush} min={8} max={160} value={brushSize} onChange={(e) => setBrushSize(Number(e.target.value))} className="ds-focus-ring h-control-sm w-20 cursor-pointer" />
+                <span className="w-9 font-mono text-xs text-fg tabular-nums">{brushSize}px</span>
+              </div>
+
+              <div className="h-4 w-px bg-line-subtle" />
+
+              <Tooltip content={!rmbgReady ? t.rmbgModelMissing : t.autoMaskSubject}>
+                <button type="button" onClick={() => void applySubjectMask()} disabled={autoMaskBusy}
+                  className={`ds-focus-ring inline-flex min-h-control-sm items-center gap-1 rounded-control border px-2 py-0.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                    !rmbgReady ? "border-line-warning bg-warning-soft text-fg-warning hover:bg-state-hover"
+                      : autoMaskBusy ? "border-line-accent bg-accent-soft text-fg-accent"
+                      : "border-transparent text-fg-muted hover:bg-state-hover hover:text-fg-strong"
+                  }`}
+                >
+                  {autoMaskBusy ? <Loader2 aria-hidden="true" className="h-icon-sm w-icon-sm animate-spin" /> : <Sparkles aria-hidden="true" className="h-icon-sm w-icon-sm" />}
+                  {autoMaskBusy ? t.autoMaskRunning : t.autoMaskSubject}
+                </button>
+              </Tooltip>
+
+              <Tooltip content={t.invertMaskHint}>
+                <button type="button" aria-pressed={invertMask} onClick={() => onInvertMaskChange(!invertMask)}
+                  className={`ds-focus-ring inline-flex min-h-control-sm items-center gap-1 rounded-control border px-2 py-0.5 text-xs font-medium transition ${
+                    invertMask ? "border-line-warning bg-warning-soft text-fg-warning" : "border-transparent text-fg-muted hover:bg-state-hover hover:text-fg-strong"
+                  }`}
+                >
+                  <Contrast aria-hidden="true" className="h-icon-sm w-icon-sm" /> {t.invertMaskShort}
+                </button>
+              </Tooltip>
+
+              <div className="h-4 w-px bg-line-subtle" />
+
+              <button type="button" onClick={handleUndo} disabled={!canUndo} title={t.undo} aria-label={t.undo} className={dockIconBtn}>
+                <Undo2 aria-hidden="true" className="h-icon-sm w-icon-sm" />
+              </button>
+              <button type="button" onClick={handleClearMask} disabled={!hasStrokes} title={t.clearMask} aria-label={t.clearMask} className={dockIconBtn}>
+                <RotateCcw aria-hidden="true" className="h-icon-sm w-icon-sm" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {hud}
       </div>
     </div>
   );

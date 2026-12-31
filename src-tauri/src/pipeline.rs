@@ -230,6 +230,17 @@ impl GenerateRequest {
         if self.prompt.is_empty() {
             return Err("Prompt is empty after removing comments.".into());
         }
+        for (field, val) in [
+            ("init_image", &self.init_image),
+            ("mask_image", &self.mask_image),
+            ("control_image", &self.control_image),
+        ] {
+            if let Some(s) = val.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if s.starts_with("http://") || s.starts_with("https://") {
+                    return Err(format!("{field} must be base64 image data, not a URL."));
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -1432,5 +1443,19 @@ mod tests {
         assert_eq!(canonical_model_name("qwen_2.5_vl_7b_fp8_scaled.safetensors"), "qwen25vl7bfp8scaledsafetensors");
         assert!(canonical_model_name("qwen_3_4b.safetensors").contains(&canonical_model_name("qwen_3_4b")));
         assert!(canonical_model_name("qwen_3_8b_fp8mixed.safetensors").contains(&canonical_model_name("qwen_3_8b")));
+    }
+
+    #[test]
+    fn prepare_rejects_url_in_image_fields() {
+        let mut req: GenerateRequest = serde_json::from_value(json!({
+            "prompt": "1girl", "negativePrompt": "", "recipe": "sdxl-checkpoint", "modelLabel": "demo",
+            "modelSlots": {}, "width": 512, "height": 512, "steps": 4, "cfgScale": 5.0,
+            "samplingMethod": "euler", "scheduler": "simple", "clipSkip": -1, "seed": 1,
+            "loras": [], "initImage": "http://asset.localhost/foo.png", "maskImage": "data:image/png;base64,eA==",
+            "strength": 0.75, "preview": "none"
+        })).unwrap();
+        assert!(req.prepare().unwrap_err().contains("init_image must be base64"));
+        req.init_image = Some("data:image/png;base64,eA==".into());
+        assert!(req.prepare().is_ok());
     }
 }
