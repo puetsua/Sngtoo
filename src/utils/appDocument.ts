@@ -24,6 +24,7 @@ export interface QueuedGeneration {
   id: string;
   req: GenerateRequest;
   detailer: { faceFix: DetailerOptions; handFix: DetailerOptions } | null;
+  inpaintOrigin?: { tabId: string; baseSrc: string | null } | null;
 }
 
 export interface EditorSnapshot {
@@ -174,6 +175,7 @@ export function fromPersistedAttachments(p: PersistedAttachments | undefined | n
   if (!p || typeof p !== "object") return out;
   out.draftSourceMode = p.draftSourceMode === "sketch" || p.draftSourceMode === "openpose" ? p.draftSourceMode : "image";
   for (const k of STR_ATT_KEYS) out[k] = capStr(p[k]);
+  if (out.inpaintBaseDataUrl && !out.inpaintBaseDataUrl.startsWith("data:")) out.inpaintBaseDataUrl = null;
   out.controlUseSeparate = Boolean(p.controlUseSeparate);
   out.refImages = Array.isArray(p.refImages) ? p.refImages.filter((v): v is string => typeof v === "string" && v.length <= MAX_ATT_CHARS).slice(0, 8) : [];
   out.inpaintPadding = { top: finiteOr(p.inpaintPadding?.top, 0), bottom: finiteOr(p.inpaintPadding?.bottom, 0), left: finiteOr(p.inpaintPadding?.left, 0), right: finiteOr(p.inpaintPadding?.right, 0) };
